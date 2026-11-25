@@ -1,0 +1,9 @@
+# Normalize line endings: store text files with LF in the repository and
+# check them out with LF on every platform (overrides core.autocrlf), so
+# formatters and pre-commit hooks behave identically on Windows and Linux.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
