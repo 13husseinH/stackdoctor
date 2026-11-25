@@ -1,4 +1,4 @@
-# StackDoctor
+# Every stack needs a doctor
 
 AI-powered integration validation and root cause analysis for
 containerized applications.
