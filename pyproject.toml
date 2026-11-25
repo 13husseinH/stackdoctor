@@ -1,0 +1,92 @@
+[project]
+name = "stackdoctor"
+version = "0.1.0"
+description = "AI-powered integration validation and root cause analysis for containerized applications."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Hussein Haidar Ahmad" }]
+requires-python = ">=3.12"
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Testing",
+    "Topic :: System :: Monitoring",
+    "Typing :: Typed",
+]
+dependencies = [
+    "typer>=0.29.2",
+]
+
+[project.urls]
+Homepage = "https://github.com/13husseinH/stackdoctor"
+Repository = "https://github.com/13husseinH/stackdoctor"
+Issues = "https://github.com/13husseinH/stackdoctor/issues"
+
+[project.scripts]
+stackdoctor = "stackdoctor.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+]
+
+# --- Ruff: linting, import sorting, formatting ------------------------------
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort (import sorting)
+    "B",   # flake8-bugbear (likely bugs)
+    "UP",  # pyupgrade (modern syntax for the target version)
+    "SIM", # flake8-simplify
+    "RUF", # Ruff-specific rules
+]
+
+[tool.ruff.lint.flake8-bugbear]
+# Typer declares CLI options via function defaults, e.g. `typer.Option(...)`.
+extend-immutable-calls = ["typer.Option", "typer.Argument"]
+
+# --- Mypy: strict static typing for src and tests ---------------------------
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+python_version = "3.12"
+warn_unreachable = true
+
+# --- Pytest and coverage ----------------------------------------------------
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+
+[tool.coverage.run]
+source = ["stackdoctor"]
+branch = true
+# Also measure code run in subprocesses (the `python -m stackdoctor` test).
+patch = ["subprocess"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false

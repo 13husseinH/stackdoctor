@@ -4,23 +4,50 @@
 !.env.example
 *.pem
 *.key
+id_rsa*
+id_ed25519*
+*.p12
+*.pfx
+credentials.json
+*credentials*.json
+.netrc
 
 # Python
 __pycache__/
 *.py[cod]
 .venv/
 venv/
+env/
 
-# Testing and build artifacts
+# Tool caches
+.mypy_cache/
+.ruff_cache/
 .pytest_cache/
+
+# Testing and coverage artifacts
 .coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.tox/
+.nox/
+
+# Build artifacts
 dist/
 build/
 *.egg-info/
 
-# IDE
+# IDE and OS
 .vscode/
 .idea/
+*.swp
+.DS_Store
+Thumbs.db
 
-# Logs
+# Claude Code local settings
+.claude/settings.local.json
+
+# Logs and temporary files
 *.log
+*.tmp
+tmp/
