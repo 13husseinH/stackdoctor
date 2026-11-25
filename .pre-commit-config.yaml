@@ -1,0 +1,29 @@
+# Local Git hooks. Install once with:  uv run pre-commit install
+# Run against the whole repository with: uv run pre-commit run --all-files
+#
+# Revisions are release tags verified with `git ls-remote`; the commit each
+# tag points to is noted alongside. Keep the ruff-pre-commit rev aligned with
+# the `ruff` version in uv.lock so hooks and `uv run ruff` agree.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0 # 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: detect-private-key
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6 # 9026c9127e153371d7a78dfcb0c45ae2046a3d10
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1 # 83d9cd684c87d95d656c1458ef04895a7f1cbd8e
+    hooks:
+      - id: gitleaks
