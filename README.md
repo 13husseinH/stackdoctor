@@ -12,15 +12,6 @@
 <p>Integration validation and root cause analysis for containerized applications.</p>
 
 <p>
-  <a href="https://github.com/13husseinH/stackdoctor/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/13husseinH/stackdoctor/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.12%20%7C%203.13-blue?logo=python&logoColor=white" alt="Python 3.12 | 3.13"></a>
-  <a href="https://github.com/astral-sh/ruff"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json" alt="Ruff"></a>
-  <a href="https://mypy.readthedocs.io/en/stable/"><img src="https://img.shields.io/badge/mypy-strict-blue" alt="Checked with mypy (strict)"></a>
-  <img src="https://img.shields.io/badge/status-pre--alpha-orange" alt="Status: pre-alpha">
-</p>
-
-<p>
   <a href="#why-stackdoctor">Overview</a> ·
   <a href="#roadmap">Roadmap</a> ·
   <a href="#development">Development</a> ·
