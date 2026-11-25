@@ -1,5 +1,6 @@
 """Tests for the StackDoctor command-line skeleton."""
 
+import os
 import subprocess
 import sys
 from importlib.metadata import version
@@ -29,10 +30,13 @@ def test_version_matches_package_metadata() -> None:
 
 
 def test_python_dash_m_entry_point() -> None:
+    # Force UTF-8 on both ends so the help text decodes identically on Windows,
+    # where the default pipe encoding is the legacy code page.
     completed = subprocess.run(
         [sys.executable, "-m", "stackdoctor", "--help"],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         timeout=60,
         check=False,
     )
