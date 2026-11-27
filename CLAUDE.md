@@ -123,8 +123,13 @@ as milestones complete).
 
 ## Working style
 
-- Inspect first, then present a plan and wait for approval before creating or
-  modifying files for a new task.
+- Inspect first, then present one plan for the whole task and wait for approval
+  before creating or modifying files.
+- After the plan is approved, implement all of it without stopping: commits,
+  the standard checks before each commit, pushing branches, and opening PRs.
+- Stop and ask only when the work must deviate from the approved plan or a new
+  security decision comes up. Otherwise, report at the end.
+- Never merge a PR without the user's explicit approval.
 - Explain important configuration and decisions; the user is learning the setup.
 - Verify, don't recall: look up commit SHAs, license texts, and package versions
   with `git ls-remote`, `uv`, or official docs. Never write them from memory.
