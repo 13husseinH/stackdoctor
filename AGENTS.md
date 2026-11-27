@@ -124,6 +124,21 @@ Ubuntu-only `.github/workflows/docker-integration.yml`, which is not part of
 M7 completes the core project. **Current milestone: M3 complete → M4** (update this line
 as milestones complete).
 
+## Before starting
+
+The user works from more than one device, so a local clone can be stale.
+Before planning or editing anything in a new session:
+
+1. Run `git fetch origin` and `git status`. If on `main` and behind, run
+   `git pull --ff-only`. If on another branch, or with uncommitted changes,
+   report that and ask before switching or pulling.
+2. Re-read this file after pulling; the current milestone line may have changed.
+3. Check open PRs and the latest CI on `main` (`gh pr list`, `gh run list -b main -L 5`).
+   Note any open or unmerged work before proposing new work.
+4. Run `uv sync --locked` so the environment matches `uv.lock`.
+5. Report a short status (branch, milestone, open PRs, CI state) and confirm
+   the next step with the user before writing the plan.
+
 ## Working style
 
 - **Scope** is whatever the user asks for: one fix, several tasks, or several
