@@ -292,6 +292,7 @@ def _parse_network(name: str, spec: Mapping[str, Any], where: str) -> Network:
             name=name,
             driver=spec.get("driver"),
             external=bool(spec.get("external", False)),
+            resource_name=spec.get("name"),
         )
 
 
@@ -339,12 +340,18 @@ def _describe_validation_error(error: ValidationError, where: str) -> str:
     return f"Compose output has unexpected values at {where}: {shown}{more}."
 
 
-def _config_error_message(result: RunResult) -> str:
+def safe_stderr(stderr: str) -> str:
+    """Redact, then truncate, a command's error output so it is safe to show."""
     known_secrets = [value for key, value in os.environ.items() if is_sensitive_key(key)]
     # Redact first, then truncate, so a cut can never leave part of a secret
     # that the redaction patterns would no longer recognize.
-    stderr = redact_text(result.stderr.strip(), known_values=known_secrets)
-    if len(stderr) > MAX_STDERR_CHARS:
-        stderr = stderr[:MAX_STDERR_CHARS] + " [truncated]"
+    text = redact_text(stderr.strip(), known_values=known_secrets)
+    if len(text) > MAX_STDERR_CHARS:
+        text = text[:MAX_STDERR_CHARS] + " [truncated]"
+    return text
+
+
+def _config_error_message(result: RunResult) -> str:
+    stderr = safe_stderr(result.stderr)
     message = f"docker compose config failed with exit code {result.returncode}"
     return f"{message}: {stderr}" if stderr else f"{message}."

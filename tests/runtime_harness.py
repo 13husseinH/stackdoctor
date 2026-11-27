@@ -31,6 +31,9 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
+from stackdoctor.discovery import parse_compose_config
+from stackdoctor.models import ComposeProject
+
 # postgres:17-alpine (multi-arch index), looked up with
 # `docker buildx imagetools inspect postgres:17-alpine`.
 POSTGRES_IMAGE = (
@@ -147,6 +150,12 @@ class IsolatedProject:
             )
             result[network] = inspect.stdout.strip() == "true"
         return result
+
+    def project(self) -> ComposeProject:
+        """The project as running: its unique name and the isolation override applied."""
+        result = self.compose("config", "--format", "json")
+        assert result.returncode == 0, result.stderr
+        return parse_compose_config(json.loads(result.stdout))
 
     def run_client(self) -> subprocess.CompletedProcess[str]:
         """Run the `api` client once, without (re)starting its dependencies."""

@@ -11,10 +11,12 @@ import typer
 from stackdoctor import __version__
 from stackdoctor.discovery import DEFAULT_TIMEOUT_SECONDS, DiscoveryError, discover
 from stackdoctor.evidence import format_ref
+from stackdoctor.live import DEFAULT_BUDGET_SECONDS, LiveUnavailableError, collect
 from stackdoctor.models import (
     ComposeProject,
     Dependency,
     Finding,
+    LiveSummary,
     PortMapping,
     Service,
     Severity,
@@ -74,6 +76,7 @@ def tolerate_unencodable_output() -> None:
 # Exit codes shared by commands that analyze a project.
 EXIT_FINDINGS = 1  # validate: findings at or above --fail-on
 EXIT_DISCOVERY_FAILED = 3  # the project could not be discovered
+EXIT_LIVE_UNAVAILABLE = 4  # validate --live: Docker could not be reached
 # (2 is Typer's exit code for invalid command-line usage.)
 
 ProjectPath = Annotated[Path, typer.Argument(help="Directory of the Compose project.")]
@@ -135,14 +138,38 @@ def validate(
             help="Lowest severity that makes the command exit with 1.",
         ),
     ] = Severity.ERROR,
+    live: Annotated[
+        bool,
+        typer.Option(
+            "--live",
+            help=(
+                "Also check the running containers (read-only): their state, health and "
+                "networks, and whether published ports answer on the host."
+            ),
+        ),
+    ] = False,
+    live_timeout: Annotated[
+        float,
+        typer.Option(min=1.0, help="Total seconds allowed for the live checks."),
+    ] = DEFAULT_BUDGET_SECONDS,
 ) -> None:
     """Check a Compose project's configuration for integration problems.
 
-    Read-only and deterministic: no containers are started and no AI is used.
+    Read-only: no containers are started or changed and no AI is used. With
+    --live, the project's running containers are inspected too.
     Exit codes: 0 no findings at or above --fail-on, 1 such findings,
-    2 invalid usage, 3 the project could not be discovered.
+    2 invalid usage, 3 the project could not be discovered, 4 live checks
+    could not run (for example, the Docker daemon is not reachable).
     """
-    report = validate_project(_discover_or_exit(path, files, timeout))
+    project = _discover_or_exit(path, files, timeout)
+    snapshot = None
+    if live:
+        try:
+            snapshot = collect(project, timeout=timeout, budget=live_timeout)
+        except LiveUnavailableError as error:
+            typer.echo(f"Error: live checks could not run: {_printable(str(error))}", err=True)
+            raise typer.Exit(code=EXIT_LIVE_UNAVAILABLE) from None
+    report = validate_project(project, live=snapshot)
 
     if json_output:
         typer.echo(report.model_dump_json(indent=2))
@@ -218,8 +245,19 @@ def format_report(report: ValidationReport) -> str:
             lines += ["", *_format_finding(finding)]
     else:
         lines.append("No problems found.")
+    if report.live is not None:
+        lines.append(_format_live(report.live))
     lines += ["", *format_dependencies(report.dependencies)]
     return "\n".join(_printable(line) for line in lines)
+
+
+def _format_live(summary: LiveSummary) -> str:
+    if summary.status == "not_running":
+        return "Live: no containers of this project exist, so no live checks ran."
+    containers = f"{summary.containers} container{'' if summary.containers == 1 else 's'}"
+    checks = f"{summary.host_checks} host port check{'' if summary.host_checks == 1 else 's'}"
+    suffix = "" if summary.complete else " (stopped early: time budget or check limit reached)"
+    return f"Live: {containers} inspected, {checks}{suffix}."
 
 
 def _format_finding(finding: Finding) -> list[str]:

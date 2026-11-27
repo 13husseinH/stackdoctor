@@ -64,6 +64,14 @@ that was fully redacted (for example under a `*_DSN` key) is not analyzed.
 - Hosts that match no service are kept as host references, classified as
   loopback, IP, external (contains a dot) or unknown, for validation to use.
 
+**Live checks** (`stackdoctor.live`, `validate --live`) inspect a running
+project read-only: allowlisted container state from `docker inspect` (through a
+Go template, so the container environment is never returned), and TCP
+connections from the host to published ports. Live rules (SD2xx) turn the
+snapshot into findings that cite `container_inspect` and `host_probe` evidence
+items. Every Docker command is time-limited, the whole collection has a budget,
+and there are no retries. See [`live-checks.md`](live-checks.md).
+
 ## 2. MCP interface
 
 The engine's diagnostic capabilities are exposed as tools through the
@@ -72,15 +80,18 @@ high-level server, `MCPServer`. It was called FastMCP before SDK v2, and it is
 not the separate `fastmcp` package. `stackdoctor mcp` serves it over stdio.
 
 The MCP layer adds no diagnostic logic: each tool calls the same engine
-function the CLI uses and returns the same redacted model. There are two tools,
-both annotated as read-only, non-destructive and idempotent:
+function the CLI uses and returns the same redacted model. There are three
+tools, all annotated as read-only, non-destructive and idempotent:
 
 - `discover_compose_project` wraps `discover()` and returns the
   `ComposeProject` that `stackdoctor scan --json` prints.
 - `validate_compose_project` wraps `discover()` and `validate_project()`, and
   returns the `ValidationReport` that `stackdoctor validate --json` prints.
+- `inspect_compose_runtime` also runs the live checks and returns the report
+  that `stackdoctor validate --live --json` prints. Its time budget, like the
+  command timeout, is fixed when the server starts.
 
-Both share one path-checking discovery function, so they cannot drift apart in
+All three share one path-checking discovery function, so they cannot drift apart in
 what they allow.
 
 **Path restriction.** The caller is an agent, not the person who started the
