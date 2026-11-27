@@ -73,8 +73,8 @@ def test_discovers_fixture_services(basic_compose_dir: Path) -> None:
     assert project.name == "stackdoctor-fixture-basic"
     assert [service.name for service in project.services] == ["api", "db", "web"]
     assert project.networks == (
-        Network(name="backend", driver="bridge"),
-        Network(name="frontend"),
+        Network(name="backend", driver="bridge", resource_name="stackdoctor-fixture-basic_backend"),
+        Network(name="frontend", resource_name="stackdoctor-fixture-basic_frontend"),
     )
 
     api, db, web = project.services

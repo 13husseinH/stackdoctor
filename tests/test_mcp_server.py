@@ -28,6 +28,7 @@ from stackdoctor.validation import validate_project
 
 TOOL = "discover_compose_project"
 VALIDATE_TOOL = "validate_compose_project"
+RUNTIME_TOOL = "inspect_compose_runtime"
 SENTINEL = "SD_FAKE_SENTINEL_MCP_0301"
 
 
@@ -90,7 +91,7 @@ def test_tools_are_listed_as_read_only() -> None:
 
     tools = asyncio.run(list_tools()).tools
 
-    assert sorted(tool.name for tool in tools) == [TOOL, VALIDATE_TOOL]
+    assert sorted(tool.name for tool in tools) == [TOOL, RUNTIME_TOOL, VALIDATE_TOOL]
     for tool in tools:
         assert tool.annotations is not None
         assert tool.annotations.read_only_hint is True
@@ -413,3 +414,56 @@ def test_mcp_command_rejects_missing_root(monkeypatch: pytest.MonkeyPatch, tmp_p
     assert result.stdout == ""
     assert result.stderr.startswith("Error: root is not a directory:")
     assert calls == []
+
+
+# --- inspect_compose_runtime ----------------------------------------------------
+
+
+class DockerRunner(FakeRunner):
+    """Answers discovery with the fixture, and live `docker ps` with ``ps``."""
+
+    def __init__(self, config: str, ps: RunResult) -> None:
+        super().__init__()
+        self.config = config
+        self.ps = ps
+
+    def __call__(self, args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+        self.calls.append((list(args), cwd, timeout))
+        return RunResult(0, self.config, "") if args[1] == "compose" else self.ps
+
+
+def test_runtime_tool_reports_a_project_that_is_not_running(
+    basic_compose_dir: Path, basic_fixture_secrets: tuple[str, ...]
+) -> None:
+    config = (basic_compose_dir / "config.json").read_text(encoding="utf-8")
+    runner = DockerRunner(config, RunResult(0, "", ""))
+    server = create_server([basic_compose_dir.parent], runner=runner, timeout=7)
+
+    result = call_tool(server, {"project_dir": "basic"}, RUNTIME_TOOL)
+
+    assert not result.is_error
+    assert result.structured_content is not None
+    assert result.structured_content["live"] == {
+        "status": "not_running",
+        "containers": 0,
+        "host_checks": 0,
+        "complete": True,
+    }
+    assert [call[0][1] for call in runner.calls] == ["compose", "ps"]
+    assert all(call[2] == 7 for call in runner.calls)
+    for secret in basic_fixture_secrets:
+        assert secret not in all_output(result)
+
+
+def test_runtime_tool_reports_unreachable_docker_as_a_tool_error(
+    basic_compose_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SD_TEST_DOCKER_TOKEN", SENTINEL)
+    config = (basic_compose_dir / "config.json").read_text(encoding="utf-8")
+    runner = DockerRunner(config, RunResult(1, "", f"cannot connect ({SENTINEL})"))
+    server = create_server([basic_compose_dir.parent], runner=runner)
+
+    text = error_text(call_tool(server, {"project_dir": "basic"}, RUNTIME_TOOL))
+
+    assert "Live checks could not run: docker ps failed with exit code 1" in text
+    assert SENTINEL not in text

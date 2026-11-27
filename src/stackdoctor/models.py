@@ -122,6 +122,8 @@ class Network(_Model):
     name: str
     driver: str | None = None
     external: bool = False
+    # The Docker network's actual name, for example "myproject_default".
+    resource_name: str | None = None
 
 
 class Dependency(_Model):
@@ -220,6 +222,17 @@ class Finding(_Model):
     evidence: tuple[EvidenceRef, ...] = Field(min_length=1)
 
 
+class LiveSummary(_Model):
+    """What `validate --live` checked."""
+
+    # "not_running": the project has no containers, so no live check ran.
+    status: Literal["checked", "not_running"]
+    containers: int = 0
+    host_checks: int = 0
+    # False when the time budget or the check limit stopped collection early.
+    complete: bool = True
+
+
 class ValidationReport(_Model):
     """The result of validating one Compose project.
 
@@ -235,6 +248,8 @@ class ValidationReport(_Model):
     error_count: int = 0
     warning_count: int = 0
     evidence: tuple[EvidenceItem, ...] = ()
+    # Present only when live checks ran (`validate --live`).
+    live: LiveSummary | None = None
 
     @model_validator(mode="after")
     def _check_evidence_items(self) -> Self:

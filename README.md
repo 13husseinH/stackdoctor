@@ -159,14 +159,25 @@ error   SD103  api  db:5433 is a host port
 | 1 | Findings at or above `--fail-on` |
 | 2 | Invalid command-line usage |
 | 3 | The project could not be discovered (`scan` uses the same code) |
+| 4 | `--live` only: the live checks could not run (for example, Docker is not running) |
+
+#### Checking the running project
+
+`stackdoctor validate --live` also inspects the project's running containers,
+read-only: whether they exited, restart or are unhealthy, whether they are on
+the networks the configuration lists, and whether published ports answer on
+the host. It never starts or changes containers and never reads their
+environment. See [`docs/live-checks.md`](docs/live-checks.md).
 
 ### Connecting an MCP client
 
 `stackdoctor mcp` runs an [MCP](https://modelcontextprotocol.io) server over
-stdio. It offers two read-only tools: `discover_compose_project`, which returns
-the same redacted result as `stackdoctor scan --json`, and
+stdio. It offers three read-only tools: `discover_compose_project`, which
+returns the same redacted result as `stackdoctor scan --json`;
 `validate_compose_project`, which returns the same report as
-`stackdoctor validate --json`. Agents such as Claude or HolmesGPT can call them.
+`stackdoctor validate --json`; and `inspect_compose_runtime`, which adds the
+live checks of `stackdoctor validate --live`. Agents such as Claude or
+HolmesGPT can call them.
 
 The tools only reach projects inside the allowed roots. Paths are resolved,
 including `..` and symlinks, before they are checked. Desktop clients start
@@ -204,7 +215,6 @@ to the server entry; Docker uses that variable to find
 > **Planned, not yet implemented.** The interface may change.
 
 ```bash
-stackdoctor validate                     # M3: also check live connectivity
 stackdoctor diagnose --provider openai   # AI-assisted root cause analysis
 ```
 

@@ -252,6 +252,40 @@
       "type": "object"
     },
     "JsonValue": {},
+    "LiveSummary": {
+      "additionalProperties": false,
+      "description": "What `validate --live` checked.",
+      "properties": {
+        "complete": {
+          "default": true,
+          "title": "Complete",
+          "type": "boolean"
+        },
+        "containers": {
+          "default": 0,
+          "title": "Containers",
+          "type": "integer"
+        },
+        "host_checks": {
+          "default": 0,
+          "title": "Host Checks",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "checked",
+            "not_running"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "LiveSummary",
+      "type": "object"
+    },
     "Severity": {
       "enum": [
         "error",
@@ -292,6 +326,17 @@
       },
       "title": "Findings",
       "type": "array"
+    },
+    "live": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LiveSummary"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "project": {
       "title": "Project",
