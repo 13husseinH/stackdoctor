@@ -1,9 +1,13 @@
 name: Docker integration
 
-# Live tests that run the real `docker compose config` against the test
-# fixtures (tests marked `docker`, opted in with --run-docker; see
-# tests/conftest.py). Ubuntu only: GitHub's Ubuntu runners ship Docker with the
-# Compose plugin.
+# Tests that need real Docker (see tests/conftest.py). Ubuntu only: GitHub's
+# Ubuntu runners ship Docker with the Compose plugin.
+#
+# - docker-live-tests: the real `docker compose config` against the test
+#   fixtures (tests marked `docker`, --run-docker), and the real CLI on the
+#   real-world corpus. Nothing is started.
+# - runtime-fault-tests: starts the fault fixtures in isolation and confirms
+#   each fails as documented (tests marked `runtime`, --run-runtime).
 #
 # Deliberately not part of the `ci-success` gate in ci.yml. A Compose upgrade
 # on the runner image can legitimately change `docker compose config` output
@@ -66,3 +70,41 @@ jobs:
 
       - name: Run StackDoctor on the real-world corpus
         run: uv run python scripts/corpus.py run
+
+  # Fault injection: starts each deliberately broken fault fixture and checks
+  # that it fails at runtime as docs/fault-scenarios.md says. GitHub's runners
+  # are disposable VMs, and the harness (tests/runtime_harness.py) isolates
+  # each run further: unique project names, internal networks, no published
+  # ports, and teardown with volumes.
+  runtime-fault-tests:
+    name: Runtime fault scenarios (Ubuntu, Python 3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install dependencies from lockfile
+        run: uv sync --locked
+
+      - name: Show Docker and Compose versions
+        run: |
+          docker --version
+          docker compose version
+
+      # Pulled up front so pull time does not count against test timeouts.
+      - name: Pull the pinned PostgreSQL image
+        run: |
+          image=$(uv run python -c "import sys; sys.path.insert(0, 'tests'); from runtime_harness import POSTGRES_IMAGE; print(POSTGRES_IMAGE)")
+          docker pull "$image"
+
+      - name: Run runtime fault tests
+        run: uv run pytest --run-runtime -m runtime -v

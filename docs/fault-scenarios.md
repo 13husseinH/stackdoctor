@@ -13,8 +13,10 @@ Each scenario has a fixture under `tests/fixtures/compose/faults/<name>/`:
   with Docker Compose v5.6.1;
 - `expected.json`: exactly the findings StackDoctor must report.
 
-The fixtures are only ever parsed, never started. Confirming each failure live,
-by starting the project in an isolated environment, is planned for M3.
+Unit tests only parse the fixtures. **Every scenario is also confirmed at
+runtime**: `tests/test_fault_runtime.py` starts each fixture in an isolated,
+disposable environment and checks that it fails with the symptom documented
+below (see [Runtime confirmation](#runtime-confirmation)).
 
 | Rule | Scenario | Fixture | Severity |
 |---|---|---|---|
@@ -101,10 +103,11 @@ by starting the project in an isolated environment, is planned for M3.
 - **Configuration.** `api` has
   `depends_on: { db: { condition: service_healthy } }`, but `db` defines no
   healthcheck (or disables it).
-- **Runtime symptom.** `docker compose up` cannot start `api`, because `db`
-  never reports healthy.
-- **Why Compose accepts it.** `docker compose config` does not check it.
-  Verified with Compose v5.6.1.
+- **Runtime symptom.** `docker compose up` fails at once, without waiting:
+  `dependency failed to start: container <db> has no healthcheck configured`,
+  and `api` is created but never started.
+- **Why Compose accepts it.** `docker compose config` does not check it; only
+  `up` does. Verified with Compose v5.6.1.
 - **Detection.** The rule fires for a `service_healthy` condition on a target
   whose Compose healthcheck is missing or disabled.
 - **Severity.** Warning, because the target's image may define its own
@@ -185,6 +188,41 @@ nothing else. Empty values and `*_FILE` paths get no label.
   create more databases.
 - **Evidence.** The client's database setting, and the server's `POSTGRES_DB`
   (or its environment, when the default applies).
+
+## Runtime confirmation
+
+`uv run pytest --run-runtime -m runtime` starts every fixture and checks the
+runtime symptom. It also runs in the Docker integration workflow on GitHub's
+disposable runners. **These tests start deliberately broken containers**, so
+the harness (`tests/runtime_harness.py`) isolates every run:
+
+- a unique project name (`sdrt-<fixture>-<random>`), so nothing is shared with
+  other projects;
+- every network is `internal: true` (no internet or host network access), and
+  published host ports are removed;
+- every container is labeled `dev.stackdoctor.test=runtime`;
+- the PostgreSQL image is pinned by digest;
+- `docker compose down --volumes --remove-orphans` always runs at the end;
+- every command has a timeout.
+
+The fixtures' `api` image (`example/api:1.0`) does not exist. The harness
+replaces it with a client from the same pinned PostgreSQL image that runs
+`psql "$DATABASE_URL" -c 'select 1'` once: the connection the real service
+would make. A positive control (`tests/fixtures/runtime/control/`) uses the
+same client and server, correctly configured, and must connect; it also checks
+that the networks really are internal and nothing is published. Observed with
+Docker Engine 29.9 and Compose v5.6.1:
+
+| Rule | Fixture | Observed runtime failure |
+|---|---|---|
+| SD101 | `unknown-host` | `could not translate host name "postgress"` |
+| SD102 | `no-shared-network` | `could not translate host name "db"` |
+| SD103 | `host-port-internal` | `connection to server at "db" (...), port 5433 failed: Connection refused` |
+| SD104 | `localhost-reference` | `connection to server at "localhost" (...), port 5432 failed: Connection refused` |
+| SD105 | `healthy-without-healthcheck` | `dependency failed to start: container ... has no healthcheck configured` |
+| SD106 | `credential-mismatch` | `FATAL:  password authentication failed for user "app"` |
+| SD107 | `postgres-no-password` | `db` exits: `Database is uninitialized and superuser password is not specified` |
+| SD108 | `database-mismatch` | `FATAL:  database "orders" does not exist` |
 
 ## Not covered yet
 

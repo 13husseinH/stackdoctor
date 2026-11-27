@@ -197,4 +197,8 @@ findings from M4 onward.
 - Diagnostic operations are read-only by default. Changes to infrastructure
   require explicit authorization.
 - Tool execution is bounded: timeouts, retry limits, and agent cost limits.
-- Fault injection runs only in dedicated, isolated test environments.
+- Fault injection runs only in dedicated, isolated test environments. The
+  runtime fault tests (`--run-runtime`) start broken fixtures under unique
+  project names, on internal networks, without published ports, with pinned
+  images, and always tear them down with their volumes
+  (`tests/runtime_harness.py`). In CI they run on disposable GitHub runners.

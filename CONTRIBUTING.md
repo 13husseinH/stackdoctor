@@ -107,6 +107,12 @@ redacted `ComposeProject` to findings, registered in `ALL_RULES`.
    `expected.json`.
 6. **Document it** in `docs/fault-scenarios.md` and the rule table in the
    README.
+7. **Confirm it at runtime.** Add a `Scenario` to `tests/test_fault_runtime.py`
+   with the symptom you documented, and run
+   `uv run pytest --run-runtime -m runtime`. This starts the broken fixture in
+   an isolated environment (see "Runtime confirmation" in
+   `docs/fault-scenarios.md`); run it only with Docker you are allowed to use
+   for tests.
 
 **Check the rule against the real-world corpus.** `tests/test_corpus.py`
 fails if a rule changes the findings on any captured project. Review each new

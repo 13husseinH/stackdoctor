@@ -2,8 +2,10 @@
 
 One directory per fault scenario. The catalog is in
 [`docs/fault-scenarios.md`](../../../../docs/fault-scenarios.md). These
-projects are broken on purpose, are only parsed, and must never be started
-outside an isolated test environment.
+projects are broken on purpose and must never be started outside an isolated
+test environment. The unit tests only parse them; the runtime tests
+(`--run-runtime`) start them through `tests/runtime_harness.py`, which isolates
+every run.
 
 Each directory holds:
 
