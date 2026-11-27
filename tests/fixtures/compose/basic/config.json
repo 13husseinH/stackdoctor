@@ -1,0 +1,92 @@
+{
+  "name": "stackdoctor-fixture-basic",
+  "networks": {
+    "backend": {
+      "name": "stackdoctor-fixture-basic_backend",
+      "driver": "bridge",
+      "ipam": {}
+    },
+    "frontend": {
+      "name": "stackdoctor-fixture-basic_frontend",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "api": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "API_TOKEN": "SD_FAKE_SENTINEL_API_TOKEN_0103",
+        "DATABASE_URL": "postgres://app:SD_FAKE_SENTINEL_URL_PASSWORD_0101@db:5432/app",
+        "Db_Password": "SD_FAKE_SENTINEL_DB_PASSWORD_0102",
+        "LOG_LEVEL": "info",
+        "STRIPE_KEY": "SD_FAKE_SENTINEL_STRIPE_KEY_0104"
+      },
+      "image": "example/api:1.0",
+      "networks": {
+        "backend": null,
+        "frontend": null
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "host_ip": "127.0.0.1",
+          "target": 8000,
+          "published": "8000",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_DB": "app",
+        "POSTGRES_PASSWORD": "SD_FAKE_SENTINEL_POSTGRES_PASSWORD_0105",
+        "POSTGRES_USER": "app"
+      },
+      "image": "postgres:17-alpine",
+      "networks": {
+        "backend": null
+      },
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "PGPASSWORD=SD_FAKE_SENTINEL_HEALTHCHECK_0106 pg_isready -U app"
+        ],
+        "timeout": "3s",
+        "interval": "5s",
+        "retries": 5
+      }
+    },
+    "web": {
+      "restart": "unless-stopped",
+      "command": null,
+      "entrypoint": null,
+      "image": "nginx:1.27-alpine",
+      "networks": {
+        "frontend": null
+      },
+      "depends_on": {
+        "api": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "8080",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}
