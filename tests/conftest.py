@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -37,6 +38,15 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=False,
         help="Run tests marked `docker` (they need the Docker CLI with Compose v2).",
     )
+    parser.addoption(
+        "--run-runtime",
+        action="store_true",
+        default=False,
+        help=(
+            "Run tests marked `runtime`. They START containers from deliberately broken "
+            "fixtures, isolated under unique project names on internal networks."
+        ),
+    )
 
 
 def _docker_compose_available() -> bool:
@@ -54,17 +64,45 @@ def _docker_compose_available() -> bool:
     return completed.returncode == 0
 
 
+def _docker_daemon_available() -> bool:
+    if not _docker_compose_available():
+        return False
+    try:
+        completed = subprocess.run(
+            ["docker", "info", "--format", "{{.ServerVersion}}"],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return completed.returncode == 0
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    # Skip `docker` tests unless explicitly requested and actually runnable, so
-    # the default run (and CI, which has no Docker requirement) stays green.
-    docker_items = [item for item in items if item.get_closest_marker("docker")]
-    if not docker_items:
+    # Skip `docker` and `runtime` tests unless explicitly requested and actually
+    # runnable, so the default run (and CI, which has no Docker requirement)
+    # stays green. `docker` tests only need the CLI; `runtime` tests start
+    # containers and need a running daemon.
+    _skip_unless(config, items, "docker", "--run-docker", _docker_compose_available)
+    _skip_unless(config, items, "runtime", "--run-runtime", _docker_daemon_available)
+
+
+def _skip_unless(
+    config: pytest.Config,
+    items: list[pytest.Item],
+    marker: str,
+    option: str,
+    available: Callable[[], bool],
+) -> None:
+    marked = [item for item in items if item.get_closest_marker(marker)]
+    if not marked:
         return
-    if not config.getoption("--run-docker"):
-        reason = "needs --run-docker"
-    elif not _docker_compose_available():
-        reason = "Docker CLI with Compose v2 is not available"
+    if not config.getoption(option):
+        reason = f"needs {option}"
+    elif not available():
+        reason = f"Docker is not available for `{marker}` tests"
     else:
         return
-    for item in docker_items:
+    for item in marked:
         item.add_marker(pytest.mark.skip(reason=reason))

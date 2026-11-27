@@ -93,6 +93,8 @@ addopts = ["-ra", "--strict-markers", "--strict-config"]
 markers = [
     # Skipped unless `--run-docker` is passed and Docker is available (tests/conftest.py).
     "docker: needs the Docker CLI with Compose v2; opt in with --run-docker",
+    # Skipped unless `--run-runtime` is passed and a Docker daemon is running.
+    "runtime: starts containers from broken fixtures in isolation; opt in with --run-runtime",
 ]
 
 [tool.coverage.run]

@@ -1,0 +1,19 @@
+# Positive control for the runtime fault tests: the same client and server as
+# the fault scenarios, configured correctly. If this project does not connect,
+# a scenario's failure could come from the harness instead of the fault.
+# Test fixture only. Credentials are fake SD_FAKE_SENTINEL_ values.
+name: stackdoctor-runtime-control
+
+services:
+  api:
+    image: example/api:1.0
+    environment:
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_CONTROL_PASSWORD_0701@db:5432/app
+    depends_on:
+      - db
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_CONTROL_PASSWORD_0701
