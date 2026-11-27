@@ -1,0 +1,359 @@
+"""Tests for the MCP server, using the SDK's in-memory client (no Docker)."""
+
+import asyncio
+import json
+import os
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+from mcp import Client
+from mcp.server.mcpserver import MCPServer
+from mcp.types import CallToolResult, TextContent
+from typer.testing import CliRunner
+
+from stackdoctor import cli, mcp_server
+from stackdoctor.discovery import RunResult, parse_compose_config
+from stackdoctor.mcp_server import (
+    COMPOSE_FILE_OUTSIDE_ROOTS,
+    INVALID_PATH,
+    NOT_FOUND,
+    OUTSIDE_ROOTS,
+    create_server,
+)
+
+TOOL = "discover_compose_project"
+SENTINEL = "SD_FAKE_SENTINEL_MCP_0301"
+
+
+class FakeRunner:
+    def __init__(self, result: RunResult | None = None, error: Exception | None = None) -> None:
+        self.result = result or RunResult(0, '{"name": "demo", "services": {}}', "")
+        self.error = error
+        self.calls: list[tuple[list[str], Path, float]] = []
+
+    def __call__(self, args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+        self.calls.append((list(args), cwd, timeout))
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+async def _call(server: MCPServer, arguments: dict[str, Any]) -> CallToolResult:
+    async with Client(server) as client:
+        return await client.call_tool(TOOL, arguments)
+
+
+def call_tool(server: MCPServer, arguments: dict[str, Any]) -> CallToolResult:
+    return asyncio.run(_call(server, arguments))
+
+
+def error_text(result: CallToolResult) -> str:
+    assert result.is_error
+    assert result.structured_content is None
+    (content,) = result.content
+    assert isinstance(content, TextContent)
+    return content.text
+
+
+def all_output(result: CallToolResult) -> str:
+    texts = [c.text for c in result.content if isinstance(c, TextContent)]
+    return "\n".join(texts) + json.dumps(result.structured_content)
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    path = tmp_path / "root"
+    (path / "project").mkdir(parents=True)
+    return path
+
+
+@pytest.fixture
+def outside(tmp_path: Path) -> Path:
+    path = tmp_path / "outside"
+    path.mkdir()
+    return path
+
+
+# --- Tool definition -----------------------------------------------------------
+
+
+def test_tool_is_listed_as_read_only() -> None:
+    async def list_tools() -> Any:
+        async with Client(create_server([Path.cwd()])) as client:
+            return await client.list_tools()
+
+    (tool,) = asyncio.run(list_tools()).tools
+
+    assert tool.name == TOOL
+    assert tool.annotations is not None
+    assert tool.annotations.read_only_hint is True
+    assert tool.annotations.destructive_hint is False
+    assert tool.annotations.idempotent_hint is True
+    assert tool.annotations.open_world_hint is False
+    # The client may choose paths but not the timeout.
+    assert set(tool.input_schema["properties"]) == {"project_dir", "compose_files"}
+    assert tool.input_schema["required"] == ["project_dir"]
+    assert tool.output_schema is not None
+
+
+def test_create_server_requires_existing_roots(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="At least one root"):
+        create_server([])
+    with pytest.raises(OSError):
+        create_server([tmp_path / "missing"])
+
+
+# --- Success --------------------------------------------------------------------
+
+
+def test_returns_same_shape_as_scan_json(
+    basic_compose_dir: Path, basic_fixture_secrets: tuple[str, ...]
+) -> None:
+    stdout = (basic_compose_dir / "config.json").read_text(encoding="utf-8")
+    server = create_server([basic_compose_dir.parent], runner=FakeRunner(RunResult(0, stdout, "")))
+
+    result = call_tool(server, {"project_dir": "basic"})
+
+    assert not result.is_error
+    expected = parse_compose_config(json.loads(stdout)).model_dump(mode="json")
+    assert result.structured_content == expected
+    (content,) = result.content
+    assert isinstance(content, TextContent)
+    assert json.loads(content.text) == expected
+    for secret in basic_fixture_secrets:
+        assert secret not in all_output(result)
+
+
+def test_paths_are_resolved_and_timeout_is_fixed(root: Path) -> None:
+    runner = FakeRunner()
+    server = create_server([root], runner=runner, timeout=7)
+    (root / "project" / "compose.yaml").touch()
+
+    relative = call_tool(server, {"project_dir": "project", "compose_files": ["compose.yaml"]})
+    absolute = call_tool(server, {"project_dir": str(root / "project" / ".." / "project")})
+
+    assert not relative.is_error
+    assert not absolute.is_error
+    project = (root / "project").resolve()
+    compose_file = str(project / "compose.yaml")
+    assert runner.calls == [
+        (
+            ["docker", "compose", "-f", compose_file, "config", "--format", "json"],
+            project,
+            7,
+        ),
+        (["docker", "compose", "config", "--format", "json"], project, 7),
+    ]
+
+
+def test_any_configured_root_is_allowed(root: Path, outside: Path) -> None:
+    runner = FakeRunner()
+    server = create_server([root, outside], runner=runner)
+
+    result = call_tool(server, {"project_dir": str(outside)})
+
+    assert not result.is_error
+    assert runner.calls[0][1] == outside.resolve()
+
+
+# --- Errors ---------------------------------------------------------------------
+
+
+def test_discovery_error_becomes_redacted_tool_error(root: Path) -> None:
+    runner = FakeRunner(RunResult(1, "", f"DB_PASSWORD={SENTINEL} is invalid"))
+    server = create_server([root], runner=runner)
+
+    text = error_text(call_tool(server, {"project_dir": "project"}))
+
+    assert text.endswith(
+        "docker compose config failed with exit code 1: DB_PASSWORD=[REDACTED] is invalid"
+    )
+    assert SENTINEL not in text
+    assert "Traceback" not in text
+
+
+def test_docker_missing_becomes_tool_error(root: Path) -> None:
+    server = create_server([root], runner=FakeRunner(error=FileNotFoundError("docker")))
+
+    text = error_text(call_tool(server, {"project_dir": "project"}))
+
+    assert text.endswith("Docker CLI not found on PATH. Install Docker with the Compose plugin.")
+
+
+@pytest.mark.parametrize(
+    "project_dir",
+    [
+        "..",
+        "../..",
+        "project/../../outside",
+        "OUTSIDE_ABSOLUTE",
+        # Does not exist and is outside: must report "outside", not "not found",
+        # so the tool cannot probe for paths outside the roots.
+        "../does-not-exist",
+    ],
+)
+def test_project_dir_outside_roots_is_rejected(root: Path, outside: Path, project_dir: str) -> None:
+    runner = FakeRunner()
+    server = create_server([root], runner=runner)
+    if project_dir == "OUTSIDE_ABSOLUTE":
+        project_dir = str(outside)
+
+    text = error_text(call_tool(server, {"project_dir": project_dir}))
+
+    assert text.endswith(OUTSIDE_ROOTS)
+    assert str(outside) not in text
+    assert str(root) not in text
+    assert runner.calls == []
+
+
+def test_symlink_escaping_roots_is_rejected(root: Path, outside: Path) -> None:
+    link = root / "link"
+    try:
+        os.symlink(outside, link, target_is_directory=True)
+    except OSError as error:  # Windows without Developer Mode or admin rights
+        pytest.skip(f"cannot create symlinks here: {error}")
+    runner = FakeRunner()
+    server = create_server([root], runner=runner)
+
+    text = error_text(call_tool(server, {"project_dir": "link"}))
+
+    assert text.endswith(OUTSIDE_ROOTS)
+    assert runner.calls == []
+
+
+@pytest.mark.parametrize("compose_file", ["../../outside/compose.yaml", "OUTSIDE_ABSOLUTE"])
+def test_compose_file_outside_roots_is_rejected(
+    root: Path, outside: Path, compose_file: str
+) -> None:
+    runner = FakeRunner()
+    server = create_server([root], runner=runner)
+    if compose_file == "OUTSIDE_ABSOLUTE":
+        compose_file = str(outside / "compose.yaml")
+
+    result = call_tool(server, {"project_dir": "project", "compose_files": [compose_file]})
+
+    assert error_text(result).endswith(COMPOSE_FILE_OUTSIDE_ROOTS)
+    assert runner.calls == []
+
+
+def test_missing_directory_inside_roots(root: Path) -> None:
+    runner = FakeRunner()
+    server = create_server([root], runner=runner)
+
+    text = error_text(call_tool(server, {"project_dir": "missing"}))
+
+    assert text.endswith(NOT_FOUND)
+    assert str(root) not in text
+    assert runner.calls == []
+
+
+def test_path_with_nul_byte_is_rejected(root: Path) -> None:
+    server = create_server([root], runner=FakeRunner())
+
+    assert error_text(call_tool(server, {"project_dir": "bad\0path"})).endswith(INVALID_PATH)
+
+
+def test_unresolvable_path_is_rejected(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    runner = FakeRunner()
+    server = create_server([root], runner=runner)  # roots resolve before the patch
+
+    def failing_resolve(self: Path, strict: bool = False) -> Path:
+        raise OSError("simulated resolve failure")
+
+    monkeypatch.setattr(Path, "resolve", failing_resolve)
+
+    assert error_text(call_tool(server, {"project_dir": "project"})).endswith(INVALID_PATH)
+    assert runner.calls == []
+
+
+# --- Secret leaks -----------------------------------------------------------------
+
+
+def test_tool_never_outputs_fixture_secrets(
+    basic_compose_dir: Path,
+    basic_fixture_secrets: tuple[str, ...],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secrets = basic_fixture_secrets
+    monkeypatch.setenv("STACKDOCTOR_TEST_SECRET", secrets[-1])
+    stdout = (basic_compose_dir / "config.json").read_text(encoding="utf-8")
+    stderr = (
+        f"DB_PASSWORD={secrets[0]}\npostgres://app:{secrets[1]}@db:5432\n"
+        f'"API_TOKEN": "{secrets[2]}"\n{secrets[-1]}'
+    )
+    results = [
+        RunResult(0, stdout, ""),
+        RunResult(1, "", stderr),
+        RunResult(0, stdout[:-20], ""),
+        RunResult(0, stdout.replace('"target": 8000', f'"target": "{secrets[3]}"'), ""),
+    ]
+
+    for run_result in results:
+        server = create_server([basic_compose_dir.parent], runner=FakeRunner(run_result))
+        output = all_output(call_tool(server, {"project_dir": "basic"}))
+        for secret in secrets:
+            assert secret not in output
+
+
+# --- `stackdoctor mcp` command ------------------------------------------------------
+
+
+class FakeServer:
+    def __init__(self) -> None:
+        self.transports: list[str] = []
+
+    def run(self, transport: str) -> None:
+        self.transports.append(transport)
+
+
+def patch_create_server(monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[str, Any]], FakeServer]:
+    calls: list[dict[str, Any]] = []
+    fake = FakeServer()
+
+    def fake_create_server(roots: Sequence[Path], *, timeout: float) -> FakeServer:
+        calls.append({"roots": list(roots), "timeout": timeout})
+        return fake
+
+    monkeypatch.setattr(mcp_server, "create_server", fake_create_server)
+    return calls, fake
+
+
+cli_runner = CliRunner(env={"TERM": "dumb", "NO_COLOR": "1"})
+
+
+def test_mcp_command_passes_roots_and_timeout(
+    monkeypatch: pytest.MonkeyPatch, root: Path, outside: Path
+) -> None:
+    calls, fake = patch_create_server(monkeypatch)
+
+    result = cli_runner.invoke(
+        cli.app, ["mcp", "--root", str(root), "--root", str(outside), "--timeout", "12"]
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert calls == [{"roots": [root, outside], "timeout": 12.0}]
+    assert fake.transports == ["stdio"]
+    # stdout is the protocol channel: the command itself must not print to it.
+    assert result.stdout == ""
+
+
+def test_mcp_command_defaults_to_current_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls, _ = patch_create_server(monkeypatch)
+
+    result = cli_runner.invoke(cli.app, ["mcp"])
+
+    assert result.exit_code == 0, result.stderr
+    assert calls == [{"roots": [Path.cwd()], "timeout": 30.0}]
+
+
+def test_mcp_command_rejects_missing_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    calls, _ = patch_create_server(monkeypatch)
+
+    result = cli_runner.invoke(cli.app, ["mcp", "--root", str(tmp_path / "missing")])
+
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert result.stderr.startswith("Error: root is not a directory:")
+    assert calls == []

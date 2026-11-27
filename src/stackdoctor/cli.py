@@ -82,6 +82,43 @@ def scan(
         typer.echo(format_project(project))
 
 
+@app.command("mcp")
+def mcp_command(
+    roots: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--root",
+            metavar="DIR",
+            help=(
+                "Directory clients may discover projects in (repeatable). "
+                "Defaults to the current directory."
+            ),
+        ),
+    ] = None,
+    timeout: Annotated[
+        float,
+        typer.Option(min=1.0, help="Seconds allowed for each `docker compose config` call."),
+    ] = DEFAULT_TIMEOUT_SECONDS,
+) -> None:
+    """Run the StackDoctor MCP server over stdio.
+
+    Exposes read-only Compose discovery as an MCP tool for clients such as
+    Claude Desktop or HolmesGPT. Clients can only reach projects inside the
+    allowed roots.
+    """
+    # Imported here so other commands do not pay for loading the MCP SDK.
+    from stackdoctor.mcp_server import create_server
+
+    root_paths = roots or [Path.cwd()]
+    for root in root_paths:
+        if not root.is_dir():
+            # stdout is the MCP protocol channel; errors go to stderr only.
+            typer.echo(f"Error: root is not a directory: {_printable(str(root))}", err=True)
+            raise typer.Exit(code=2)
+
+    create_server(root_paths, timeout=timeout).run("stdio")
+
+
 def format_project(project: ComposeProject) -> str:
     """Render a discovered project as plain, human-readable text."""
     lines = [

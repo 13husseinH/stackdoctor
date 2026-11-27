@@ -39,8 +39,33 @@ error-prone.
 ## 2. MCP interface
 
 The engine's diagnostic capabilities are exposed as tools through the
-**official MCP Python SDK** (the `mcp` package and its bundled FastMCP
-implementation, not the separate `fastmcp` package).
+**official MCP Python SDK** (the `mcp` package, v2) and its bundled
+high-level server, `MCPServer`. It was called FastMCP before SDK v2, and it is
+not the separate `fastmcp` package. `stackdoctor mcp` serves it over stdio.
+
+The MCP layer adds no diagnostic logic: each tool calls the same engine
+function the CLI uses and returns the same redacted model. Today there is one
+tool, `discover_compose_project`, which wraps `discover()` and returns the
+`ComposeProject` that `stackdoctor scan --json` prints. It is annotated as
+read-only, non-destructive and idempotent.
+
+**Path restriction.** The caller is an agent, not the person who started the
+server, so tools may only reach directories under allowed roots: the
+`--root` options, or the current directory by default. The project directory
+and every Compose file are resolved (following `..` and symlinks) before they
+are compared with the roots, which are resolved at startup. The root check runs
+before any existence check, so the tool cannot be used to probe for paths
+outside the roots. Compose's own `include:`, `extends:` and `env_file:` entries
+are part of the project's definition and are not restricted.
+
+**Bounded execution.** The `docker compose config` timeout is set when the
+server starts (`--timeout`, default 30 seconds) and is not a tool argument, so a
+client cannot raise it.
+
+**Errors.** A `DiscoveryError` becomes an MCP tool error (`is_error`) that
+carries only its already-redacted message. Path errors use fixed messages that
+contain no host paths. Any unexpected exception reaches the client only as the
+SDK's generic `Error executing tool <name>`, with no traceback.
 
 ## 3. External agent compatibility
 
