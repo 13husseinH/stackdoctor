@@ -1,0 +1,55 @@
+# Test fixture for StackDoctor discovery. Not a real deployment.
+#
+# Every credential below is an obviously fake SD_FAKE_SENTINEL_ value. Tests
+# assert that none of them ever appear in StackDoctor output.
+#
+# Kept free of build contexts, bind mounts and env_file entries so that the
+# captured `docker compose config` output contains no host-specific paths.
+name: stackdoctor-fixture-basic
+
+services:
+  web:
+    image: nginx:1.27-alpine
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+    networks:
+      - frontend
+    restart: unless-stopped
+
+  api:
+    image: example/api:1.0
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_URL_PASSWORD_0101@db:5432/app
+      Db_Password: SD_FAKE_SENTINEL_DB_PASSWORD_0102
+      API_TOKEN: SD_FAKE_SENTINEL_API_TOKEN_0103
+      STRIPE_KEY: SD_FAKE_SENTINEL_STRIPE_KEY_0104
+      LOG_LEVEL: info
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - frontend
+      - backend
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_POSTGRES_PASSWORD_0105
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=SD_FAKE_SENTINEL_HEALTHCHECK_0106 pg_isready -U app"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - backend
+
+networks:
+  frontend:
+  backend:
+    driver: bridge

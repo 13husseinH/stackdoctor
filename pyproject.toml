@@ -89,6 +89,10 @@ warn_required_dynamic_aliases = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
+markers = [
+    # Skipped unless `--run-docker` is passed and Docker is available (tests/conftest.py).
+    "docker: needs the Docker CLI with Compose v2; opt in with --run-docker",
+]
 
 [tool.coverage.run]
 source = ["stackdoctor"]

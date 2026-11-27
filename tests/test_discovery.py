@@ -1,0 +1,403 @@
+"""Tests for Compose discovery, using fake runners (no Docker needed)."""
+
+import json
+import re
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from stackdoctor.discovery import (
+    MAX_STDERR_CHARS,
+    ComposeConfigError,
+    ComposeOutputError,
+    ComposeTimeoutError,
+    DiscoveryError,
+    DockerNotFoundError,
+    RunResult,
+    discover,
+    parse_compose_config,
+    subprocess_runner,
+)
+from stackdoctor.models import (
+    Healthcheck,
+    Network,
+    PortMapping,
+    ServiceDependency,
+)
+from stackdoctor.redaction import REDACTED
+
+SENTINEL = "SD_FAKE_SENTINEL_DISCOVERY_0201"
+
+
+class FakeRunner:
+    """Records calls and returns a fixed result or raises a fixed exception."""
+
+    def __init__(self, result: RunResult | None = None, error: Exception | None = None) -> None:
+        self.result = result
+        self.error = error
+        self.calls: list[tuple[list[str], Path, float]] = []
+
+    def __call__(self, args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+        self.calls.append((list(args), cwd, timeout))
+        if self.error is not None:
+            raise self.error
+        assert self.result is not None
+        return self.result
+
+
+def fixture_output(compose_dir: Path) -> str:
+    return (compose_dir / "config.json").read_text(encoding="utf-8")
+
+
+def assert_error_is_clean(error: BaseException, secrets: Sequence[str]) -> None:
+    message = str(error)
+    for secret in secrets:
+        assert secret not in message
+    # The original exception (which may carry raw output) must not be chained.
+    assert error.__cause__ is None
+    assert error.__suppress_context__
+
+
+# --- Parsing the captured fixture -------------------------------------------
+
+
+def test_discovers_fixture_services(basic_compose_dir: Path) -> None:
+    runner = FakeRunner(RunResult(0, fixture_output(basic_compose_dir), ""))
+
+    project = discover(basic_compose_dir, runner=runner)
+
+    assert project.name == "stackdoctor-fixture-basic"
+    assert [service.name for service in project.services] == ["api", "db", "web"]
+    assert project.networks == (
+        Network(name="backend", driver="bridge"),
+        Network(name="frontend"),
+    )
+
+    api, db, web = project.services
+    assert api.image == "example/api:1.0"
+    assert api.ports == (PortMapping(target=8000, published="8000", host_ip="127.0.0.1"),)
+    assert api.networks == ("backend", "frontend")
+    assert api.depends_on == (ServiceDependency(service="db", condition="service_healthy"),)
+    assert api.environment == {
+        "API_TOKEN": REDACTED,
+        "DATABASE_URL": f"postgres://app:{REDACTED}@db:5432/app",
+        "Db_Password": REDACTED,
+        "LOG_LEVEL": "info",
+        "STRIPE_KEY": REDACTED,
+    }
+    assert api.healthcheck is None
+
+    assert db.healthcheck == Healthcheck(interval="5s", timeout="3s", retries=5)
+    assert db.environment["POSTGRES_PASSWORD"] == REDACTED
+    assert db.environment["POSTGRES_USER"] == "app"
+
+    assert web.restart == "unless-stopped"
+    assert web.ports == (PortMapping(target=80, published="8080"),)
+    assert web.depends_on == (ServiceDependency(service="api"),)
+
+
+def test_discovered_project_contains_no_fixture_secrets(
+    basic_compose_dir: Path, basic_fixture_secrets: tuple[str, ...]
+) -> None:
+    raw = fixture_output(basic_compose_dir)
+    # Guard against a fixture that silently lost its secrets.
+    for secret in basic_fixture_secrets:
+        assert secret in raw
+
+    project = discover(basic_compose_dir, runner=FakeRunner(RunResult(0, raw, "")))
+
+    dumped = project.model_dump_json()
+    for secret in basic_fixture_secrets:
+        assert secret not in dumped
+
+
+def test_runner_receives_compose_command(basic_compose_dir: Path) -> None:
+    runner = FakeRunner(RunResult(0, fixture_output(basic_compose_dir), ""))
+
+    discover(basic_compose_dir, ["compose.yaml", Path("override.yaml")], runner=runner, timeout=5)
+
+    assert runner.calls == [
+        (
+            [
+                "docker",
+                "compose",
+                "-f",
+                "compose.yaml",
+                "-f",
+                "override.yaml",
+                "config",
+                "--format",
+                "json",
+            ],
+            basic_compose_dir,
+            5,
+        )
+    ]
+
+
+# --- Parsing edge cases -------------------------------------------------------
+
+
+def minimal_config(**service: Any) -> dict[str, Any]:
+    return {"name": "demo", "services": {"app": service}}
+
+
+def test_minimal_service_defaults() -> None:
+    project = parse_compose_config(minimal_config(image="busybox"))
+
+    (app,) = project.services
+    assert app.image == "busybox"
+    assert app.ports == ()
+    assert app.networks == ()
+    assert app.depends_on == ()
+    assert app.environment == {}
+    assert app.healthcheck is None
+    assert project.networks == ()
+
+
+def test_build_and_unset_environment() -> None:
+    project = parse_compose_config(
+        minimal_config(build={"context": "."}, environment={"OPTIONAL": None})
+    )
+
+    (app,) = project.services
+    assert app.has_build
+    assert app.environment == {"OPTIONAL": None}
+
+
+@pytest.mark.parametrize(
+    "healthcheck",
+    [
+        {"disable": True},
+        {"test": ["NONE"]},
+        {},
+    ],
+)
+def test_disabled_healthcheck_counts_as_none(healthcheck: dict[str, Any]) -> None:
+    project = parse_compose_config(minimal_config(healthcheck=healthcheck))
+
+    assert project.services[0].healthcheck is None
+
+
+def test_healthcheck_command_is_never_stored() -> None:
+    project = parse_compose_config(
+        minimal_config(healthcheck={"test": ["CMD", "mysqladmin", "ping", f"-p{SENTINEL}"]})
+    )
+
+    assert project.services[0].healthcheck == Healthcheck()
+    assert SENTINEL not in project.model_dump_json()
+
+
+def test_port_defaults_and_numeric_published() -> None:
+    project = parse_compose_config(minimal_config(ports=[{"target": 53, "published": 5353}]))
+
+    assert project.services[0].ports == (PortMapping(target=53, published="5353"),)
+
+
+def test_external_network() -> None:
+    project = parse_compose_config(
+        {"name": "demo", "services": {}, "networks": {"shared": {"external": True}, "x": None}}
+    )
+
+    assert project.networks == (Network(name="shared", external=True), Network(name="x"))
+
+
+@pytest.mark.parametrize(
+    ("data", "where"),
+    [
+        ([], "the top level"),
+        ({"name": "demo"}, "services"),
+        ({"name": "demo", "services": {"app": "busybox"}}, "services.app"),
+        (minimal_config(ports="8080:80"), "services.app.ports"),
+        (minimal_config(ports=["8080:80"]), "services.app.ports[0]"),
+        (minimal_config(environment=["A=1"]), "services.app.environment"),
+    ],
+)
+def test_unexpected_shapes_are_reported_by_location(data: object, where: str) -> None:
+    with pytest.raises(ComposeOutputError, match=rf"unexpected shape at {re.escape(where)}\.$"):
+        parse_compose_config(data)
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        ({"services": {}}, "missing 'name' at the top level"),
+        (minimal_config(ports=[{"published": "80"}]), "missing 'target' at services.app.ports[0]"),
+    ],
+)
+def test_missing_required_values(data: object, message: str) -> None:
+    with pytest.raises(ComposeOutputError, match=re.escape(message)):
+        parse_compose_config(data)
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (
+            minimal_config(ports=[{"target": 80}, {"target": SENTINEL}]),
+            "unexpected values at services.app.ports[1]: target (int_parsing).",
+        ),
+        (
+            minimal_config(environment={"COUNT": [SENTINEL]}),
+            "unexpected values at services.app: environment.COUNT (string_type).",
+        ),
+        (
+            minimal_config(healthcheck={"interval": "5s", "retries": SENTINEL}),
+            "unexpected values at services.app.healthcheck: retries (int_parsing).",
+        ),
+        (
+            minimal_config(depends_on={"db": {"required": SENTINEL}}),
+            "unexpected values at services.app.depends_on.db: required (bool_parsing).",
+        ),
+        (
+            {"name": "demo", "services": {}, "networks": {"n": {"driver": [SENTINEL]}}},
+            "unexpected values at networks.n: driver (string_type).",
+        ),
+        (
+            {"name": [SENTINEL], "services": {}},
+            "unexpected values at the top level: name (string_type).",
+        ),
+    ],
+)
+def test_invalid_values_are_located_and_never_echo_input(data: object, expected: str) -> None:
+    with pytest.raises(ComposeOutputError) as caught:
+        parse_compose_config(data)
+
+    assert str(caught.value) == f"Compose output has {expected}"
+    assert_error_is_clean(caught.value, [SENTINEL])
+
+
+def test_many_invalid_values_are_summarized() -> None:
+    data = minimal_config(image=[1], restart=[2], environment={"A": [3], "B": [4]})
+
+    with pytest.raises(ComposeOutputError, match=r"and 1 more\.$"):
+        parse_compose_config(data)
+
+
+# --- Failure modes --------------------------------------------------------------
+
+
+def test_missing_project_directory(tmp_path: Path) -> None:
+    runner = FakeRunner(RunResult(0, "{}", ""))
+
+    with pytest.raises(DiscoveryError, match="Project directory not found"):
+        discover(tmp_path / "missing", runner=runner)
+    assert runner.calls == []
+
+
+def test_docker_not_installed(tmp_path: Path) -> None:
+    runner = FakeRunner(error=FileNotFoundError("docker"))
+
+    with pytest.raises(DockerNotFoundError, match="Docker CLI not found") as caught:
+        discover(tmp_path, runner=runner)
+    assert_error_is_clean(caught.value, [])
+
+
+def test_timeout(tmp_path: Path) -> None:
+    error = subprocess.TimeoutExpired(["docker"], 2.5, output=f"PASSWORD={SENTINEL}")
+    runner = FakeRunner(error=error)
+
+    with pytest.raises(ComposeTimeoutError, match=r"within 2\.5 seconds") as caught:
+        discover(tmp_path, runner=runner, timeout=2.5)
+    assert_error_is_clean(caught.value, [SENTINEL])
+
+
+def test_invalid_json_reports_only_byte_count(tmp_path: Path) -> None:
+    stdout = f'{{"services": {{"DB_PASSWORD": "{SENTINEL}", "é": '
+    runner = FakeRunner(RunResult(0, stdout, ""))
+
+    with pytest.raises(ComposeOutputError) as caught:
+        discover(tmp_path, runner=runner)
+
+    size = len(stdout.encode("utf-8"))
+    assert str(caught.value) == f"Compose returned invalid JSON ({size} bytes)."
+    assert_error_is_clean(caught.value, [SENTINEL])
+
+
+def test_config_error_redacts_stderr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    environment_secret = "SD_FAKE_SENTINEL_ENVIRONMENT_0202"
+    monkeypatch.setenv("STACKDOCTOR_TEST_PASSWORD", environment_secret)
+    stderr = (
+        f"error: DB_PASSWORD={SENTINEL}\n"
+        f"invalid url postgres://app:{SENTINEL}@db:5432\n"
+        f"value '{environment_secret}' is not valid\n"
+    )
+    runner = FakeRunner(RunResult(15, "", stderr))
+
+    with pytest.raises(ComposeConfigError) as caught:
+        discover(tmp_path, runner=runner)
+
+    message = str(caught.value)
+    assert caught.value.returncode == 15
+    assert message.startswith("docker compose config failed with exit code 15: error:")
+    assert f"postgres://app:{REDACTED}@db:5432" in message
+    assert SENTINEL not in message
+    assert environment_secret not in message
+
+
+def test_config_error_without_stderr(tmp_path: Path) -> None:
+    runner = FakeRunner(RunResult(1, "", "  \n"))
+
+    with pytest.raises(ComposeConfigError) as caught:
+        discover(tmp_path, runner=runner)
+
+    assert str(caught.value) == "docker compose config failed with exit code 1."
+
+
+def test_config_error_truncates_long_stderr(tmp_path: Path) -> None:
+    runner = FakeRunner(RunResult(1, "", "x" * (MAX_STDERR_CHARS + 500)))
+
+    with pytest.raises(ComposeConfigError) as caught:
+        discover(tmp_path, runner=runner)
+
+    message = str(caught.value)
+    assert message.endswith("x [truncated]")
+    assert message.count("x") == MAX_STDERR_CHARS + 1  # +1 for "exit"
+
+
+def test_config_error_redacts_before_truncating(tmp_path: Path) -> None:
+    # The secret straddles the truncation point; redacting first removes it whole.
+    prefix = "y" * (MAX_STDERR_CHARS - 20)
+    runner = FakeRunner(RunResult(1, "", f"{prefix} PASSWORD={SENTINEL}"))
+
+    with pytest.raises(ComposeConfigError) as caught:
+        discover(tmp_path, runner=runner)
+
+    assert SENTINEL[:10] not in str(caught.value)
+
+
+# --- The real subprocess runner ---------------------------------------------------
+
+
+def test_subprocess_runner_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        captured["args"] = args
+        captured.update(kwargs)
+        return subprocess.CompletedProcess(args, 3, stdout="out", stderr="err")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    result = subprocess_runner(("docker", "compose", "version"), cwd=tmp_path, timeout=7)
+
+    assert result == RunResult(3, "out", "err")
+    assert captured == {
+        "args": ["docker", "compose", "version"],
+        "cwd": tmp_path,
+        "capture_output": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": 7,
+        "check": False,
+    }
+    # No shell: arguments are never interpreted by a shell.
+    assert "shell" not in captured
+
+
+def test_fixture_is_valid_json(basic_compose_dir: Path) -> None:
+    # Keeps the captured fixture loadable even if someone edits it by hand.
+    assert isinstance(json.loads(fixture_output(basic_compose_dir)), dict)
