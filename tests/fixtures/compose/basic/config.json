@@ -17,7 +17,7 @@
       "entrypoint": null,
       "environment": {
         "API_TOKEN": "SD_FAKE_SENTINEL_API_TOKEN_0103",
-        "DATABASE_URL": "postgres://app:SD_FAKE_SENTINEL_URL_PASSWORD_0101@db:5432/app",
+        "DATABASE_URL": "postgres://app:SD_FAKE_SENTINEL_POSTGRES_PASSWORD_0105@db:5432/app",
         "Db_Password": "SD_FAKE_SENTINEL_DB_PASSWORD_0102",
         "LOG_LEVEL": "info",
         "STRIPE_KEY": "SD_FAKE_SENTINEL_STRIPE_KEY_0104"

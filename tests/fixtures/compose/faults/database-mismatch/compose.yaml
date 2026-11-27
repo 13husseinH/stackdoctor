@@ -1,0 +1,19 @@
+# Fault scenario SD108: api asks for the database "orders", but postgres only
+# creates "app". Test fixture only; never started outside an isolated test
+# environment. Credentials are fake SD_FAKE_SENTINEL_ values.
+name: stackdoctor-fault-database-mismatch
+
+services:
+  api:
+    image: example/api:1.0
+    environment:
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_FAULT_PASSWORD_0509@db:5432/orders
+    depends_on:
+      - db
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_FAULT_PASSWORD_0509
+      POSTGRES_DB: app

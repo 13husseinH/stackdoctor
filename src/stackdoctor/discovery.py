@@ -41,7 +41,7 @@ from stackdoctor.models import (
     Service,
     ServiceDependency,
 )
-from stackdoctor.redaction import is_sensitive_key, redact_text
+from stackdoctor.redaction import is_sensitive_key, redact_text, url_passwords
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 MAX_STDERR_CHARS = 2000
@@ -151,10 +151,9 @@ def parse_compose_config(data: object) -> ComposeProject:
     services = _mapping(root.get("services"), "services")
     networks = _mapping(root.get("networks"), "networks", allow_missing=True)
 
-    service_models = tuple(
-        _parse_service(name, _mapping(spec, f"services.{name}"))
-        for name, spec in sorted(services.items())
-    )
+    specs = {name: _mapping(spec, f"services.{name}") for name, spec in sorted(services.items())}
+    labels = _secret_labels(specs)
+    service_models = tuple(_parse_service(name, spec, labels[name]) for name, spec in specs.items())
     network_models = tuple(
         _parse_network(name, _mapping(spec, where, allow_missing=True), where)
         for name, spec in sorted(networks.items())
@@ -169,7 +168,37 @@ def parse_compose_config(data: object) -> ComposeProject:
         )
 
 
-def _parse_service(name: str, spec: Mapping[str, Any]) -> Service:
+def _secret_labels(specs: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, str]]:
+    """Label secret values so rules can compare them without seeing them.
+
+    This is the only place that compares raw secrets, and it runs before the
+    models redact them. A variable gets a label when its value is a secret: the
+    password in a connection URL, or the whole value of a sensitive key (except
+    `*_FILE` variables, which hold a path). Equal secrets anywhere in the
+    project get the same label. Empty values get none, so a missing label on a
+    sensitive variable means it is empty.
+    """
+    labels: dict[str, dict[str, str]] = {name: {} for name in specs}
+    assigned: dict[str, str] = {}
+    for name, spec in specs.items():
+        environment = spec.get("environment")
+        if not isinstance(environment, dict):
+            continue  # reported by _parse_service
+        for variable, value in sorted(environment.items()):
+            if not isinstance(value, str) or not value:
+                continue
+            passwords = url_passwords(value)
+            if passwords:
+                secret = passwords[0]
+            elif is_sensitive_key(variable) and not variable.upper().endswith("_FILE"):
+                secret = value
+            else:
+                continue
+            labels[name][variable] = assigned.setdefault(secret, f"secret-{len(assigned) + 1}")
+    return labels
+
+
+def _parse_service(name: str, spec: Mapping[str, Any], secret_labels: dict[str, str]) -> Service:
     where = f"services.{name}"
     ports = _sequence(spec.get("ports"), f"{where}.ports")
     depends_on = _mapping(spec.get("depends_on"), f"{where}.depends_on", allow_missing=True)
@@ -220,6 +249,7 @@ def _parse_service(name: str, spec: Mapping[str, Any]) -> Service:
             container_name=spec.get("container_name"),
             network_mode=spec.get("network_mode"),
             links=tuple(links),
+            secret_labels=secret_labels,
         )
 
 

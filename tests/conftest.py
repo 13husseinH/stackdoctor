@@ -12,7 +12,6 @@ BASIC_COMPOSE_DIR = FIXTURES_DIR / "compose" / "basic"
 # Every fake credential in the `basic` Compose fixture. No StackDoctor output
 # may ever contain any of them.
 BASIC_FIXTURE_SECRETS = (
-    "SD_FAKE_SENTINEL_URL_PASSWORD_0101",
     "SD_FAKE_SENTINEL_DB_PASSWORD_0102",
     "SD_FAKE_SENTINEL_API_TOKEN_0103",
     "SD_FAKE_SENTINEL_STRIPE_KEY_0104",

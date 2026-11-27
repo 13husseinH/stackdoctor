@@ -1,4 +1,4 @@
-"""Tests for the validation rules (SD101-SD105)."""
+"""Tests for the validation rules (SD101-SD105; SD106-SD108 are in test_postgres.py)."""
 
 import json
 from pathlib import Path
@@ -47,6 +47,9 @@ def test_every_fault_scenario_has_a_fixture() -> None:
         "host-port-internal",
         "localhost-reference",
         "healthy-without-healthcheck",
+        "credential-mismatch",
+        "postgres-no-password",
+        "database-mismatch",
     } <= names
 
 
@@ -63,7 +66,7 @@ def test_fixture_findings_match_expected(compose_dir: Path) -> None:
 def test_all_rules_are_registered_once() -> None:
     names = [rule.__name__ for rule in rules.ALL_RULES]
 
-    assert len(names) == len(set(names)) == 5
+    assert len(names) == len(set(names)) == 8
 
 
 # --- SD101 unknown host ---------------------------------------------------------------------

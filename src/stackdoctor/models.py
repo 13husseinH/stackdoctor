@@ -15,6 +15,7 @@ so engine code must not use them on these models.
 """
 
 import json
+import re
 from enum import StrEnum
 from typing import Literal, Self
 
@@ -36,6 +37,9 @@ REPORT_SCHEMA_VERSION = 1
 
 # The ID of the evidence item that holds the discovered Compose configuration.
 CONFIG_EVIDENCE_ID = "config"
+
+# What an equality label for a secret value looks like (Service.secret_labels).
+SECRET_LABEL = re.compile(r"secret-[1-9][0-9]*")
 
 
 class _Model(BaseModel):
@@ -92,11 +96,24 @@ class Service(_Model):
     network_mode: str | None = None
     # Legacy `links:` entries ("db" or "db:alias").
     links: tuple[str, ...] = ()
+    # Equality labels for secret values, per environment variable: equal values
+    # share a label within one project ("secret-1", "secret-2", ...). Only the
+    # labels are kept, never the values or hashes of them, so they reveal which
+    # credentials match and nothing else. See `stackdoctor.discovery`.
+    secret_labels: dict[str, str] = Field(default_factory=dict)
 
     @field_validator("environment")
     @classmethod
     def _redact_environment(cls, value: dict[str, str | None]) -> dict[str, str | None]:
         return redact_environment(value)
+
+    @field_validator("secret_labels")
+    @classmethod
+    def _labels_only(cls, value: dict[str, str]) -> dict[str, str]:
+        # Defense in depth: nothing but a label can ever be stored here.
+        if any(not SECRET_LABEL.fullmatch(label) for label in value.values()):
+            raise ValueError("secret_labels may only hold labels such as secret-1")
+        return value
 
 
 class Network(_Model):

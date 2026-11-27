@@ -23,6 +23,9 @@ by starting the project in an isolated environment, is planned for M3.
 | SD103 | Host port used between containers | `host-port-internal` | error (warning variant) |
 | SD104 | `localhost` between services | `localhost-reference` | warning |
 | SD105 | Healthy condition without a healthcheck | `healthy-without-healthcheck` | warning |
+| SD106 | PostgreSQL credential mismatch | `credential-mismatch` | error (warning for an unknown user) |
+| SD107 | PostgreSQL without a superuser password | `postgres-no-password` | warning |
+| SD108 | PostgreSQL database name mismatch | `database-mismatch` | warning |
 
 ## SD101: Unknown host
 
@@ -109,12 +112,85 @@ by starting the project in an isolated environment, is planned for M3.
 - **Evidence.** The `depends_on` condition, plus the target's `healthcheck`
   (`(none)`).
 
+## PostgreSQL scenarios (SD106-SD108)
+
+These rules model the official `postgres` image. On first start, with an empty
+data directory, its entrypoint creates the superuser `POSTGRES_USER` (default
+`postgres`) with the password `POSTGRES_PASSWORD`, and the database
+`POSTGRES_DB` (default: the user name). **These variables are ignored once the
+data directory is initialized.** A configuration that matches can therefore
+still fail when an existing volume was created with other values, and one that
+does not match can still work. The live checks (`validate --live`) detect the
+runtime failure from the server's own log messages.
+
+A client is a service with a connection URL to a PostgreSQL service, or a
+`<P>_HOST` variable naming one, together with optional `<P>_USER`,
+`<P>_PASSWORD` (or `_PASS`, `_PASSWD`, `_PWD`) and `<P>_NAME` (or `_DB`,
+`_DATABASE`, `_DBNAME`) variables, for example `DB_HOST`, `DB_USER`,
+`DB_PASSWORD`, `DB_NAME`.
+
+### Comparing passwords without seeing them
+
+Discovery gives each secret value an **equality label** before redaction
+(`Service.secret_labels`): the password in a connection URL, or the whole
+value of a sensitive variable. Equal values anywhere in the project share a
+label (`secret-1`, `secret-2`, ...). Only the labels are stored, never the
+values or hashes of them, so they reveal which credentials are equal and
+nothing else. Empty values and `*_FILE` paths get no label.
+
+## SD106: Credential mismatch
+
+- **Configuration.** `api` has `DATABASE_URL=postgres://app:<A>@db:5432/app`,
+  and `db` has `POSTGRES_USER=app` and `POSTGRES_PASSWORD=<B>`.
+- **Runtime symptom.** The connection is refused with
+  `FATAL: password authentication failed for user "app"`.
+- **Why Compose accepts it.** Compose does not know the two values are related.
+- **Detection.** For each client, if its user differs from the user the server
+  creates, the rule reports a **warning** (an init script may have created that
+  user) and does not compare passwords, which would be meaningless. Otherwise,
+  if the client's password label differs from the label of the server's
+  `POSTGRES_PASSWORD`, it reports an **error**.
+- **Evidence.** Both equality labels (`services.api.secret_labels.DATABASE_URL`
+  and `services.db.secret_labels.POSTGRES_PASSWORD`), or both user settings.
+- **Limits.** No comparison when the server uses `POSTGRES_PASSWORD_FILE`
+  (the file contents are not read) or sets `POSTGRES_HOST_AUTH_METHOD` (its
+  value is redacted, because the key contains "auth", so `trust` cannot be
+  told apart from a password method). A user given in a URL without a password
+  is redacted as a possible token, so it is treated as unknown.
+
+## SD107: No superuser password
+
+- **Configuration.** `db` runs `postgres` with `POSTGRES_PASSWORD` interpolated
+  from a variable that is not set, so it is empty.
+- **Runtime symptom.** With an empty data directory, the container exits:
+  "Database is uninitialized and superuser password is not specified."
+- **Why Compose accepts it.** An empty or missing variable is valid Compose.
+- **Detection.** An official `postgres` image (by name) where
+  `POSTGRES_PASSWORD` is missing or empty, and neither `POSTGRES_PASSWORD_FILE`
+  nor `POSTGRES_HOST_AUTH_METHOD` is set.
+- **Severity.** Warning: an already-initialized data volume starts without it.
+- **Evidence.** The empty `POSTGRES_PASSWORD` (shown as `""`; empty values are
+  not secrets and are not redacted), or the environment without it.
+
+## SD108: Database name mismatch
+
+- **Configuration.** `api` connects to `postgres://app:...@db:5432/orders`,
+  but `db` has `POSTGRES_DB=app`.
+- **Runtime symptom.** `FATAL: database "orders" does not exist`.
+- **Why Compose accepts it.** The names are opaque strings to Compose.
+- **Detection.** A client's database (URL path or `<P>_NAME` variable) differs
+  from the database the server creates. Skipped when the user is also unknown
+  (SD106 reports that).
+- **Severity.** Warning: an init script (`/docker-entrypoint-initdb.d/`) may
+  create more databases.
+- **Evidence.** The client's database setting, and the server's `POSTGRES_DB`
+  (or its environment, when the default applies).
+
 ## Not covered yet
 
-- **Credential mismatch** (a URL's password differs from the database's) needs
-  a way to compare secret values without exposing them. Planned with the M3
-  PostgreSQL diagnostics.
 - **Reverse proxy upstreams** need proxy configuration files, which are not
   part of `docker compose config` output.
 - **A published host port used by two services** (`docker compose config`
   accepts it) is a candidate for a later rule.
+- **PostgreSQL images other than the official one** (for example Bitnami's,
+  which uses `POSTGRESQL_*` variables) are not modeled.

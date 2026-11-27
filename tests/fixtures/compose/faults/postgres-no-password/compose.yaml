@@ -1,0 +1,19 @@
+# Fault scenario SD107: POSTGRES_PASSWORD is interpolated from a variable that
+# is not set, so it is empty and postgres refuses to initialize. Test fixture
+# only; never started outside an isolated test environment.
+name: stackdoctor-fault-postgres-no-password
+
+services:
+  api:
+    image: example/api:1.0
+    environment:
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_FAULT_PASSWORD_0508@db:5432/app
+    depends_on:
+      - db
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      # SD_FIXTURE_UNSET_DB_PASSWORD is deliberately never set.
+      POSTGRES_PASSWORD: ${SD_FIXTURE_UNSET_DB_PASSWORD:-}

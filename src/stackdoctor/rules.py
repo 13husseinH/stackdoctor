@@ -5,7 +5,8 @@ returns findings. Each finding must cite evidence created with
 `stackdoctor.evidence.make_evidence`. Rules are registered in `ALL_RULES`.
 
 Every rule targets a configuration that `docker compose config` accepts but
-that breaks at runtime. See docs/fault-scenarios.md for the catalog.
+that breaks at runtime. See docs/fault-scenarios.md for the catalog. The
+PostgreSQL rules (SD106-SD108) live in `stackdoctor.postgres`.
 Rules stay conservative: when the configuration does not say enough to be
 sure, they report a warning or nothing, rather than guess.
 """
@@ -17,11 +18,12 @@ from collections.abc import Callable, Iterable
 from stackdoctor.dependencies import HostReference, find_host_references
 from stackdoctor.evidence import make_evidence
 from stackdoctor.models import ComposeProject, EvidenceRef, Finding, Service, Severity
+from stackdoctor.postgres import RULES as POSTGRES_RULES
+from stackdoctor.postgres import is_postgres
 
 Rule = Callable[[ComposeProject], Iterable[Finding]]
 
 POSTGRES_DEFAULT_PORT = 5432
-_POSTGRES_IMAGE = re.compile(r"(^|/)postgres([:@]|$)")
 _PORT_SPEC = re.compile(r"^(?P<start>\d{1,5})(?:-(?P<end>\d{1,5}))?(?:/\w+)?$")
 
 
@@ -131,7 +133,7 @@ def host_port_used_internally(project: ComposeProject) -> Iterable[Finding]:
                     make_evidence(project, "services", ref.target, "ports", published[0]),
                 ),
             )
-        elif _is_postgres(target):
+        elif is_postgres(target):
             yield Finding(
                 rule_id="SD103",
                 severity=Severity.WARNING,
@@ -238,6 +240,7 @@ ALL_RULES: tuple[Rule, ...] = (
     host_port_used_internally,
     localhost_reference,
     healthy_without_healthcheck,
+    *POSTGRES_RULES,
 )
 
 
@@ -292,13 +295,9 @@ def _container_ports(service: Service) -> set[int]:
         if match:
             start = int(match["start"])
             ports.update(range(start, int(match["end"] or start) + 1))
-    if _is_postgres(service):
+    if is_postgres(service):
         ports.add(POSTGRES_DEFAULT_PORT)
         pgport = service.environment.get("PGPORT")
         if pgport and pgport.isdigit():
             ports.add(int(pgport))
     return ports
-
-
-def _is_postgres(service: Service) -> bool:
-    return bool(service.image and _POSTGRES_IMAGE.search(service.image))
