@@ -23,8 +23,9 @@ tool, not an LLM wrapper.
    dependency mapping, config validation, connectivity checks, evidence
    collection. `scan` and `validate` must work without an AI API key. Discovery
    uses `docker compose config --format json`, not a custom YAML parser.
-2. **MCP interface**: the official `mcp` Python SDK and its bundled FastMCP
-   (not the separate `fastmcp` package), usable by HolmesGPT, Claude, and others.
+2. **MCP interface**: the official `mcp` Python SDK (v2) and its bundled
+   `MCPServer` (named FastMCP before SDK v2; not the separate `fastmcp`
+   package), usable by HolmesGPT, Claude, and others.
 3. **Independent AI agent** (later): a hand-written orchestration loop using the
    same MCP tools. No LangGraph until there is a demonstrated need. Providers
    stay interchangeable (provider abstraction or LiteLLM). Never hard-code Gemini.
@@ -61,7 +62,7 @@ See `docs/architecture.md`.
   `uv.lock` is committed. `src/` layout, `uv_build` backend.
 - Typer (CLI), Ruff (lint and format), Mypy strict on `src` and `tests`,
   Pytest + pytest-cov, pre-commit with Gitleaks, GitHub Actions, Dependabot.
-- Planned from M1: Pydantic and the official MCP SDK.
+- Added in M1: Pydantic (models) and the official `mcp` SDK v2 (`MCPServer`).
 - License: Apache-2.0. The version (`0.1.0`) lives only in `pyproject.toml`;
   code reads it via `importlib.metadata`.
 

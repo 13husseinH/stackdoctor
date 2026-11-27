@@ -23,8 +23,9 @@
 
 > [!WARNING]
 > StackDoctor is in **pre-alpha**. Today it can discover a Docker Compose
-> project with secrets redacted (`stackdoctor scan`). Everything else on this
-> page is planned and is labeled as such.
+> project with secrets redacted, from the CLI (`stackdoctor scan`) or from an
+> MCP client (`stackdoctor mcp`). Everything else on this page is planned and
+> is labeled as such.
 
 ## Why StackDoctor
 
@@ -71,10 +72,10 @@ Design details are in [docs/architecture.md](docs/architecture.md).
 |---|---|
 | CLI: `--help`, `--version`, `python -m stackdoctor` | Dependency mapping and configuration validation |
 | Docker Compose service discovery (`stackdoctor scan`) | Live connectivity and PostgreSQL diagnostics |
-| Secret redaction in the core engine | MCP server for external AI agents |
+| Secret redaction in the core engine | Independent, model-agnostic AI investigation agent |
+| MCP server for external AI agents (`stackdoctor mcp`) | |
 | CI on Linux and Windows, Python 3.12 and 3.13 | |
 | Strict typing, linting, tests, and secret scanning hooks | |
-| | Independent, model-agnostic AI investigation agent |
 | | Structured, evidence-backed reports |
 | | Isolated fault injection and GitHub Actions deployment validation |
 
@@ -99,6 +100,43 @@ are removed while the host and port are kept. Healthcheck commands are not
 shown at all, because they can contain inline credentials. On failure, `scan`
 prints a redacted error to stderr and exits with code 1.
 
+### Connecting an MCP client
+
+`stackdoctor mcp` runs an [MCP](https://modelcontextprotocol.io) server over
+stdio. It offers one read-only tool, `discover_compose_project`, which returns
+the same redacted result as `stackdoctor scan --json`. Agents such as Claude or
+HolmesGPT can call it.
+
+The tool only reaches projects inside the allowed roots. Paths are resolved,
+including `..` and symlinks, before they are checked. Desktop clients start
+servers from an unpredictable working directory, so always pass `--root`
+explicitly. For example, in Claude Desktop's `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "stackdoctor": {
+      "command": "uv",
+      "args": [
+        "--directory", "/absolute/path/to/stackdoctor",
+        "run", "stackdoctor", "mcp",
+        "--root", "/absolute/path/to/your/projects"
+      ]
+    }
+  }
+}
+```
+
+`--root` can be repeated. `--timeout` (default 30 seconds) bounds each
+`docker compose config` call, and clients cannot change it. If the client
+cannot find `uv`, use its absolute path as `command`.
+
+MCP clients usually start servers with only a few environment variables. If the
+tool reports `unknown flag: --format`, Docker cannot find its Compose plugin in
+that environment. On Windows, add `"env": {"ProgramFiles": "C:\\Program Files"}`
+to the server entry; Docker uses that variable to find
+`C:\Program Files\Docker\cli-plugins`.
+
 ### Planned
 
 > [!NOTE]
@@ -116,7 +154,7 @@ stackdoctor diagnose --provider openai   # AI-assisted root cause analysis
 ## Roadmap
 
 - [x] **M0**: Project infrastructure and development setup
-- [ ] **M1**: Docker Compose discovery, secret redaction, and minimal MCP server
+- [x] **M1**: Docker Compose discovery, secret redaction, and minimal MCP server
 - [ ] **M2**: Dependency mapping, configuration validation, and first fault scenarios
 - [ ] **M3**: Live connectivity, PostgreSQL diagnostics, and structured evidence
 - [ ] **M4**: Independent agentic AI engine and comparison against HolmesGPT
