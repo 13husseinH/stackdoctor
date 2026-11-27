@@ -1,6 +1,6 @@
-# CLAUDE.md: StackDoctor
+# AGENTS.md: StackDoctor
 
-Guidance for Claude Code sessions working in this repository.
+Guidance for AI coding agents working in this repository.
 
 ## Project
 
@@ -141,7 +141,8 @@ as milestones complete).
   2. a new security decision;
   3. anything destructive or irreversible (deleting files or branches,
      force-pushing, rewriting history);
-  4. merging any PR;
+  4. merging a PR, unless the user has explicitly authorized merging for the
+     current task; even then, only after every CI check passes;
   5. anything involving accounts, paid services, or credentials;
   6. a check that cannot pass without weakening the rules in this file.
 - **If a step is blocked,** keep going with the parts that do not depend on it,
