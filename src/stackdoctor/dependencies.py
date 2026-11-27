@@ -1,0 +1,194 @@
+"""Dependency mapping for discovered Compose projects.
+
+Declared dependencies come from Compose relationships (`depends_on`, `links`,
+`network_mode: service:<name>`). Inferred dependencies come from environment
+variables that name another service: connection URLs anywhere in a value, and
+`*_HOST` / `*_ADDR` variables (with an optional matching `*_PORT`).
+
+Everything here works on the already-redacted model. Redaction keeps URL hosts
+and ports, so most references survive; a value that was fully redacted (for
+example under a `*_DSN` key) is simply not analyzed.
+
+`find_host_references` is also the input for the validation rules: it reports
+every host a service refers to, including hosts that match no service.
+"""
+
+import ipaddress
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Literal
+
+from stackdoctor.models import Dependency, Service
+from stackdoctor.redaction import REDACTED
+
+HostCategory = Literal["service", "loopback", "ip", "external", "unknown"]
+
+# scheme://[userinfo@]host[:port]. Hosts are parsed by hand because
+# urllib.parse treats "[REDACTED]" in the userinfo as a malformed IPv6 address.
+_URL = re.compile(
+    r"""(?P<scheme>\b[A-Za-z][A-Za-z0-9+.\-]*)://
+        (?:[^/\s?#]*@)?
+        (?P<host>\[[0-9A-Fa-f:.]+\]|[^:/\s?#@\[\],;]+)
+        (?::(?P<port>\d{1,5}))?""",
+    re.VERBOSE,
+)
+# A bare "host" or "host:port" value.
+_HOST_PORT = re.compile(r"(?P<host>\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9_.\-]+)(?::(?P<port>\d{1,5}))?")
+# Keys whose value is a host or host:port. A bare `HOST`, and keys that name a
+# bind or listen address, describe where a server listens, not what it calls.
+_HOST_KEY = re.compile(r"^(?P<prefix>.+)_(?:HOST|ADDR|ADDRESS)$")
+_BIND_WORDS = ("BIND", "LISTEN")
+_LOOPBACK_NAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhost"})
+
+
+@dataclass(frozen=True)
+class HostReference:
+    """A host named in one environment variable of one service."""
+
+    source: str
+    variable: str
+    host: str
+    port: int | None
+    scheme: str | None
+    category: HostCategory
+    target: str | None = None  # the matching service, when category == "service"
+
+
+def find_host_references(services: Sequence[Service]) -> tuple[HostReference, ...]:
+    """Return every host referenced from the services' environment variables."""
+    global_names = _service_names(services)
+    references: list[HostReference] = []
+    for service in services:
+        names = {**global_names, **_link_names(service)}
+        for variable, value in sorted(service.environment.items()):
+            if not value or value == REDACTED:
+                continue
+            for host, port, scheme in _hosts_in(variable, value, service.environment):
+                category, target = _classify(host, names)
+                references.append(
+                    HostReference(service.name, variable, host, port, scheme, category, target)
+                )
+    return tuple(references)
+
+
+def map_dependencies(services: Sequence[Service]) -> tuple[Dependency, ...]:
+    """Build the declared and inferred dependencies between services."""
+    known = {service.name for service in services}
+    found: set[Dependency] = set()
+    for service in services:
+        for dependency in service.depends_on:
+            found.add(
+                Dependency(
+                    source=service.name,
+                    target=dependency.service,
+                    kind="declared",
+                    via="depends_on",
+                    condition=dependency.condition,
+                )
+            )
+        for link in service.links:
+            target = link.partition(":")[0]
+            if target in known:
+                found.add(
+                    Dependency(source=service.name, target=target, kind="declared", via="links")
+                )
+        shared = _network_mode_service(service)
+        if shared in known:
+            found.add(
+                Dependency(source=service.name, target=shared, kind="declared", via="network_mode")
+            )
+    for reference in find_host_references(services):
+        if reference.target is not None and reference.target != reference.source:
+            found.add(
+                Dependency(
+                    source=reference.source,
+                    target=reference.target,
+                    kind="inferred",
+                    via="environment",
+                    variable=reference.variable,
+                    scheme=reference.scheme,
+                    port=reference.port,
+                )
+            )
+    return tuple(
+        sorted(
+            found, key=lambda d: (d.source, d.target, d.kind, d.via, d.variable or "", d.port or 0)
+        )
+    )
+
+
+def _network_mode_service(service: Service) -> str | None:
+    mode = service.network_mode or ""
+    return mode.removeprefix("service:") if mode.startswith("service:") else None
+
+
+def _service_names(services: Sequence[Service]) -> dict[str, str]:
+    """Map every DNS name a service answers to (lowercased) to the service."""
+    names: dict[str, str] = {}
+    for service in services:
+        candidates = [service.name, service.container_name or ""]
+        for aliases in service.network_aliases.values():
+            candidates.extend(aliases)
+        for candidate in candidates:
+            if candidate:
+                names.setdefault(candidate.lower(), service.name)
+    return names
+
+
+def _link_names(service: Service) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for link in service.links:
+        target, _, alias = link.partition(":")
+        names[(alias or target).lower()] = target
+    return names
+
+
+def _hosts_in(
+    variable: str, value: str, environment: Mapping[str, str | None]
+) -> Iterable[tuple[str, int | None, str | None]]:
+    """Yield (host, port, scheme) for each host named in one variable."""
+    urls = list(_URL.finditer(value))
+    for match in urls:
+        yield _clean_host(match["host"]), _port(match["port"]), match["scheme"].lower()
+    if urls:
+        return
+    key = _HOST_KEY.match(variable.upper())
+    if key is None or any(word in key["prefix"] for word in _BIND_WORDS):
+        return
+    bare = _HOST_PORT.fullmatch(value.strip())
+    if bare is None:
+        return
+    port = _port(bare["port"])
+    if port is None:
+        # The matching port variable, in whatever case the host variable used.
+        port_key = f"{key['prefix']}_PORT"
+        port = next(
+            (_port(v) for k, v in environment.items() if k.upper() == port_key),
+            None,
+        )
+    yield _clean_host(bare["host"]), port, None
+
+
+def _clean_host(host: str) -> str:
+    return host.strip("[]").lower()
+
+
+def _port(text: str | None) -> int | None:
+    if text is None or not text.strip().isdigit():
+        return None
+    number = int(text)
+    return number if 0 < number < 65536 else None
+
+
+def _classify(host: str, names: Mapping[str, str]) -> tuple[HostCategory, str | None]:
+    if host in names:
+        return "service", names[host]
+    if host in _LOOPBACK_NAMES:
+        return "loopback", None
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return ("external" if "." in host else "unknown"), None
+    # Wildcard addresses such as 0.0.0.0 are not loopback; they land in "ip".
+    return ("loopback" if address.is_loopback else "ip"), None

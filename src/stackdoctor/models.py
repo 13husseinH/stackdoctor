@@ -14,6 +14,8 @@ Pydantic's `model_construct()` and `model_copy(update=...)` skip validation,
 so engine code must not use them on these models.
 """
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from stackdoctor.redaction import redact_environment
@@ -64,6 +66,15 @@ class Service(_Model):
     environment: dict[str, str | None] = Field(default_factory=dict)
     restart: str | None = None
     healthcheck: Healthcheck | None = None
+    # Container ports declared with `expose:` (strings such as "8000", "9000/udp").
+    expose: tuple[str, ...] = ()
+    # Extra DNS names per network, from `networks: <name>: aliases:`.
+    network_aliases: dict[str, tuple[str, ...]] = Field(default_factory=dict)
+    container_name: str | None = None
+    # "host", "none", "service:<name>", ... ; None means Compose networking.
+    network_mode: str | None = None
+    # Legacy `links:` entries ("db" or "db:alias").
+    links: tuple[str, ...] = ()
 
     @field_validator("environment")
     @classmethod
@@ -79,9 +90,30 @@ class Network(_Model):
     external: bool = False
 
 
+class Dependency(_Model):
+    """One reason why ``source`` depends on ``target``.
+
+    ``declared`` dependencies come from the Compose file's own relationships
+    (`depends_on`, `links`, `network_mode: service:<name>`). ``inferred`` ones
+    come from environment variables that name another service, such as a
+    connection URL. A pair of services can have several records, one per
+    reason. Only names, ports and schemes are stored, never values.
+    """
+
+    source: str
+    target: str
+    kind: Literal["declared", "inferred"]
+    via: Literal["depends_on", "links", "network_mode", "environment"]
+    condition: str | None = None
+    variable: str | None = None
+    scheme: str | None = None
+    port: int | None = None
+
+
 class ComposeProject(_Model):
     """The redacted result of discovering one Compose project."""
 
     name: str
     services: tuple[Service, ...]
     networks: tuple[Network, ...] = ()
+    dependencies: tuple[Dependency, ...] = ()

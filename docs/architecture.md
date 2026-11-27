@@ -40,6 +40,24 @@ custom YAML parser. Docker Compose already handles environment substitution,
 file merging, profiles, and normalization, and reimplementing that would be
 error-prone.
 
+**Dependency mapping** (`stackdoctor.dependencies`) works on the
+already-redacted model, so no secret value can reach the map. Redaction keeps
+URL hosts and ports, so connection URLs still reveal their targets; a value
+that was fully redacted (for example under a `*_DSN` key) is not analyzed.
+
+- *Declared* dependencies come from `depends_on`, `links` and
+  `network_mode: service:<name>`.
+- *Inferred* dependencies come from environment variables: URLs anywhere in a
+  value, and `*_HOST` / `*_ADDR` variables with an optional matching `*_PORT`.
+  Bind and listen variables, and a bare `HOST`, are ignored, because they name
+  the server's own address.
+- A host matches a service by service name, network alias, container name, or
+  a `links` alias of the referring service. Matching ignores case, as DNS does.
+- Each record keeps only names, the variable name, scheme and port, never a
+  value.
+- Hosts that match no service are kept as host references, classified as
+  loopback, IP, external (contains a dot) or unknown, for validation to use.
+
 ## 2. MCP interface
 
 The engine's diagnostic capabilities are exposed as tools through the

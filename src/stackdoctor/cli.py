@@ -1,5 +1,6 @@
 """Command-line interface for StackDoctor."""
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated
 
@@ -7,7 +8,7 @@ import typer
 
 from stackdoctor import __version__
 from stackdoctor.discovery import DEFAULT_TIMEOUT_SECONDS, DiscoveryError, discover
-from stackdoctor.models import ComposeProject, PortMapping, Service
+from stackdoctor.models import ComposeProject, Dependency, PortMapping, Service
 
 app = typer.Typer(
     name="stackdoctor",
@@ -133,7 +134,34 @@ def format_project(project: ComposeProject) -> str:
             details = [d for d in (network.driver, "external" if network.external else None) if d]
             suffix = f" ({', '.join(details)})" if details else ""
             lines.append(f"  {network.name}{suffix}")
+    lines += ["", *format_dependencies(project.dependencies)]
     return "\n".join(_printable(line) for line in lines)
+
+
+def format_dependencies(dependencies: Sequence[Dependency]) -> list[str]:
+    """Render dependencies as one line each, for example
+    ``api -> db  env DATABASE_URL (postgres, port 5432)``."""
+    if not dependencies:
+        return ["Dependencies: none found"]
+    lines = ["Dependencies"]
+    for dependency in dependencies:
+        if dependency.via == "depends_on":
+            reason = f"depends_on ({dependency.condition})"
+        elif dependency.via == "environment":
+            details = [
+                d
+                for d in (
+                    dependency.scheme,
+                    f"port {dependency.port}" if dependency.port is not None else None,
+                )
+                if d
+            ]
+            suffix = f" ({', '.join(details)})" if details else ""
+            reason = f"env {dependency.variable}{suffix}"
+        else:
+            reason = dependency.via
+        lines.append(f"  {dependency.source} -> {dependency.target}  {reason}")
+    return lines
 
 
 def _format_service(service: Service) -> list[str]:
