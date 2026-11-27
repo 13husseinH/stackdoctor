@@ -85,6 +85,7 @@ def create_server(
     runner: ComposeRunner = subprocess_runner,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     live_budget: float = DEFAULT_BUDGET_SECONDS,
+    allow_probes: bool = False,
 ) -> MCPServer:
     """Create the StackDoctor MCP server.
 
@@ -96,6 +97,8 @@ def create_server(
             client cannot raise it.
         live_budget: Total seconds allowed for the live checks of one
             `inspect_compose_runtime` call; also fixed here.
+        allow_probes: Whether `inspect_compose_runtime` also runs probe
+            containers. Decided by whoever starts the server, never by a client.
 
     Raises:
         ValueError: if no roots are given.
@@ -190,8 +193,11 @@ def create_server(
 
         Returns the same report as validate_compose_project, plus live findings
         and evidence: container state, exit codes, health, attached networks,
-        and whether published ports answer on the host. Read-only: it never
-        starts, stops or changes containers and never reads their environment.
+        whether published ports answer on the host, and known PostgreSQL errors
+        from the database's logs. It never starts, stops or changes the
+        project's containers and never reads their environment. If the server
+        was started with --allow-probes, it also runs short-lived probe
+        containers on the project's networks (DNS, TCP and pg_isready checks).
         If the project has no containers, live.status is "not_running".
 
         Args:
@@ -202,7 +208,9 @@ def create_server(
         """
         project = discover_within_roots(project_dir, compose_files)
         try:
-            snapshot = collect(project, runner=runner, timeout=timeout, budget=live_budget)
+            snapshot = collect(
+                project, runner=runner, timeout=timeout, budget=live_budget, probe=allow_probes
+            )
         except LiveUnavailableError as error:
             raise ToolError(f"Live checks could not run: {error}") from None
         return validate_project(project, live=snapshot)

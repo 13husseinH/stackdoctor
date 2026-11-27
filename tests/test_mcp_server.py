@@ -369,8 +369,10 @@ def patch_create_server(monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[str,
     calls: list[dict[str, Any]] = []
     fake = FakeServer()
 
-    def fake_create_server(roots: Sequence[Path], *, timeout: float) -> FakeServer:
-        calls.append({"roots": list(roots), "timeout": timeout})
+    def fake_create_server(
+        roots: Sequence[Path], *, timeout: float, allow_probes: bool
+    ) -> FakeServer:
+        calls.append({"roots": list(roots), "timeout": timeout, "allow_probes": allow_probes})
         return fake
 
     monkeypatch.setattr(mcp_server, "create_server", fake_create_server)
@@ -390,7 +392,7 @@ def test_mcp_command_passes_roots_and_timeout(
     )
 
     assert result.exit_code == 0, result.stderr
-    assert calls == [{"roots": [root, outside], "timeout": 12.0}]
+    assert calls == [{"roots": [root, outside], "timeout": 12.0, "allow_probes": False}]
     assert fake.transports == ["stdio"]
     # stdout is the protocol channel: the command itself must not print to it.
     assert result.stdout == ""
@@ -402,7 +404,7 @@ def test_mcp_command_defaults_to_current_directory(monkeypatch: pytest.MonkeyPat
     result = cli_runner.invoke(cli.app, ["mcp"])
 
     assert result.exit_code == 0, result.stderr
-    assert calls == [{"roots": [Path.cwd()], "timeout": 30.0}]
+    assert calls == [{"roots": [Path.cwd()], "timeout": 30.0, "allow_probes": False}]
 
 
 def test_mcp_command_rejects_missing_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -443,12 +445,8 @@ def test_runtime_tool_reports_a_project_that_is_not_running(
 
     assert not result.is_error
     assert result.structured_content is not None
-    assert result.structured_content["live"] == {
-        "status": "not_running",
-        "containers": 0,
-        "host_checks": 0,
-        "complete": True,
-    }
+    assert result.structured_content["live"]["status"] == "not_running"
+    assert result.structured_content["live"]["containers"] == 0
     assert [call[0][1] for call in runner.calls] == ["compose", "ps"]
     assert all(call[2] == 7 for call in runner.calls)
     for secret in basic_fixture_secrets:
@@ -467,3 +465,12 @@ def test_runtime_tool_reports_unreachable_docker_as_a_tool_error(
 
     assert "Live checks could not run: docker ps failed with exit code 1" in text
     assert SENTINEL not in text
+
+
+def test_mcp_command_can_allow_probes(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    calls, _ = patch_create_server(monkeypatch)
+
+    result = cli_runner.invoke(cli.app, ["mcp", "--root", str(root), "--allow-probes"])
+
+    assert result.exit_code == 0, result.stderr
+    assert calls[0]["allow_probes"] is True

@@ -271,6 +271,21 @@
           "title": "Host Checks",
           "type": "integer"
         },
+        "logs": {
+          "default": 0,
+          "title": "Logs",
+          "type": "integer"
+        },
+        "probe_errors": {
+          "default": 0,
+          "title": "Probe Errors",
+          "type": "integer"
+        },
+        "probes": {
+          "default": 0,
+          "title": "Probes",
+          "type": "integer"
+        },
         "status": {
           "enum": [
             "checked",

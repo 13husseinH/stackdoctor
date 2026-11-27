@@ -1,14 +1,22 @@
 # StackDoctor Architecture
 
 This document records the architectural decisions StackDoctor is built on.
-As of M2, the following exist:
+As of M3, the following exist:
 
 - **Compose discovery and secret redaction** (sections 1 and 6) back
   `stackdoctor scan`.
 - **Dependency mapping and configuration validation** (sections 1 and 7) back
   `stackdoctor validate`, with eight fault scenarios (see
   [`fault-scenarios.md`](fault-scenarios.md)).
-- **The MCP server** (section 2) exposes both through `stackdoctor mcp`.
+- **PostgreSQL configuration rules** (SD106-SD108), comparing secrets through
+  equality labels (section 6).
+- **Live checks** (`validate --live`, section 1): read-only container
+  inspection, host port checks and PostgreSQL log events, plus hardened probe
+  containers with `--probe` (section 8).
+- **Structured evidence** (section 7), with a versioned JSON Schema.
+- **The MCP server** (section 2) exposes all of it through `stackdoctor mcp`.
+- **A real-world corpus** of 39 awesome-compose projects and **runtime
+  confirmation** of every fault scenario, in isolation.
 
 Unit tests run without Docker. Live tests against a real `docker compose` run
 in a separate Ubuntu-only workflow (`.github/workflows/docker-integration.yml`).
@@ -70,7 +78,11 @@ Go template, so the container environment is never returned), and TCP
 connections from the host to published ports. Live rules (SD2xx) turn the
 snapshot into findings that cite `container_inspect` and `host_probe` evidence
 items. Every Docker command is time-limited, the whole collection has a budget,
-and there are no retries. See [`live-checks.md`](live-checks.md).
+and there are no retries. PostgreSQL containers' newest log lines are read
+for three known connection errors; only normalized events are kept, never raw
+lines. With `--probe`, short-lived probe containers check names, ports and
+`pg_isready` from inside each service's networks. See
+[`live-checks.md`](live-checks.md).
 
 ## 2. MCP interface
 
@@ -208,6 +220,12 @@ findings from M4 onward.
 - Diagnostic operations are read-only by default. Changes to infrastructure
   require explicit authorization.
 - Tool execution is bounded: timeouts, retry limits, and agent cost limits.
+- Live checks are opt-in (`--live`) and read-only. The only live check that
+  creates anything is `--probe`: probe containers that are removed when they
+  finish, hardened (read-only, no capabilities, unprivileged, resource
+  limits, no environment) and bounded (timeouts, at most 20 per call). They
+  send no credentials, and external hosts are never probed. The MCP tool runs
+  probes only when the server operator allows them (`--allow-probes`).
 - Fault injection runs only in dedicated, isolated test environments. The
   runtime fault tests (`--run-runtime`) start broken fixtures under unique
   project names, on internal networks, without published ports, with pinned

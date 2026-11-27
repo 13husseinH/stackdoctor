@@ -224,6 +224,15 @@ Docker Engine 29.9 and Compose v5.6.1:
 | SD107 | `postgres-no-password` | `db` exits: `Database is uninitialized and superuser password is not specified` |
 | SD108 | `database-mismatch` | `FATAL:  database "orders" does not exist` |
 
+## Live confirmation
+
+Six scenarios are also detected **live**, by `validate --live --probe` on the
+running project: SD101 and SD102 as SD205 (the name does not resolve), SD103
+as SD206 (nothing listens on that port), SD106 as SD208 (PostgreSQL logs
+`password authentication failed`), SD107 as SD201 (the database exited), and
+SD108 as SD209. `tests/test_live_runtime.py` checks this agreement on the
+running fixtures; see [`live-checks.md`](live-checks.md).
+
 ## Not covered yet
 
 - **Reverse proxy upstreams** need proxy configuration files, which are not
