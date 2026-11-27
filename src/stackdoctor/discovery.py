@@ -32,6 +32,7 @@ from typing import Any, Protocol
 
 from pydantic import ValidationError
 
+from stackdoctor.dependencies import map_dependencies
 from stackdoctor.models import (
     ComposeProject,
     Healthcheck,
@@ -164,6 +165,7 @@ def parse_compose_config(data: object) -> ComposeProject:
             name=_required(root, "name", "the top level"),
             services=service_models,
             networks=network_models,
+            dependencies=map_dependencies(service_models),
         )
 
 
@@ -174,6 +176,17 @@ def _parse_service(name: str, spec: Mapping[str, Any]) -> Service:
     networks = _mapping(spec.get("networks"), f"{where}.networks", allow_missing=True)
     environment = _mapping(spec.get("environment"), f"{where}.environment", allow_missing=True)
     healthcheck = _mapping(spec.get("healthcheck"), f"{where}.healthcheck", allow_missing=True)
+    expose = _sequence(spec.get("expose"), f"{where}.expose")
+    links = _sequence(spec.get("links"), f"{where}.links")
+    network_aliases = {
+        network: tuple(
+            _sequence(
+                _mapping(options, f"{where}.networks.{network}", allow_missing=True).get("aliases"),
+                f"{where}.networks.{network}.aliases",
+            )
+        )
+        for network, options in sorted(networks.items())
+    }
 
     port_models = tuple(
         _parse_port(_mapping(port, port_where), port_where)
@@ -202,6 +215,11 @@ def _parse_service(name: str, spec: Mapping[str, Any]) -> Service:
             environment=dict(environment),
             restart=spec.get("restart"),
             healthcheck=healthcheck_model,
+            expose=tuple(str(port) for port in expose),
+            network_aliases={net: aliases for net, aliases in network_aliases.items() if aliases},
+            container_name=spec.get("container_name"),
+            network_mode=spec.get("network_mode"),
+            links=tuple(links),
         )
 
 

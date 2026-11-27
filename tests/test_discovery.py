@@ -22,6 +22,7 @@ from stackdoctor.discovery import (
     subprocess_runner,
 )
 from stackdoctor.models import (
+    Dependency,
     Healthcheck,
     Network,
     PortMapping,
@@ -98,6 +99,32 @@ def test_discovers_fixture_services(basic_compose_dir: Path) -> None:
     assert web.ports == (PortMapping(target=80, published="8080"),)
     assert web.depends_on == (ServiceDependency(service="api"),)
 
+    assert project.dependencies == (
+        Dependency(
+            source="api",
+            target="db",
+            kind="declared",
+            via="depends_on",
+            condition="service_healthy",
+        ),
+        Dependency(
+            source="api",
+            target="db",
+            kind="inferred",
+            via="environment",
+            variable="DATABASE_URL",
+            scheme="postgres",
+            port=5432,
+        ),
+        Dependency(
+            source="web",
+            target="api",
+            kind="declared",
+            via="depends_on",
+            condition="service_started",
+        ),
+    )
+
 
 def test_discovered_project_contains_no_fixture_secrets(
     basic_compose_dir: Path, basic_fixture_secrets: tuple[str, ...]
@@ -166,6 +193,51 @@ def test_build_and_unset_environment() -> None:
     (app,) = project.services
     assert app.has_build
     assert app.environment == {"OPTIONAL": None}
+
+
+def test_network_details_are_parsed() -> None:
+    project = parse_compose_config(
+        {
+            "name": "demo",
+            "services": {
+                "api": {
+                    "expose": ["8000", 9000],
+                    "container_name": "demo-api",
+                    "networks": {"backend": {"aliases": ["api-internal"]}, "default": None},
+                    "links": ["db:database"],
+                },
+                "db": {},
+                "worker": {"network_mode": "service:api"},
+            },
+        }
+    )
+
+    api, db, worker = project.services
+    assert api.expose == ("8000", "9000")
+    assert api.container_name == "demo-api"
+    assert api.networks == ("backend", "default")
+    assert api.network_aliases == {"backend": ("api-internal",)}
+    assert api.links == ("db:database",)
+    assert db.network_aliases == {}
+    assert worker.network_mode == "service:api"
+    assert [(d.source, d.target, d.via) for d in project.dependencies] == [
+        ("api", "db", "links"),
+        ("worker", "api", "network_mode"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("service", "where"),
+    [
+        ({"expose": "8000"}, "services.app.expose"),
+        ({"links": "db"}, "services.app.links"),
+        ({"networks": {"n": {"aliases": "x"}}}, "services.app.networks.n.aliases"),
+        ({"networks": {"n": "x"}}, "services.app.networks.n"),
+    ],
+)
+def test_network_detail_shapes_are_checked(service: dict[str, Any], where: str) -> None:
+    with pytest.raises(ComposeOutputError, match=rf"unexpected shape at {re.escape(where)}\.$"):
+        parse_compose_config(minimal_config(**service))
 
 
 @pytest.mark.parametrize(

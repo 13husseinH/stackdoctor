@@ -79,6 +79,38 @@ def test_scan_prints_readable_summary(
     assert f"    DATABASE_URL=postgres://app:{REDACTED}@db:5432/app" in out
     assert f"    Db_Password={REDACTED}" in out
     assert "Networks\n  backend (bridge)\n  frontend" in out
+    assert out.endswith(
+        "Dependencies\n"
+        "  api -> db  depends_on (service_healthy)\n"
+        "  api -> db  env DATABASE_URL (postgres, port 5432)\n"
+        "  web -> api  depends_on (service_started)\n"
+    )
+
+
+def test_scan_formats_dependency_kinds(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    config = {
+        "name": "demo",
+        "services": {
+            "api": {"links": ["db"], "environment": {"DB_HOST": "db"}},
+            "db": {},
+            "worker": {"network_mode": "service:api"},
+        },
+    }
+    patch_discover(monkeypatch, returning(0, json.dumps(config)))
+
+    out = runner.invoke(cli.app, ["scan", str(tmp_path)]).stdout
+
+    assert "  api -> db  env DB_HOST\n" in out
+    assert "  api -> db  links\n" in out
+    assert "  worker -> api  network_mode\n" in out
+
+
+def test_scan_without_dependencies(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    patch_discover(monkeypatch, returning(0, json.dumps({"name": "demo", "services": {}})))
+
+    out = runner.invoke(cli.app, ["scan", str(tmp_path)]).stdout
+
+    assert out.endswith("Dependencies: none found\n")
 
 
 def test_scan_json_matches_model(

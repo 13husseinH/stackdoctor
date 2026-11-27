@@ -87,6 +87,14 @@ CLI with the Compose plugin, but no running containers and no AI API key. It is
 read-only: it runs `docker compose config` and never starts or changes
 anything.
 
+The output ends with a dependency map. Declared dependencies come from
+`depends_on`, `links` and `network_mode: service:<name>`. Inferred ones come
+from environment variables that name another service: connection URLs such as
+`DATABASE_URL=postgres://…@db:5432/app`, and `*_HOST` / `*_ADDR` variables
+with an optional matching `*_PORT`. A host is matched against service names,
+network aliases and container names. In `--json` output, the map is the
+`dependencies` list.
+
 ```bash
 stackdoctor scan                          # project in the current directory
 stackdoctor scan path/to/project          # project in another directory
