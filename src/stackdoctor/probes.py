@@ -59,9 +59,14 @@ HARDENING = (
 )
 
 # Arguments come in pairs: a host and a port ("-" for none). The script is fixed.
+# busybox nslookup exits 1 when any search-domain variant of a name fails, even
+# if the name itself resolved (hosts with a DNS search domain, such as cloud
+# VMs, copy it into containers). So the absolute name ("db.") is tried first,
+# and the plain name, which goes through the search list, only as a fallback.
 DNS_TCP_SCRIPT = (
     'while [ "$#" -ge 2 ]; do h="$1"; p="$2"; shift 2; '
-    'if timeout 5 nslookup "$h" >/dev/null 2>&1; then echo "dns $h ok"; '
+    'if timeout 5 nslookup "$h." >/dev/null 2>&1 || timeout 5 nslookup "$h" >/dev/null 2>&1; '
+    'then echo "dns $h ok"; '
     'if [ "$p" != "-" ]; then '
     'if nc -z -w 3 "$h" "$p" >/dev/null 2>&1; then echo "tcp $h $p open"; '
     'else echo "tcp $h $p fail"; fi; fi; '

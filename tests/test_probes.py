@@ -94,6 +94,14 @@ def test_dns_tcp_command_is_hardened_and_passes_hosts_as_arguments() -> None:
     assert "-e" not in args and "--env" not in args and "-v" not in args and "-p" not in args
 
 
+def test_dns_lookup_tries_the_absolute_name_before_the_search_list() -> None:
+    # A host DNS search domain makes busybox `nslookup db` exit 1 even when "db"
+    # resolves; the live runtime tests cover this on a real engine.
+    absolute = DNS_TCP_SCRIPT.index('nslookup "$h."')
+    plain = DNS_TCP_SCRIPT.index('nslookup "$h" ')
+    assert absolute < plain
+
+
 def test_pg_isready_command_uses_the_service_image_without_pulling() -> None:
     args = pg_isready_command("sdprobe-2", ["shop_backend"], "postgres:17", "db", 5433)
 
@@ -396,7 +404,10 @@ def test_exhausted_budget_skips_logs_and_probes() -> None:
 
 
 def test_probe_requires_live() -> None:
-    result = CliRunner().invoke(cli.app, ["validate", "--probe"])
+    # Plain terminal, as in test_cli.py: otherwise Rich styles and wraps the
+    # usage error when CI forces color, and the message is split by escapes.
+    plain = {"TERM": "dumb", "NO_COLOR": "1", "COLUMNS": "200", "LINES": "50"}
+    result = CliRunner(env=plain).invoke(cli.app, ["validate", "--probe"])
 
     assert result.exit_code == 2
     assert "--probe requires --live" in result.output

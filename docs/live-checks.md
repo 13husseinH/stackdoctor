@@ -67,7 +67,10 @@ checks each host the service's environment names (another service, or a name
 that matches none, such as a typo).
 
 - **DNS and TCP:** a pinned `busybox` image (`--pull missing`) runs
-  `nslookup <host>` and, if a port is known, `nc -z <host> <port>`.
+  `nslookup <host>.` (the absolute name; the plain `<host>` through the DNS
+  search list as a fallback) and, if a port is known, `nc -z <host> <port>`.
+  The absolute name comes first because busybox `nslookup` fails when any
+  search-domain variant fails, even after the name itself resolved.
 - **PostgreSQL readiness:** the database service's own image (`--pull never`)
   runs `pg_isready -h <host> -p <port>`. It only asks whether the server
   accepts connections; **no credentials are sent and nothing logs in.**
