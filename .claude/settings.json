@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(gh pr merge *)",
+      "Bash(gh pr close *)",
+      "PowerShell(gh pr merge *)",
+      "PowerShell(gh pr close *)"
+    ]
+  }
+}
