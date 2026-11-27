@@ -1,0 +1,51 @@
+# Real-world Compose projects StackDoctor is checked against (scripts/corpus.py).
+#
+# Each source is pinned to a full commit SHA, so results are reproducible.
+# Only sources whose license allows redistributing derived files are captured
+# into tests/corpus/<source>/; see tests/corpus/README.md for attribution.
+
+[source.awesome-compose]
+repository = "https://github.com/docker/awesome-compose"
+commit = "503c0dcef31b07fb77b2d4c5556bfafdf86f4f1a"
+license = "CC0-1.0"
+projects = [
+    "angular",
+    "apache-php",
+    "aspnet-mssql",
+    "django",
+    "elasticsearch-logstash-kibana",
+    "fastapi",
+    "flask",
+    "flask-redis",
+    "gitea-postgres",
+    "minecraft",
+    "nextcloud-postgres",
+    "nextcloud-redis-mariadb",
+    "nginx-aspnet-mysql",
+    "nginx-flask-mongo",
+    "nginx-flask-mysql",
+    "nginx-golang",
+    "nginx-golang-mysql",
+    "nginx-golang-postgres",
+    "nginx-nodejs-redis",
+    "nginx-wsgi-flask",
+    "pihole-cloudflared-DoH",
+    "plex",
+    "portainer",
+    "postgresql-pgadmin",
+    "prometheus-grafana",
+    "react-express-mongodb",
+    "react-express-mysql",
+    "react-java-mysql",
+    "react-nginx",
+    "react-rust-postgres",
+    "sparkjava",
+    "sparkjava-mysql",
+    "spring-postgres",
+    "traefik-golang",
+    "vuejs",
+    "wasmedge-kafka-mysql",
+    "wasmedge-mysql-nginx",
+    "wireguard",
+    "wordpress-mysql",
+]

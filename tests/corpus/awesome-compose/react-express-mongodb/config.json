@@ -1,0 +1,117 @@
+{
+  "name": "react-express-mongodb",
+  "networks": {
+    "express-mongo": {
+      "name": "react-express-mongodb_express-mongo",
+      "ipam": {}
+    },
+    "react-express": {
+      "name": "react-express-mongodb_react-express",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "backend": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "express-mongo": null,
+        "react-express": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/react-express-mongodb/backend",
+          "target": "/usr/src/app",
+          "bind": {}
+        },
+        {
+          "type": "volume",
+          "target": "/usr/src/app/node_modules",
+          "volume": {}
+        }
+      ],
+      "build": {
+        "context": "/corpus/react-express-mongodb/backend",
+        "dockerfile": "Dockerfile",
+        "target": "development"
+      },
+      "depends_on": {
+        "mongo": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "expose": [
+        "3000"
+      ]
+    },
+    "frontend": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "react-express": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/react-express-mongodb/frontend",
+          "target": "/usr/src/app",
+          "bind": {}
+        },
+        {
+          "type": "volume",
+          "target": "/usr/src/app/node_modules",
+          "volume": {}
+        }
+      ],
+      "build": {
+        "context": "/corpus/react-express-mongodb/frontend",
+        "dockerfile": "Dockerfile",
+        "target": "development"
+      },
+      "depends_on": {
+        "backend": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 3000,
+          "published": "3000",
+          "protocol": "tcp"
+        }
+      ],
+      "stdin_open": true
+    },
+    "mongo": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "image": "mongo:4.2.0",
+      "networks": {
+        "express-mongo": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "mongo_data",
+          "target": "/data/db",
+          "volume": {}
+        }
+      ],
+      "expose": [
+        "27017"
+      ]
+    }
+  },
+  "volumes": {
+    "mongo_data": {
+      "name": "react-express-mongodb_mongo_data"
+    }
+  }
+}

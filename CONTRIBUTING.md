@@ -108,6 +108,12 @@ redacted `ComposeProject` to findings, registered in `ALL_RULES`.
 6. **Document it** in `docs/fault-scenarios.md` and the rule table in the
    README.
 
+**Check the rule against the real-world corpus.** `tests/test_corpus.py`
+fails if a rule changes the findings on any captured project. Review each new
+finding: fix the rule if it is a false positive, otherwise record it in
+`docs/corpus-review.md` and refresh the expectations with
+`uv run python scripts/corpus.py capture` (see `tests/corpus/README.md`).
+
 If you change a model that is part of `ValidationReport`, regenerate the
 committed JSON Schema with `uv run python scripts/update_schema.py`
 (`tests/test_schema.py` fails until you do). Bump `REPORT_SCHEMA_VERSION` when

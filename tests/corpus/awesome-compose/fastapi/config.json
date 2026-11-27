@@ -1,0 +1,36 @@
+{
+  "name": "fastapi",
+  "networks": {
+    "default": {
+      "name": "fastapi_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "api": {
+      "restart": "no",
+      "container_name": "fastapi-application",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "PORT": "8000"
+      },
+      "networks": {
+        "default": null
+      },
+      "build": {
+        "context": "/corpus/fastapi",
+        "dockerfile": "Dockerfile",
+        "target": "builder"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 8000,
+          "published": "8000",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

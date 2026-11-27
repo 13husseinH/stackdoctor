@@ -1,0 +1,53 @@
+{
+  "name": "aspnet-mssql",
+  "networks": {
+    "default": {
+      "name": "aspnet-mssql_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "db": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "ACCEPT_EULA": "Y",
+        "SA_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001"
+      },
+      "image": "mcr.microsoft.com/azure-sql-edge:1.0.4",
+      "networks": {
+        "default": null
+      },
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "/opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P SD_FAKE_SENTINEL_CORPUS_001 -Q 'SELECT 1' || exit 1"
+        ],
+        "timeout": "3s",
+        "interval": "10s",
+        "retries": 10,
+        "start_period": "10s"
+      }
+    },
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      },
+      "build": {
+        "context": "/corpus/aspnet-mssql/app/aspnetapp",
+        "dockerfile": "Dockerfile"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "80",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

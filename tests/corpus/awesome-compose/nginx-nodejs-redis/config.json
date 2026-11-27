@@ -1,0 +1,98 @@
+{
+  "name": "nginx-nodejs-redis",
+  "networks": {
+    "default": {
+      "name": "nginx-nodejs-redis_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "nginx": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      },
+      "build": {
+        "context": "/corpus/nginx-nodejs-redis/nginx",
+        "dockerfile": "Dockerfile"
+      },
+      "depends_on": {
+        "web1": {
+          "condition": "service_started",
+          "required": true
+        },
+        "web2": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "80",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "redis": {
+      "command": null,
+      "entrypoint": null,
+      "image": "redislabs/redismod",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 6379,
+          "published": "6379",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "web1": {
+      "restart": "on-failure",
+      "command": null,
+      "entrypoint": null,
+      "hostname": "web1",
+      "networks": {
+        "default": null
+      },
+      "build": {
+        "context": "/corpus/nginx-nodejs-redis/web",
+        "dockerfile": "Dockerfile"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 5000,
+          "published": "81",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "web2": {
+      "restart": "on-failure",
+      "command": null,
+      "entrypoint": null,
+      "hostname": "web2",
+      "networks": {
+        "default": null
+      },
+      "build": {
+        "context": "/corpus/nginx-nodejs-redis/web",
+        "dockerfile": "Dockerfile"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 5000,
+          "published": "82",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "name": "apache-php",
+  "networks": {
+    "default": {
+      "name": "apache-php_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/apache-php/app",
+          "target": "/var/www/html",
+          "bind": {}
+        }
+      ],
+      "build": {
+        "context": "/corpus/apache-php/app",
+        "dockerfile": "Dockerfile",
+        "target": "builder"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "80",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

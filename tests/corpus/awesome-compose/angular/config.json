@@ -1,0 +1,44 @@
+{
+  "name": "angular",
+  "networks": {
+    "default": {
+      "name": "angular_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/angular/angular",
+          "target": "/project",
+          "bind": {}
+        },
+        {
+          "type": "volume",
+          "target": "/project/node_modules",
+          "volume": {}
+        }
+      ],
+      "build": {
+        "context": "/corpus/angular/angular",
+        "dockerfile": "Dockerfile",
+        "target": "builder"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 4200,
+          "published": "4200",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

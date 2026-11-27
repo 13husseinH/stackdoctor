@@ -1,0 +1,121 @@
+{
+  "name": "react-rust-postgres",
+  "networks": {
+    "client-side": {
+      "name": "react-rust-postgres_client-side",
+      "ipam": {}
+    },
+    "server-side": {
+      "name": "react-rust-postgres_server-side",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "backend": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "ADDRESS": "0.0.0.0:8000",
+        "PG_DBNAME": "postgres",
+        "PG_HOST": "db",
+        "PG_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001",
+        "PG_USER": "postgres",
+        "RUST_LOG": "debug"
+      },
+      "networks": {
+        "client-side": null,
+        "server-side": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/react-rust-postgres/backend/src",
+          "target": "/code/src",
+          "bind": {}
+        },
+        {
+          "type": "volume",
+          "source": "backend-cache",
+          "target": "/code/target",
+          "volume": {}
+        }
+      ],
+      "build": {
+        "context": "/corpus/react-rust-postgres/backend",
+        "dockerfile": "Dockerfile",
+        "target": "development"
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_started",
+          "required": true
+        }
+      }
+    },
+    "db": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001"
+      },
+      "image": "postgres:12-alpine",
+      "networks": {
+        "server-side": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "db-data",
+          "target": "/var/lib/postgresql/data",
+          "volume": {}
+        }
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 5432,
+          "published": "5432",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "frontend": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "client-side": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/react-rust-postgres/frontend/src",
+          "target": "/code/src",
+          "read_only": true,
+          "bind": {}
+        }
+      ],
+      "build": {
+        "context": "/corpus/react-rust-postgres/frontend",
+        "dockerfile": "Dockerfile",
+        "target": "development"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 3000,
+          "published": "3000",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "backend-cache": {
+      "name": "react-rust-postgres_backend-cache"
+    },
+    "db-data": {
+      "name": "react-rust-postgres_db-data"
+    }
+  }
+}

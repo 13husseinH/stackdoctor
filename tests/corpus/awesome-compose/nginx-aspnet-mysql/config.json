@@ -1,0 +1,112 @@
+{
+  "name": "nginx-aspnet-mysql",
+  "networks": {
+    "default": {
+      "name": "nginx-aspnet-mysql_default",
+      "ipam": {}
+    }
+  },
+  "secrets": {
+    "db-password": {
+      "name": "nginx-aspnet-mysql_db-password",
+      "file": "/corpus/nginx-aspnet-mysql/db/password.txt"
+    }
+  },
+  "services": {
+    "backend": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "ASPNETCORE_URLS": "http://+:8000"
+      },
+      "networks": {
+        "default": null
+      },
+      "secrets": [
+        {
+          "source": "db-password",
+          "target": "/run/secrets/db-password"
+        }
+      ],
+      "build": {
+        "context": "/corpus/nginx-aspnet-mysql/backend",
+        "dockerfile": "Dockerfile"
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy",
+          "required": true
+        }
+      }
+    },
+    "db": {
+      "restart": "always",
+      "command": [
+        "--default-authentication-plugin=[REDACTED]"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_DATABASE": "example",
+        "MYSQL_ROOT_PASSWORD_FILE": "/run/secrets/db-password"
+      },
+      "image": "mariadb:10-focal",
+      "networks": {
+        "default": null
+      },
+      "secrets": [
+        {
+          "source": "db-password",
+          "target": "/run/secrets/db-password"
+        }
+      ],
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "db-data",
+          "target": "/var/lib/mysql",
+          "volume": {}
+        }
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "mysqladmin ping -h 127.0.0.1 --password=\"[REDACTED]\" --silent"
+        ],
+        "interval": "3s",
+        "retries": 5,
+        "start_period": "30s"
+      }
+    },
+    "proxy": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      },
+      "build": {
+        "context": "/corpus/nginx-aspnet-mysql/proxy",
+        "dockerfile": "Dockerfile"
+      },
+      "depends_on": {
+        "backend": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "80",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "db-data": {
+      "name": "nginx-aspnet-mysql_db-data"
+    }
+  }
+}

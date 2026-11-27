@@ -1,0 +1,68 @@
+{
+  "name": "wordpress-mysql",
+  "networks": {
+    "default": {
+      "name": "wordpress-mysql_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "db": {
+      "restart": "always",
+      "command": [
+        "--default-authentication-plugin=[REDACTED]"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_DATABASE": "wordpress",
+        "MYSQL_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001",
+        "MYSQL_ROOT_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_002",
+        "MYSQL_USER": "wordpress"
+      },
+      "image": "mariadb:10.6.4-focal",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "db_data",
+          "target": "/var/lib/mysql",
+          "volume": {}
+        }
+      ],
+      "expose": [
+        "3306",
+        "33060"
+      ]
+    },
+    "wordpress": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "WORDPRESS_DB_HOST": "db",
+        "WORDPRESS_DB_NAME": "wordpress",
+        "WORDPRESS_DB_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001",
+        "WORDPRESS_DB_USER": "wordpress"
+      },
+      "image": "wordpress:latest",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "80",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "db_data": {
+      "name": "wordpress-mysql_db_data"
+    }
+  }
+}

@@ -54,6 +54,30 @@ def test_urls_in_values(value: str, expected: list[Any]) -> None:
     assert references(api, service("db"), service("cache")) == expected
 
 
+# Found in the real-world corpus (awesome-compose nginx-aspnet-mysql):
+# ASPNETCORE_URLS=http://+:8000 is where the service listens, not a host it calls.
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("ASPNETCORE_URLS", "http://+:8000"),
+        ("ASPNETCORE_URLS", "http://localhost:5000;https://localhost:5001"),
+        ("APP_URL", "http://+:8000"),
+        ("APP_URL", "http://*:8000"),
+        ("LISTEN_URL", "http://0.0.0.0:8080"),
+        ("BIND_ADDRESS_URL", "tcp://localhost:9000"),
+    ],
+)
+def test_listen_urls_and_wildcard_hosts_are_not_references(variable: str, value: str) -> None:
+    db = service("db")
+    assert references(service("api", environment={variable: value}), db) == []
+
+
+def test_wildcard_host_does_not_hide_other_urls_in_the_value() -> None:
+    api = service("api", environment={"UPSTREAMS": "http://+:80,http://db:5432"})
+
+    assert references(api, service("db")) == [("db", 5432, "http", "service", "db")]
+
+
 def test_redacted_url_keeps_host_and_port() -> None:
     # Redaction runs at model construction; the host and port must survive it.
     api = service("api", environment={"DATABASE_URL": f"postgres://app:{SENTINEL}@db:5432/app"})

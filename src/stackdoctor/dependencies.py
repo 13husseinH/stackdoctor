@@ -39,6 +39,13 @@ _HOST_PORT = re.compile(r"(?P<host>\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9_.\-]+)(?::(?P<p
 # bind or listen address, describe where a server listens, not what it calls.
 _HOST_KEY = re.compile(r"^(?P<prefix>.+)_(?:HOST|ADDR|ADDRESS)$")
 _BIND_WORDS = ("BIND", "LISTEN")
+# Variables known to hold the server's own listen URLs, not targets it calls.
+_LISTEN_URL_VARIABLES = frozenset(
+    {"ASPNETCORE_URLS", "ASPNETCORE_HTTP_URLS", "ASPNETCORE_HTTPS_URLS"}
+)
+# What a host must look like to be a DNS name. Wildcard listen hosts such as
+# `+` and `*` (http://+:8000 in ASP.NET) are not names of anything.
+_DNS_NAME = re.compile(r"^[a-z0-9_](?:[a-z0-9_.\-]*[a-z0-9_])?$")
 _LOOPBACK_NAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhost"})
 
 
@@ -147,14 +154,24 @@ def _link_names(service: Service) -> dict[str, str]:
 def _hosts_in(
     variable: str, value: str, environment: Mapping[str, str | None]
 ) -> Iterable[tuple[str, int | None, str | None]]:
-    """Yield (host, port, scheme) for each host named in one variable."""
+    """Yield (host, port, scheme) for each host named in one variable.
+
+    Variables that configure where the service itself listens (bind/listen
+    variables, `ASPNETCORE_URLS`) are skipped, and so are hosts that cannot be
+    DNS names or IP addresses, such as the wildcard `+`.
+    """
+    upper = variable.upper()
+    if upper in _LISTEN_URL_VARIABLES or any(word in upper for word in _BIND_WORDS):
+        return
     urls = list(_URL.finditer(value))
     for match in urls:
-        yield _clean_host(match["host"]), _port(match["port"]), match["scheme"].lower()
+        host = _clean_host(match["host"])
+        if _is_host(host):
+            yield host, _port(match["port"]), match["scheme"].lower()
     if urls:
         return
-    key = _HOST_KEY.match(variable.upper())
-    if key is None or any(word in key["prefix"] for word in _BIND_WORDS):
+    key = _HOST_KEY.match(upper)
+    if key is None:
         return
     bare = _HOST_PORT.fullmatch(value.strip())
     if bare is None:
@@ -168,6 +185,16 @@ def _hosts_in(
             None,
         )
     yield _clean_host(bare["host"]), port, None
+
+
+def _is_host(host: str) -> bool:
+    if _DNS_NAME.match(host):
+        return True
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
 
 
 def _clean_host(host: str) -> str:

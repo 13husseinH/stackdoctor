@@ -1,0 +1,32 @@
+{
+  "name": "flask",
+  "networks": {
+    "default": {
+      "name": "flask_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      },
+      "stop_signal": "SIGINT",
+      "build": {
+        "context": "/corpus/flask/app",
+        "dockerfile": "Dockerfile",
+        "target": "builder"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 8000,
+          "published": "8000",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

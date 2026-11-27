@@ -57,3 +57,12 @@ jobs:
 
       - name: Run live Docker tests
         run: uv run pytest --run-docker -m docker -v
+
+      # Real-world corpus: the real CLI on every pinned awesome-compose
+      # project. Fails on a crash, or when findings differ from the reviewed
+      # tests/corpus/**/expected.json (for example after a Compose upgrade).
+      - name: Fetch real-world corpus
+        run: uv run python scripts/corpus.py fetch
+
+      - name: Run StackDoctor on the real-world corpus
+        run: uv run python scripts/corpus.py run

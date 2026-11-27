@@ -1,0 +1,31 @@
+{
+  "name": "react-nginx",
+  "networks": {
+    "default": {
+      "name": "react-nginx_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "frontend": {
+      "container_name": "frontend",
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      },
+      "build": {
+        "context": "/corpus/react-nginx",
+        "dockerfile": "Dockerfile"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "80",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,97 @@
+{
+  "name": "nextcloud-redis-mariadb",
+  "networks": {
+    "dbnet": {
+      "name": "nextcloud-redis-mariadb_dbnet",
+      "ipam": {}
+    },
+    "redisnet": {
+      "name": "nextcloud-redis-mariadb_redisnet",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "db": {
+      "restart": "always",
+      "command": [
+        "--transaction-isolation=READ-COMMITTED",
+        "--binlog-format=ROW"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_DATABASE": "nextcloud",
+        "MYSQL_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001",
+        "MYSQL_ROOT_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001",
+        "MYSQL_USER": "nextcloud"
+      },
+      "image": "mariadb:10.5",
+      "networks": {
+        "dbnet": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "db_data",
+          "target": "/var/lib/mysql",
+          "volume": {}
+        }
+      ],
+      "expose": [
+        "3306"
+      ]
+    },
+    "nc": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_DATABASE": "nextcloud",
+        "MYSQL_HOST": "db",
+        "MYSQL_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001",
+        "MYSQL_USER": "nextcloud",
+        "REDIS_HOST": "redis"
+      },
+      "image": "nextcloud:apache",
+      "networks": {
+        "dbnet": null,
+        "redisnet": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "nc_data",
+          "target": "/var/www/html",
+          "volume": {}
+        }
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "80",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "redis": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "image": "redis:alpine",
+      "networks": {
+        "redisnet": null
+      },
+      "expose": [
+        "6379"
+      ]
+    }
+  },
+  "volumes": {
+    "db_data": {
+      "name": "nextcloud-redis-mariadb_db_data"
+    },
+    "nc_data": {
+      "name": "nextcloud-redis-mariadb_nc_data"
+    }
+  }
+}

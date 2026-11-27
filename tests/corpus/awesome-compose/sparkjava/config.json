@@ -1,0 +1,30 @@
+{
+  "name": "sparkjava",
+  "networks": {
+    "default": {
+      "name": "sparkjava_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "sparkjava": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      },
+      "build": {
+        "context": "/corpus/sparkjava/sparkjava",
+        "dockerfile": "Dockerfile"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 8080,
+          "published": "8080",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

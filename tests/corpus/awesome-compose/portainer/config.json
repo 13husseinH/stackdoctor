@@ -1,0 +1,51 @@
+{
+  "name": "portainer",
+  "networks": {
+    "default": {
+      "name": "portainer_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "portainer": {
+      "restart": "always",
+      "container_name": "portainer",
+      "command": [
+        "-H",
+        "unix:///var/run/docker.sock"
+      ],
+      "entrypoint": null,
+      "image": "portainer/portainer-ce:alpine",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/var/run/docker.sock",
+          "target": "/var/run/docker.sock",
+          "bind": {}
+        },
+        {
+          "type": "volume",
+          "source": "portainer_data",
+          "target": "/data",
+          "volume": {}
+        }
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 9000,
+          "published": "9000",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "portainer_data": {
+      "name": "portainer_portainer_data"
+    }
+  }
+}

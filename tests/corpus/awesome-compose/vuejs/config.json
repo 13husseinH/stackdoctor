@@ -1,0 +1,44 @@
+{
+  "name": "vuejs",
+  "networks": {
+    "default": {
+      "name": "vuejs_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/vuejs/vuejs",
+          "target": "/project",
+          "bind": {}
+        },
+        {
+          "type": "volume",
+          "target": "/project/node_modules",
+          "volume": {}
+        }
+      ],
+      "build": {
+        "context": "/corpus/vuejs/vuejs",
+        "dockerfile": "Dockerfile",
+        "target": "development"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 8080,
+          "published": "8080",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

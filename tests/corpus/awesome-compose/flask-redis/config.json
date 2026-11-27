@@ -1,0 +1,62 @@
+{
+  "name": "flask-redis",
+  "networks": {
+    "default": {
+      "name": "flask-redis_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "redis": {
+      "command": null,
+      "entrypoint": null,
+      "image": "redislabs/redismod",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 6379,
+          "published": "6379",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      },
+      "stop_signal": "SIGINT",
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/flask-redis",
+          "target": "/code",
+          "bind": {}
+        }
+      ],
+      "build": {
+        "context": "/corpus/flask-redis",
+        "dockerfile": "Dockerfile",
+        "target": "builder"
+      },
+      "depends_on": {
+        "redis": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 8000,
+          "published": "8000",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

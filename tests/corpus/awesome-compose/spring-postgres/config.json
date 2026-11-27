@@ -1,0 +1,74 @@
+{
+  "name": "spring-postgres",
+  "networks": {
+    "spring-postgres": {
+      "name": "spring-postgres_spring-postgres",
+      "ipam": {}
+    }
+  },
+  "secrets": {
+    "db-password": {
+      "name": "spring-postgres_db-password",
+      "file": "/corpus/spring-postgres/db/password.txt"
+    }
+  },
+  "services": {
+    "backend": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_DB": "example"
+      },
+      "networks": {
+        "spring-postgres": null
+      },
+      "build": {
+        "context": "/corpus/spring-postgres/backend",
+        "dockerfile": "Dockerfile"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 8080,
+          "published": "8080",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "db": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_DB": "example",
+        "POSTGRES_PASSWORD_FILE": "/run/secrets/db-password"
+      },
+      "image": "postgres",
+      "networks": {
+        "spring-postgres": null
+      },
+      "secrets": [
+        {
+          "source": "db-password",
+          "target": "/run/secrets/db-password"
+        }
+      ],
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "db-data",
+          "target": "/var/lib/postgresql/data",
+          "volume": {}
+        }
+      ],
+      "expose": [
+        "5432"
+      ]
+    }
+  },
+  "volumes": {
+    "db-data": {
+      "name": "spring-postgres_db-data"
+    }
+  }
+}

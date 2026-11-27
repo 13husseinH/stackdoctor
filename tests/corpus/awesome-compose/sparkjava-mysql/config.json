@@ -1,0 +1,78 @@
+{
+  "name": "sparkjava-mysql",
+  "networks": {
+    "default": {
+      "name": "sparkjava-mysql_default",
+      "ipam": {}
+    }
+  },
+  "secrets": {
+    "db-password": {
+      "name": "sparkjava-mysql_db-password",
+      "file": "/corpus/sparkjava-mysql/db/password.txt"
+    }
+  },
+  "services": {
+    "backend": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      },
+      "secrets": [
+        {
+          "source": "db-password",
+          "target": "/run/secrets/db-password"
+        }
+      ],
+      "build": {
+        "context": "/corpus/sparkjava-mysql/backend",
+        "dockerfile": "Dockerfile"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 8080,
+          "published": "8080",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "db": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_DATABASE": "example",
+        "MYSQL_ROOT_PASSWORD_FILE": "/run/secrets/db-password"
+      },
+      "image": "mariadb:10.6.4-focal",
+      "networks": {
+        "default": null
+      },
+      "secrets": [
+        {
+          "source": "db-password",
+          "target": "/run/secrets/db-password"
+        }
+      ],
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "db-data",
+          "target": "/var/lib/mysql",
+          "volume": {}
+        }
+      ],
+      "expose": [
+        "3306",
+        "33060"
+      ]
+    }
+  },
+  "volumes": {
+    "db-data": {
+      "name": "sparkjava-mysql_db-data"
+    }
+  }
+}

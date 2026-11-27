@@ -1,0 +1,183 @@
+{
+  "name": "react-express-mysql",
+  "networks": {
+    "private": {
+      "name": "react-express-mysql_private",
+      "ipam": {}
+    },
+    "public": {
+      "name": "react-express-mysql_public",
+      "ipam": {}
+    }
+  },
+  "secrets": {
+    "db-password": {
+      "name": "react-express-mysql_db-password",
+      "file": "/corpus/react-express-mysql/db/password.txt"
+    }
+  },
+  "services": {
+    "backend": {
+      "command": [
+        "npm",
+        "run",
+        "start-watch"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "DATABASE_DB": "example",
+        "DATABASE_HOST": "db",
+        "DATABASE_PASSWORD": "/run/secrets/db-password",
+        "DATABASE_USER": "root",
+        "NODE_ENV": "development"
+      },
+      "networks": {
+        "private": null,
+        "public": null
+      },
+      "secrets": [
+        {
+          "source": "db-password",
+          "target": "/run/secrets/db-password"
+        }
+      ],
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/react-express-mysql/backend/src",
+          "target": "/code/src",
+          "read_only": true,
+          "bind": {}
+        },
+        {
+          "type": "bind",
+          "source": "/corpus/react-express-mysql/backend/package.json",
+          "target": "/code/package.json",
+          "bind": {}
+        },
+        {
+          "type": "bind",
+          "source": "/corpus/react-express-mysql/backend/package-lock.json",
+          "target": "/code/package-lock.json",
+          "bind": {}
+        },
+        {
+          "type": "volume",
+          "source": "back-notused",
+          "target": "/opt/app/node_modules",
+          "volume": {}
+        }
+      ],
+      "build": {
+        "context": "/corpus/react-express-mysql/backend",
+        "dockerfile": "Dockerfile",
+        "args": {
+          "NODE_ENV": "development"
+        },
+        "target": "development"
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "80",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 9229,
+          "published": "9229",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 9230,
+          "published": "9230",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "db": {
+      "restart": "always",
+      "command": [
+        "--default-authentication-plugin=[REDACTED]"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_DATABASE": "example",
+        "MYSQL_ROOT_PASSWORD_FILE": "/run/secrets/db-password"
+      },
+      "image": "mariadb:10.6.4-focal",
+      "networks": {
+        "private": null
+      },
+      "secrets": [
+        {
+          "source": "db-password",
+          "target": "/run/secrets/db-password"
+        }
+      ],
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "db-data",
+          "target": "/var/lib/mysql",
+          "volume": {}
+        }
+      ]
+    },
+    "frontend": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "public": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/react-express-mysql/frontend/src",
+          "target": "/code/src",
+          "bind": {}
+        },
+        {
+          "type": "volume",
+          "target": "/code/node_modules",
+          "volume": {}
+        }
+      ],
+      "build": {
+        "context": "/corpus/react-express-mysql/frontend",
+        "dockerfile": "Dockerfile",
+        "target": "development"
+      },
+      "depends_on": {
+        "backend": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 3000,
+          "published": "3000",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "back-notused": {
+      "name": "react-express-mysql_back-notused"
+    },
+    "db-data": {
+      "name": "react-express-mysql_db-data"
+    }
+  }
+}
