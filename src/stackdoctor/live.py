@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from stackdoctor.dependencies import HostReference, find_host_references
 from stackdoctor.discovery import (
     DEFAULT_TIMEOUT_SECONDS,
     ComposeRunner,
@@ -34,6 +35,20 @@ from stackdoctor.discovery import (
 )
 from stackdoctor.evidence import config_item, make_item_evidence
 from stackdoctor.models import ComposeProject, EvidenceItem, Finding, LiveSummary, Severity
+from stackdoctor.pglog import LOG_TAIL_LINES, parse_events
+from stackdoctor.postgres import is_postgres
+from stackdoctor.probes import (
+    MAX_PROBE_CONTAINERS,
+    Target,
+    can_probe,
+    dns_tcp_command,
+    parse_dns_tcp,
+    pg_isready_command,
+    pg_result,
+    probe_name,
+    run_probe,
+)
+from stackdoctor.rules import POSTGRES_DEFAULT_PORT
 
 DEFAULT_BUDGET_SECONDS = 60.0
 TCP_TIMEOUT_SECONDS = 3.0
@@ -74,6 +89,7 @@ class LiveUnavailableError(Exception):
 class Container:
     """The allowlisted state of one service container."""
 
+    id: str
     service: str
     status: str
     exit_code: int
@@ -94,6 +110,10 @@ class Snapshot:
     containers: dict[str, Container] = field(default_factory=dict)
     items: dict[str, EvidenceItem] = field(default_factory=dict)
     host_checks: list[tuple[str, EvidenceItem]] = field(default_factory=list)  # (service, item)
+    logs: dict[str, EvidenceItem] = field(default_factory=dict)  # PostgreSQL services
+    probes: list[tuple[str, EvidenceItem]] = field(default_factory=list)  # (source, item)
+    pg_checks: list[tuple[str, str, EvidenceItem]] = field(default_factory=list)  # (source, target)
+    probe_errors: int = 0
     complete: bool = True
 
     def summary(self) -> LiveSummary:
@@ -101,11 +121,20 @@ class Snapshot:
             status="checked" if self.containers else "not_running",
             containers=len(self.containers),
             host_checks=len(self.host_checks),
+            logs=len(self.logs),
+            probes=len(self.probes) + len(self.pg_checks),
+            probe_errors=self.probe_errors,
             complete=self.complete,
         )
 
     def evidence(self) -> tuple[EvidenceItem, ...]:
-        return (*self.items.values(), *(item for _, item in self.host_checks))
+        return (
+            *self.items.values(),
+            *(item for _, item in self.host_checks),
+            *self.logs.values(),
+            *(item for _, item in self.probes),
+            *(item for _, _, item in self.pg_checks),
+        )
 
 
 def tcp_connect(host: str, port: int, timeout: float) -> TcpResult:
@@ -142,13 +171,33 @@ def collect(
     clock: Clock = lambda: datetime.now(UTC),
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     budget: float = DEFAULT_BUDGET_SECONDS,
+    probe: bool = False,
 ) -> Snapshot:
     """Inspect the running containers of ``project`` and check published ports.
+
+    Also reads the newest log lines of PostgreSQL containers for known errors.
+    With ``probe``, runs short-lived probe containers on the project's networks
+    (`stackdoctor.probes`). All steps share one time budget.
 
     Raises:
         LiveUnavailableError: if Docker cannot be reached or answers unexpectedly.
     """
     deadline = time.monotonic() + budget
+    snapshot = _inspect(project, runner=runner, clock=clock, timeout=timeout)
+    if not snapshot.containers:
+        return snapshot
+    _check_host_ports(snapshot, connect=connect, clock=clock, deadline=deadline)
+    _read_postgres_logs(
+        project, snapshot, runner=runner, clock=clock, timeout=timeout, deadline=deadline
+    )
+    if probe:
+        _run_probes(project, snapshot, runner=runner, clock=clock, deadline=deadline)
+    return snapshot
+
+
+def _inspect(
+    project: ComposeProject, *, runner: ComposeRunner, clock: Clock, timeout: float
+) -> Snapshot:
     snapshot = Snapshot(project.name)
     cwd = Path.cwd()
 
@@ -193,7 +242,12 @@ def collect(
             collected_at=now,
             data=_container_data(container),
         )
+    return snapshot
 
+
+def _check_host_ports(
+    snapshot: Snapshot, *, connect: Connector, clock: Clock, deadline: float
+) -> None:
     for service, container in sorted(snapshot.containers.items()):
         if container.status != "running":
             continue
@@ -202,7 +256,7 @@ def collect(
                 continue
             if len(snapshot.host_checks) >= MAX_HOST_CHECKS or time.monotonic() > deadline:
                 snapshot.complete = False
-                return snapshot
+                return
             address = _reachable_address(host_ip)
             started = time.monotonic()
             result = connect(address, int(host_port), TCP_TIMEOUT_SECONDS)
@@ -226,7 +280,170 @@ def collect(
                     ),
                 )
             )
-    return snapshot
+
+
+def _read_postgres_logs(
+    project: ComposeProject,
+    snapshot: Snapshot,
+    *,
+    runner: ComposeRunner,
+    clock: Clock,
+    timeout: float,
+    deadline: float,
+) -> None:
+    """Count known FATAL events in the newest log lines of PostgreSQL containers."""
+    for service in project.services:
+        container = snapshot.containers.get(service.name)
+        if container is None or not is_postgres(service):
+            continue
+        if time.monotonic() > deadline:
+            snapshot.complete = False
+            return
+        args = ["docker", "logs", "--tail", str(LOG_TAIL_LINES), container.id]
+        try:
+            result = runner(args, cwd=Path.cwd(), timeout=timeout)
+        except subprocess.TimeoutExpired:
+            snapshot.complete = False
+            continue
+        if result.returncode != 0:
+            continue
+        # The server logs to stderr; the raw lines are not kept.
+        lines = (result.stdout + "\n" + result.stderr).splitlines()
+        events = parse_events(lines)
+        snapshot.logs[service.name] = EvidenceItem(
+            id=f"log:{service.name}",
+            source="container_log",
+            subject=service.name,
+            description=(
+                f"docker logs --tail {LOG_TAIL_LINES} {service.name} "
+                "(known PostgreSQL errors only; no raw lines)"
+            ),
+            collected_at=clock(),
+            data={
+                "lines_read": min(len(lines), LOG_TAIL_LINES),
+                "events": [
+                    {
+                        "kind": event.kind,
+                        "name": event.name,
+                        "count": event.count,
+                        "last_seen": event.last_seen,
+                    }
+                    for event in events
+                ],
+            },
+        )
+
+
+def _run_probes(
+    project: ComposeProject,
+    snapshot: Snapshot,
+    *,
+    runner: ComposeRunner,
+    clock: Clock,
+    deadline: float,
+) -> None:
+    """Probe each service's references from its own networks."""
+    services = {service.name: service for service in project.services}
+    resources = {
+        network.name: network.resource_name or network.name for network in project.networks
+    }
+    by_source: dict[str, list[HostReference]] = {}
+    for ref in find_host_references(project.services):
+        if ref.category in ("service", "unknown") and can_probe(ref.host):
+            by_source.setdefault(ref.source, []).append(ref)
+
+    def budget_left() -> bool:
+        if (
+            time.monotonic() > deadline
+            or len(snapshot.probes) + len(snapshot.pg_checks) >= MAX_PROBE_CONTAINERS
+        ):
+            snapshot.complete = False
+            return False
+        return True
+
+    for source, refs in sorted(by_source.items()):
+        service = services[source]
+        if service.network_mode or not service.networks:
+            continue  # host/none/shared namespaces are not modeled
+        networks = [resources.get(name, name) for name in service.networks]
+        targets: list[Target] = []
+        for ref in refs:
+            # A service that is not running cannot answer; that is SD201's job.
+            if ref.category == "service" and not _running(snapshot, ref.target):
+                continue
+            target = Target(ref.host, ref.port)
+            if target not in targets:
+                targets.append(target)
+        if targets and budget_left():
+            name = probe_name()
+            outcome = run_probe(runner, dns_tcp_command(name, networks, targets), name)
+            if outcome is None or outcome[0] != 0:
+                snapshot.probe_errors += 1
+            else:
+                snapshot.probes.append(
+                    (
+                        source,
+                        EvidenceItem(
+                            id=f"probe:{source}",
+                            source="network_probe",
+                            subject=source,
+                            description=(
+                                f"DNS and TCP checks from a probe container on {source}'s "
+                                f"networks ({', '.join(networks)})"
+                            ),
+                            collected_at=clock(),
+                            data=_probe_data(networks, parse_dns_tcp(outcome[1], targets)),
+                        ),
+                    )
+                )
+
+        checked: set[tuple[str, int]] = set()
+        for ref in refs:
+            target_service = services.get(ref.target or "")
+            if target_service is None or not is_postgres(target_service):
+                continue
+            port = ref.port or POSTGRES_DEFAULT_PORT
+            if (
+                not _running(snapshot, target_service.name)
+                or (target_service.name, port) in checked
+            ):
+                continue
+            checked.add((target_service.name, port))
+            if not target_service.image or not budget_left():
+                continue
+            name = probe_name()
+            command = pg_isready_command(name, networks, target_service.image, ref.host, port)
+            outcome = run_probe(runner, command, name)
+            result = "timeout" if outcome is None else pg_result(outcome[0])
+            if result == "unknown":
+                snapshot.probe_errors += 1  # Docker could not run it (for example, no image)
+                continue
+            snapshot.pg_checks.append(
+                (
+                    source,
+                    target_service.name,
+                    EvidenceItem(
+                        id=f"pg:{source}:{target_service.name}:{port}",
+                        source="network_probe",
+                        subject=source,
+                        description=(
+                            f"pg_isready -h {ref.host} -p {port} from a probe container on "
+                            f"{source}'s networks (no credentials sent)"
+                        ),
+                        collected_at=clock(),
+                        data={"host": ref.host, "port": port, "result": result},
+                    ),
+                )
+            )
+
+
+def _probe_data(networks: list[str], checks: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"networks": networks, "checks": checks}
+
+
+def _running(snapshot: Snapshot, service: str | None) -> bool:
+    container = snapshot.containers.get(service or "")
+    return container is not None and container.status == "running"
 
 
 # --- Live rules --------------------------------------------------------------------
@@ -339,12 +556,147 @@ def host_port_unreachable(project: ComposeProject, snapshot: Snapshot) -> Iterab
         )
 
 
+def name_does_not_resolve(project: ComposeProject, snapshot: Snapshot) -> Iterable[Finding]:
+    """SD205: a host a service connects to does not resolve on that service's networks."""
+    for source, item in snapshot.probes:
+        for index, check in enumerate(_checks(item)):
+            if check["dns"] != "fail":
+                continue
+            networks = ", ".join(str(n) for n in _list(item.data["networks"]))
+            yield Finding(
+                rule_id="SD205",
+                severity=Severity.ERROR,
+                title=f'"{check["host"]}" does not resolve for {source}',
+                message=(
+                    f"A probe on {source}'s networks ({networks}) could not resolve "
+                    f'"{check["host"]}", so {source} cannot reach it by that name.'
+                ),
+                service=source,
+                hint="Check the name, and that both services share a network.",
+                evidence=(make_item_evidence(item, "checks", index, "dns"),),
+            )
+
+
+def port_unreachable(project: ComposeProject, snapshot: Snapshot) -> Iterable[Finding]:
+    """SD206: a host resolves, but nothing accepts connections on the port used."""
+    for source, item in snapshot.probes:
+        for index, check in enumerate(_checks(item)):
+            if check["dns"] != "ok" or check["tcp"] != "fail":
+                continue
+            yield Finding(
+                rule_id="SD206",
+                severity=Severity.ERROR,
+                title=f"{check['host']}:{check['port']} refuses connections from {source}",
+                message=(
+                    f"{check['host']} resolves on {source}'s networks, but a TCP connection "
+                    f"to port {check['port']} failed. Nothing listens on that port, or the "
+                    "service only listens on its own localhost."
+                ),
+                service=source,
+                hint="Use the port the service listens on inside the container.",
+                evidence=(
+                    make_item_evidence(item, "checks", index, "dns"),
+                    make_item_evidence(item, "checks", index, "tcp"),
+                ),
+            )
+
+
+def postgres_not_accepting(project: ComposeProject, snapshot: Snapshot) -> Iterable[Finding]:
+    """SD207: PostgreSQL does not accept connections (pg_isready from the client's networks)."""
+    for source, target, item in snapshot.pg_checks:
+        result = item.data["result"]
+        if result == "accepting":
+            continue
+        starting = result == "rejecting"
+        yield Finding(
+            rule_id="SD207",
+            severity=Severity.WARNING if starting else Severity.ERROR,
+            title=f"{target} does not accept connections from {source}",
+            message=(
+                f"pg_isready from {source}'s networks reports {result} for "
+                f"{item.data['host']}:{item.data['port']}"
+                + (
+                    " (the server is up but refuses connections, for example while it starts)."
+                    if starting
+                    else "."
+                )
+            ),
+            service=source,
+            hint=f"Check the logs of {target}: docker compose logs {target}",
+            evidence=(make_item_evidence(item, "result"),),
+        )
+
+
+_LOG_RULES = {
+    "auth_failed": (
+        "SD208",
+        'password authentication failed for user "{name}"',
+        "A client's password does not match the user's. If the configured passwords "
+        "match, the data volume was probably initialized with an older POSTGRES_PASSWORD, "
+        "which only applies to an empty data directory.",
+    ),
+    "database_missing": (
+        "SD209",
+        'database "{name}" does not exist',
+        "Create the database (an init script, or POSTGRES_DB on an empty data directory), "
+        "or connect to an existing one.",
+    ),
+    "role_missing": (
+        "SD210",
+        'role "{name}" does not exist',
+        "Create the role, or connect as an existing user. POSTGRES_USER only applies to an "
+        "empty data directory.",
+    ),
+}
+
+
+def postgres_log_errors(project: ComposeProject, snapshot: Snapshot) -> Iterable[Finding]:
+    """SD208-SD210: connection errors PostgreSQL itself logged."""
+    for service, item in sorted(snapshot.logs.items()):
+        for index, event in enumerate(_dicts(item.data["events"])):
+            rule_id, text, hint = _LOG_RULES[str(event["kind"])]
+            error = text.format(name=event["name"])
+            seen = f", last at {event['last_seen']}" if event["last_seen"] else ""
+            yield Finding(
+                rule_id=rule_id,
+                severity=Severity.ERROR,
+                title=f"{service}: {error}",
+                message=(
+                    f'{service} logged "FATAL: {error}" {event["count"]} time(s) in its '
+                    f"newest {LOG_TAIL_LINES} log lines{seen}."
+                ),
+                service=service,
+                hint=hint,
+                evidence=(
+                    make_item_evidence(item, "events", index, "name"),
+                    make_item_evidence(item, "events", index, "count"),
+                ),
+            )
+
+
 LIVE_RULES: tuple[Callable[[ComposeProject, Snapshot], Iterable[Finding]], ...] = (
     container_not_running,
     container_unhealthy,
     stale_networks,
     host_port_unreachable,
+    name_does_not_resolve,
+    port_unreachable,
+    postgres_not_accepting,
+    postgres_log_errors,
 )
+
+
+def _checks(item: EvidenceItem) -> list[dict[str, Any]]:
+    return _dicts(item.data["checks"])
+
+
+def _dicts(value: Any) -> list[dict[str, Any]]:
+    # Evidence data is typed as JSON; the collectors above only write dicts here.
+    return [entry for entry in _list(value) if isinstance(entry, dict)]
+
+
+def _list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def live_findings(project: ComposeProject, snapshot: Snapshot) -> list[Finding]:
@@ -385,6 +737,7 @@ def _parse_container(line: str) -> Container:
             for binding in bindings or ()
         )
         return Container(
+            id=str(data["id"]),
             service=str(data["service"]),
             status=str(data["status"]),
             exit_code=int(data["exit_code"]),

@@ -77,15 +77,20 @@ def container(service: str, **state: Any) -> dict[str, Any]:
 
 
 class FakeDocker:
-    """Answers `docker ps` and `docker inspect` like the Docker CLI would."""
+    """Answers `docker ps`, `inspect` and `logs` like the Docker CLI would."""
 
-    def __init__(self, *containers: dict[str, Any], ps: RunResult | None = None) -> None:
+    def __init__(
+        self, *containers: dict[str, Any], ps: RunResult | None = None, logs: str = ""
+    ) -> None:
         self.containers = containers
         self.ps = ps
+        self.logs = logs
         self.calls: list[list[str]] = []
 
     def __call__(self, args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
         self.calls.append(list(args))
+        if args[1] == "logs":
+            return RunResult(0, "", self.logs)  # PostgreSQL logs to stderr
         if args[1] == "ps":
             if self.ps is not None:
                 return self.ps
@@ -141,12 +146,13 @@ def test_healthy_project_has_no_live_findings_and_carries_evidence() -> None:
 
     check_report(report)
     assert report.findings == ()
-    assert report.live == LiveSummary(status="checked", containers=2, host_checks=1)
+    assert report.live == LiveSummary(status="checked", containers=2, host_checks=1, logs=1)
     assert [item.id for item in report.evidence] == [
         "config",
         "inspect:api",
         "inspect:db",
         "host:api:8080",
+        "log:db",
     ]
     inspect_api = report.evidence[1]
     assert (inspect_api.source, inspect_api.collected_at) == ("container_inspect", NOW)
@@ -158,7 +164,9 @@ def test_only_read_only_docker_commands_are_run() -> None:
 
     collect(project(), runner=docker, connect=FakeConnector())
 
-    assert [call[1] for call in docker.calls] == ["ps", "inspect"]
+    # ps, inspect and logs only read; without --probe nothing is created.
+    assert [call[1] for call in docker.calls] == ["ps", "inspect", "logs"]
+    assert docker.calls[2][2:] == ["--tail", "500", "db0001"]
     ps = docker.calls[0]
     assert "label=com.docker.compose.project=shop" in ps
     assert "label=com.docker.compose.oneoff=False" in ps
@@ -440,7 +448,9 @@ def test_validate_live_prints_the_summary(
     result = CliRunner().invoke(cli.app, ["validate", "--live"])
 
     assert result.exit_code == 0, result.output
-    assert "Live: 1 container inspected, 0 host port checks." in result.output
+    assert (
+        "Live: 1 container inspected, 0 host port checks, 1 PostgreSQL log read." in result.output
+    )
 
 
 @pytest.mark.parametrize(

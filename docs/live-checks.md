@@ -2,17 +2,25 @@
 
 `stackdoctor validate --live` checks a **running** Compose project, in addition
 to its configuration. It is opt-in and **read-only**: StackDoctor lists and
-inspects the project's containers and opens TCP connections to the ports they
-publish on the host. It never starts, stops, changes or executes anything in a
-container, and it never reads a container's environment.
+inspects the project's containers, reads the newest log lines of PostgreSQL
+containers for known errors, and opens TCP connections to the ports they
+publish on the host. It never starts, stops, changes or executes anything in
+the project's containers, and it never reads a container's environment.
+
+`--probe` (only with `--live`) adds checks from **inside** the project's
+networks. It is the one option that creates something: short-lived, hardened
+probe containers that are removed when they finish (see [Probes](#probes)).
 
 ```bash
 stackdoctor validate --live                  # project in the current directory
+stackdoctor validate --live --probe          # also check names, ports and PostgreSQL from inside
 stackdoctor validate --live --json           # with all evidence
 stackdoctor validate --live --live-timeout 30
 ```
 
-The MCP tool `inspect_compose_runtime` runs the same checks for agents.
+The MCP tool `inspect_compose_runtime` runs the same checks for agents. It runs
+probes only if the server was started with `stackdoctor mcp --allow-probes`;
+a client cannot turn them on.
 
 ## What is collected
 
@@ -20,6 +28,15 @@ The MCP tool `inspect_compose_runtime` runs the same checks for agents.
 |---|---|---|---|
 | `inspect:<service>` | `container_inspect` | `docker ps` (IDs only) and `docker inspect --format <template>` | status, exit code, OOM-killed flag, restart count, health status, network names, published ports |
 | `host:<service>:<port>` | `host_probe` | a TCP connection from the host | address, port, container port, result, time taken |
+| `log:<service>` | `container_log` | `docker logs --tail 500` of PostgreSQL containers | lines read; per known error: kind, the user/role/database name, count, last timestamp |
+| `probe:<service>` | `network_probe` | a busybox probe on the service's networks (`--probe`) | networks; per host: DNS result, TCP result |
+| `pg:<service>:<db>:<port>` | `network_probe` | `pg_isready` on the service's networks (`--probe`) | host, port, result |
+
+**Logs** are untrusted data. Only three fixed PostgreSQL messages are
+recognized (`password authentication failed for user "..."`,
+`database "..." does not exist`, `role "..." does not exist`). Of each, only the
+kind, the quoted name (at most 63 characters), a count and the server's
+timestamp are kept. Raw log lines are never stored, shown or passed on.
 
 **Secrets.** `docker inspect` can return a container's full environment
 (`Config.Env`) and the output of its health checks, and both can contain
@@ -42,12 +59,47 @@ once. So a connection that is closed immediately counts as `closed`, and one
 that stays open (most servers wait for the client) or sends a greeting counts
 as `open`. Ports bound to all interfaces are checked on `127.0.0.1` (or `::1`).
 
+## Probes
+
+With `--probe`, StackDoctor checks each service's connections the way that
+service sees the network: a probe container joins the service's networks and
+checks each host the service's environment names (another service, or a name
+that matches none, such as a typo).
+
+- **DNS and TCP:** a pinned `busybox` image (`--pull missing`) runs
+  `nslookup <host>.` (the absolute name; the plain `<host>` through the DNS
+  search list as a fallback) and, if a port is known, `nc -z <host> <port>`.
+  The absolute name comes first because busybox `nslookup` fails when any
+  search-domain variant fails, even after the name itself resolved.
+- **PostgreSQL readiness:** the database service's own image (`--pull never`)
+  runs `pg_isready -h <host> -p <port>`. It only asks whether the server
+  accepts connections; **no credentials are sent and nothing logs in.**
+
+Every probe container is hardened: `--rm`, `--read-only`, `--cap-drop ALL`,
+`--security-opt no-new-privileges`, user 65534, 32 MB of memory and 32
+processes, no environment, volumes or published ports, a random name and the
+label `dev.stackdoctor.probe`. One that does not finish within 60 seconds is
+force-removed. At most 20 probe containers run per call.
+
+Host names come from the configuration, which is untrusted: only names that
+look like DNS names are probed, and they are passed to a fixed script as
+arguments, never interpolated into it. **External hosts (names that match no
+service and contain a dot) and IP addresses are never probed**, so probes send
+nothing outside the project's networks. (Docker's DNS may still forward a lookup of an unknown single-label
+name to the host's resolver, as it would for the service itself.)
+
+Limits: a service with `network_mode` (host, none, or another service's
+namespace) is not probed, and neither is `localhost` (a probe has its own).
+A probe can only join networks that exist, so the networks of a service that
+was never started may not exist yet; such probes count as `probe_errors`.
+
 ## Bounds
 
 - Each Docker command has the `--timeout` limit (default 30 seconds).
 - All live checks together have the `--live-timeout` budget (default 60
-  seconds), and at most 50 host checks run. When either limit is reached,
-  collection stops and the report says so (`live.complete: false`).
+  seconds). At most 50 host checks and 20 probe containers run, and 500 log
+  lines are read per PostgreSQL container. When a limit is reached, collection
+  stops and the report says so (`live.complete: false`).
 - Each TCP connection has a 3 second timeout, plus 1 second of waiting.
 - There are no retries.
 
@@ -59,6 +111,29 @@ as `open`. Ports bound to all interfaces are checked on `127.0.0.1` (or `::1`).
 | SD202 | A running container's health check reports `unhealthy` | error | `inspect:<service>` health |
 | SD203 | A running container is not attached to a network its configuration lists, so it was probably created from an older configuration | error | the configured networks and the container's networks |
 | SD204 | A published port does not accept connections from the host, or closes them at once | warning | `host:<service>:<port>` result |
+| SD205 | A host a service connects to does not resolve on that service's networks (`--probe`) | error | `probe:<service>` DNS result |
+| SD206 | The host resolves, but nothing accepts connections on the port used (`--probe`) | error | `probe:<service>` DNS and TCP results |
+| SD207 | PostgreSQL does not accept connections (`pg_isready`; a warning while it starts up) (`--probe`) | error (warning) | `pg:...` result |
+| SD208 | PostgreSQL logged `password authentication failed`. If the configured passwords match (no SD106), the data volume was probably initialized with an older password | error | `log:<service>` event |
+| SD209 | PostgreSQL logged `database "..." does not exist` | error | `log:<service>` event |
+| SD210 | PostgreSQL logged `role "..." does not exist` | error | `log:<service>` event |
+
+### Agreement with the configuration rules
+
+`tests/test_live_runtime.py` starts each fault fixture in isolation and checks
+that the live checks report what the configuration rules predicted:
+
+| Configuration rule | Live finding |
+|---|---|
+| SD101 unknown host | SD205 the name does not resolve |
+| SD102 no shared network | SD205 the name does not resolve on the client's networks |
+| SD103 host port used internally | SD206 nothing listens on that port |
+| SD106 credential mismatch | SD208 `password authentication failed` |
+| SD107 no superuser password | SD201 the database exited |
+| SD108 database name mismatch | SD209 `database "..." does not exist` |
+
+SD104 (`localhost`) and SD105 (healthcheck) have no live counterpart: a probe
+has its own localhost, and with SD105 the dependent container never starts.
 
 Live findings count toward `--fail-on` like configuration findings. The
 report's `live` field summarizes what was checked: `status` is `checked`, or

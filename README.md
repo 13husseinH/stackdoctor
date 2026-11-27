@@ -71,14 +71,18 @@ Design details are in [docs/architecture.md](docs/architecture.md).
 
 | Implemented | Planned |
 |---|---|
-| CLI: `--help`, `--version`, `python -m stackdoctor` | Live connectivity and PostgreSQL diagnostics |
-| Docker Compose service discovery (`stackdoctor scan`) | Independent, model-agnostic AI investigation agent |
-| Secret redaction in the core engine | Isolated fault injection and GitHub Actions deployment validation |
-| Dependency mapping (declared and inferred) | |
+| CLI: `--help`, `--version`, `python -m stackdoctor` | Independent, model-agnostic AI investigation agent (M4) |
+| Docker Compose service discovery (`stackdoctor scan`) | Multiple LLM providers (M5) |
+| Secret redaction in the core engine, with equality labels for comparing secrets | Accuracy, latency and cost benchmarks (M6) |
+| Dependency mapping (declared and inferred) | GitHub Actions deployment validation (M7) |
 | Configuration validation with evidence-backed findings (`stackdoctor validate`) | |
-| Five fault scenarios ([catalog](docs/fault-scenarios.md)) | |
+| PostgreSQL configuration checks, including credential mismatches | |
+| Read-only live checks (`validate --live`) and hardened network probes (`--probe`) | |
+| Structured, versioned evidence ([JSON Schema](docs/schema/validation-report.schema.json)) | |
+| Eight fault scenarios ([catalog](docs/fault-scenarios.md)), each confirmed at runtime in isolation | |
+| A real-world corpus of 39 awesome-compose projects ([review](docs/corpus-review.md)) | |
 | MCP server for external AI agents (`stackdoctor mcp`) | |
-| CI on Linux and Windows, Python 3.12 and 3.13, plus live Docker tests | |
+| CI on Linux and Windows, Python 3.12 and 3.13, plus live Docker and runtime tests | |
 | Strict typing, linting, tests, and secret scanning hooks | |
 
 ## Usage
@@ -165,9 +169,20 @@ error   SD103  api  db:5433 is a host port
 
 `stackdoctor validate --live` also inspects the project's running containers,
 read-only: whether they exited, restart or are unhealthy, whether they are on
-the networks the configuration lists, and whether published ports answer on
-the host. It never starts or changes containers and never reads their
-environment. See [`docs/live-checks.md`](docs/live-checks.md).
+the networks the configuration lists, whether published ports answer on the
+host, and which known errors PostgreSQL logged (for example
+`password authentication failed`). It never starts or changes the project's
+containers and never reads their environment.
+
+`--live --probe` also checks names, ports and PostgreSQL readiness from inside
+each service's networks, with short-lived, hardened probe containers (no
+credentials are sent). See [`docs/live-checks.md`](docs/live-checks.md) for
+what is collected, the limits, and the live rules (SD201-SD210).
+
+```bash
+stackdoctor validate --live
+stackdoctor validate --live --probe --fail-on warning
+```
 
 ### Connecting an MCP client
 
@@ -177,7 +192,8 @@ returns the same redacted result as `stackdoctor scan --json`;
 `validate_compose_project`, which returns the same report as
 `stackdoctor validate --json`; and `inspect_compose_runtime`, which adds the
 live checks of `stackdoctor validate --live`. Agents such as Claude or
-HolmesGPT can call them.
+HolmesGPT can call them. `inspect_compose_runtime` runs probe containers only
+when the server is started with `--allow-probes`.
 
 The tools only reach projects inside the allowed roots. Paths are resolved,
 including `..` and symlinks, before they are checked. Desktop clients start
@@ -225,7 +241,7 @@ stackdoctor diagnose --provider openai   # AI-assisted root cause analysis
 - [x] **M0**: Project infrastructure and development setup
 - [x] **M1**: Docker Compose discovery, secret redaction, and minimal MCP server
 - [x] **M2**: Dependency mapping, configuration validation, and first fault scenarios
-- [ ] **M3**: Live connectivity, PostgreSQL diagnostics, and structured evidence
+- [x] **M3**: Live connectivity, PostgreSQL diagnostics, and structured evidence
 - [ ] **M4**: Independent agentic AI engine and comparison against HolmesGPT
 - [ ] **M5**: Multiple LLM providers and agent reliability improvements
 - [ ] **M6**: Accuracy, evidence quality, latency, and cost benchmarking

@@ -44,5 +44,11 @@ These are design goals that the implementation is being built toward:
   never sent to an AI provider.
 - **Untrusted input.** Logs, configuration contents, and tool results are
   treated as data, never as instructions.
+- **Live checks are opt-in.** `validate --live` only reads: allowlisted
+  container state (the container environment is never requested), host
+  connections to published ports, and normalized PostgreSQL log events (never
+  raw lines). `--probe` additionally runs short-lived, hardened probe
+  containers, sends no credentials, and never probes external hosts. See
+  [`docs/live-checks.md`](docs/live-checks.md).
 - **Isolated fault injection.** Fault injection only runs in dedicated,
   isolated test environments.

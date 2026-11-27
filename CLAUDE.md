@@ -121,7 +121,7 @@ Ubuntu-only `.github/workflows/docker-integration.yml`, which is not part of
 | M6 | Diagnostic accuracy, evidence quality, latency, and cost benchmarking |
 | M7 | GitHub Actions deployment validation integration, documentation, and public v1.0 release |
 
-M7 completes the core project. **Current milestone: M2 complete → M3** (update this line
+M7 completes the core project. **Current milestone: M3 complete → M4** (update this line
 as milestones complete).
 
 ## Working style

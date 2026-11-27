@@ -152,6 +152,16 @@ def validate(
         float,
         typer.Option(min=1.0, help="Total seconds allowed for the live checks."),
     ] = DEFAULT_BUDGET_SECONDS,
+    probe: Annotated[
+        bool,
+        typer.Option(
+            "--probe",
+            help=(
+                "With --live: also run short-lived, hardened probe containers on the "
+                "project's networks to check names, ports and PostgreSQL readiness."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Check a Compose project's configuration for integration problems.
 
@@ -160,12 +170,16 @@ def validate(
     Exit codes: 0 no findings at or above --fail-on, 1 such findings,
     2 invalid usage, 3 the project could not be discovered, 4 live checks
     could not run (for example, the Docker daemon is not reachable).
+    --probe is the only option that creates anything: probe containers that
+    are removed when they finish.
     """
+    if probe and not live:
+        raise typer.BadParameter("--probe requires --live.", param_hint="--probe")
     project = _discover_or_exit(path, files, timeout)
     snapshot = None
     if live:
         try:
-            snapshot = collect(project, timeout=timeout, budget=live_timeout)
+            snapshot = collect(project, timeout=timeout, budget=live_timeout, probe=probe)
         except LiveUnavailableError as error:
             typer.echo(f"Error: live checks could not run: {_printable(str(error))}", err=True)
             raise typer.Exit(code=EXIT_LIVE_UNAVAILABLE) from None
@@ -194,8 +208,18 @@ def mcp_command(
     ] = None,
     timeout: Annotated[
         float,
-        typer.Option(min=1.0, help="Seconds allowed for each `docker compose config` call."),
+        typer.Option(min=1.0, help="Seconds allowed for each Docker command."),
     ] = DEFAULT_TIMEOUT_SECONDS,
+    allow_probes: Annotated[
+        bool,
+        typer.Option(
+            "--allow-probes",
+            help=(
+                "Let inspect_compose_runtime run probe containers (like validate --live "
+                "--probe). Off by default; clients cannot turn it on."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Run the StackDoctor MCP server over stdio.
 
@@ -213,7 +237,7 @@ def mcp_command(
             typer.echo(f"Error: root is not a directory: {_printable(str(root))}", err=True)
             raise typer.Exit(code=2)
 
-    create_server(root_paths, timeout=timeout).run("stdio")
+    create_server(root_paths, timeout=timeout, allow_probes=allow_probes).run("stdio")
 
 
 def format_project(project: ComposeProject) -> str:
@@ -256,8 +280,15 @@ def _format_live(summary: LiveSummary) -> str:
         return "Live: no containers of this project exist, so no live checks ran."
     containers = f"{summary.containers} container{'' if summary.containers == 1 else 's'}"
     checks = f"{summary.host_checks} host port check{'' if summary.host_checks == 1 else 's'}"
+    parts = [f"{containers} inspected", checks]
+    if summary.logs:
+        parts.append(f"{summary.logs} PostgreSQL log{'' if summary.logs == 1 else 's'} read")
+    if summary.probes or summary.probe_errors:
+        parts.append(f"{summary.probes} probe{'' if summary.probes == 1 else 's'}")
+    if summary.probe_errors:
+        parts.append(f"{summary.probe_errors} probe(s) could not run")
     suffix = "" if summary.complete else " (stopped early: time budget or check limit reached)"
-    return f"Live: {containers} inspected, {checks}{suffix}."
+    return f"Live: {', '.join(parts)}{suffix}."
 
 
 def _format_finding(finding: Finding) -> list[str]:

@@ -229,6 +229,11 @@ class LiveSummary(_Model):
     status: Literal["checked", "not_running"]
     containers: int = 0
     host_checks: int = 0
+    # PostgreSQL containers whose logs were read for known errors.
+    logs: int = 0
+    # Probe containers that ran (`--probe`), and probes Docker could not run.
+    probes: int = 0
+    probe_errors: int = 0
     # False when the time budget or the check limit stopped collection early.
     complete: bool = True
 

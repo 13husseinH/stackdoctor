@@ -6,8 +6,9 @@ name: Docker integration
 # - docker-live-tests: the real `docker compose config` against the test
 #   fixtures (tests marked `docker`, --run-docker), and the real CLI on the
 #   real-world corpus. Nothing is started.
-# - runtime-fault-tests: starts the fault fixtures in isolation and confirms
-#   each fails as documented (tests marked `runtime`, --run-runtime).
+# - runtime-fault-tests: starts the fault fixtures in isolation, confirms each
+#   fails as documented, and checks that `validate --live --probe` agrees with
+#   the static findings (tests marked `runtime`, --run-runtime).
 #
 # Deliberately not part of the `ci-success` gate in ci.yml. A Compose upgrade
 # on the runner image can legitimately change `docker compose config` output
@@ -100,11 +101,12 @@ jobs:
           docker --version
           docker compose version
 
-      # Pulled up front so pull time does not count against test timeouts.
-      - name: Pull the pinned PostgreSQL image
+      # Pulled up front so pull time does not count against test timeouts:
+      # the harness's PostgreSQL image and the probe image.
+      - name: Pull the pinned images
         run: |
-          image=$(uv run python -c "import sys; sys.path.insert(0, 'tests'); from runtime_harness import POSTGRES_IMAGE; print(POSTGRES_IMAGE)")
-          docker pull "$image"
+          docker pull "$(uv run python -c "import sys; sys.path.insert(0, 'tests'); from runtime_harness import POSTGRES_IMAGE; print(POSTGRES_IMAGE)")"
+          docker pull "$(uv run python -c "from stackdoctor.probes import BUSYBOX_IMAGE; print(BUSYBOX_IMAGE)")"
 
       - name: Run runtime fault tests
         run: uv run pytest --run-runtime -m runtime -v

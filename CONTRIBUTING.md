@@ -120,6 +120,17 @@ finding: fix the rule if it is a false positive, otherwise record it in
 `docs/corpus-review.md` and refresh the expectations with
 `uv run python scripts/corpus.py capture` (see `tests/corpus/README.md`).
 
+### Adding a live rule
+
+Live rules (`SD2xx`, in `src/stackdoctor/live.py`) take the project and a
+`Snapshot` of what `collect` found, and cite the snapshot's evidence items
+with `make_item_evidence`. Only collect allowlisted fields, never raw command
+output, logs or environments, and keep every new Docker command read-only. If
+a check must create something, it belongs behind `--probe` and must follow the
+hardening in `src/stackdoctor/probes.py`. Test it with a fake runner in
+`tests/test_live.py` or `tests/test_probes.py`, and against real containers in
+`tests/test_live_runtime.py`.
+
 If you change a model that is part of `ValidationReport`, regenerate the
 committed JSON Schema with `uv run python scripts/update_schema.py`
 (`tests/test_schema.py` fails until you do). Bump `REPORT_SCHEMA_VERSION` when
