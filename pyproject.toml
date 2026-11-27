@@ -20,6 +20,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
+    "pydantic>=2.14.4",
     "typer>=0.29.2",
 ]
 
@@ -74,6 +75,14 @@ strict = true
 files = ["src", "tests"]
 python_version = "3.12"
 warn_unreachable = true
+# Pydantic's plugin makes mypy check model constructor arguments
+# (`Service(name=..., ports=...)`) against the declared fields.
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true # unknown constructor arguments are type errors
+init_typed = true # constructor arguments use the field types
+warn_required_dynamic_aliases = true
 
 # --- Pytest and coverage ----------------------------------------------------
 
