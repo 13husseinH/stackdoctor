@@ -1,17 +1,19 @@
 """Command-line interface for StackDoctor."""
 
+from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from stackdoctor import __version__
+from stackdoctor.discovery import DEFAULT_TIMEOUT_SECONDS, DiscoveryError, discover
+from stackdoctor.models import ComposeProject, PortMapping, Service
 
 app = typer.Typer(
     name="stackdoctor",
     help=(
         "StackDoctor: integration validation and root cause analysis for "
-        "containerized applications.\n\n"
-        "Early development: no diagnostic commands are implemented yet."
+        "containerized applications."
     ),
     no_args_is_help=True,
     add_completion=False,
@@ -37,3 +39,118 @@ def main(
     ] = False,
 ) -> None:
     """StackDoctor command-line interface."""
+
+
+@app.command()
+def scan(
+    path: Annotated[
+        Path,
+        typer.Argument(help="Directory of the Compose project."),
+    ] = Path("."),
+    files: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--file",
+            "-f",
+            metavar="FILE",
+            help="Compose file to use (repeatable). Defaults to Compose's own lookup.",
+        ),
+    ] = None,
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Print the result as JSON."),
+    ] = False,
+    timeout: Annotated[
+        float,
+        typer.Option(min=1.0, help="Seconds to wait for `docker compose config`."),
+    ] = DEFAULT_TIMEOUT_SECONDS,
+) -> None:
+    """Discover the services, ports, networks and dependencies of a Compose project.
+
+    Read-only: runs `docker compose config` and never starts or changes
+    containers. Secrets in the configuration are redacted.
+    """
+    try:
+        project = discover(path, files or (), timeout=timeout)
+    except DiscoveryError as error:
+        typer.echo(f"Error: {_printable(str(error))}", err=True)
+        raise typer.Exit(code=1) from None
+
+    if json_output:
+        typer.echo(project.model_dump_json(indent=2))
+    else:
+        typer.echo(format_project(project))
+
+
+def format_project(project: ComposeProject) -> str:
+    """Render a discovered project as plain, human-readable text."""
+    lines = [
+        f"Project: {project.name}",
+        f"Services: {len(project.services)}, networks: {len(project.networks)}",
+    ]
+    for service in project.services:
+        lines += ["", *_format_service(service)]
+    if project.networks:
+        lines += ["", "Networks"]
+        for network in project.networks:
+            details = [d for d in (network.driver, "external" if network.external else None) if d]
+            suffix = f" ({', '.join(details)})" if details else ""
+            lines.append(f"  {network.name}{suffix}")
+    return "\n".join(_printable(line) for line in lines)
+
+
+def _format_service(service: Service) -> list[str]:
+    image = service.image or ""
+    if service.has_build:
+        image = f"{image} (built locally)".strip()
+    fields = [
+        ("image", image or "-"),
+        ("ports", ", ".join(_format_port(port) for port in service.ports) or "-"),
+        ("networks", ", ".join(service.networks) or "-"),
+        (
+            "depends on",
+            ", ".join(f"{d.service} ({d.condition})" for d in service.depends_on) or "-",
+        ),
+        ("restart", service.restart or "-"),
+        ("healthcheck", _format_healthcheck(service)),
+    ]
+    lines = [service.name, *(f"  {label + ':':<13}{value}" for label, value in fields)]
+    if service.environment:
+        lines.append("  environment:")
+        for key, value in service.environment.items():
+            lines.append(f"    {key}={value}" if value is not None else f"    {key} (unset)")
+    else:
+        lines.append(f"  {'environment:':<13}-")
+    return lines
+
+
+def _format_port(port: PortMapping) -> str:
+    container = f"{port.target}/{port.protocol}"
+    if port.published is None:
+        return container
+    host = f"{port.host_ip}:{port.published}" if port.host_ip else port.published
+    return f"{host}->{container}"
+
+
+def _format_healthcheck(service: Service) -> str:
+    check = service.healthcheck
+    if check is None:
+        return "none"
+    timing = [
+        f"{name} {value}"
+        for name, value in (
+            ("interval", check.interval),
+            ("timeout", check.timeout),
+            ("retries", check.retries),
+        )
+        if value is not None
+    ]
+    return ", ".join(timing) or "defined"
+
+
+def _printable(text: str) -> str:
+    # Configuration values are untrusted. Escape control characters so a value
+    # cannot inject terminal escape sequences (colors, cursor moves, titles).
+    return "".join(
+        char if char.isprintable() or char == "\n" else f"\\x{ord(char):02x}" for char in text
+    )

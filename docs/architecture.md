@@ -1,8 +1,8 @@
 # StackDoctor Architecture
 
 This document records the architectural decisions StackDoctor is built on.
-Only the CLI skeleton exists today. Everything below describes the intended
-design.
+Today, Compose discovery and secret redaction (sections 1 and 6) exist and back
+`stackdoctor scan`. Everything else below describes the intended design.
 
 ## Overview
 

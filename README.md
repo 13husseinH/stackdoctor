@@ -22,8 +22,8 @@
 </div>
 
 > [!WARNING]
-> StackDoctor is in **pre-alpha**. Only the command-line skeleton exists today
-> (`stackdoctor --help` and `stackdoctor --version`). Everything else on this
+> StackDoctor is in **pre-alpha**. Today it can discover a Docker Compose
+> project with secrets redacted (`stackdoctor scan`). Everything else on this
 > page is planned and is labeled as such.
 
 ## Why StackDoctor
@@ -69,28 +69,47 @@ Design details are in [docs/architecture.md](docs/architecture.md).
 
 | Implemented | Planned |
 |---|---|
-| CLI skeleton: `--help`, `--version`, `python -m stackdoctor` | Docker Compose service discovery |
-| CI on Linux and Windows, Python 3.12 and 3.13 | Dependency mapping and configuration validation |
-| Strict typing, linting, tests, and secret scanning hooks | Live connectivity and PostgreSQL diagnostics |
-| | Secret redaction in the core engine |
-| | MCP server for external AI agents |
+| CLI: `--help`, `--version`, `python -m stackdoctor` | Dependency mapping and configuration validation |
+| Docker Compose service discovery (`stackdoctor scan`) | Live connectivity and PostgreSQL diagnostics |
+| Secret redaction in the core engine | MCP server for external AI agents |
+| CI on Linux and Windows, Python 3.12 and 3.13 | |
+| Strict typing, linting, tests, and secret scanning hooks | |
 | | Independent, model-agnostic AI investigation agent |
 | | Structured, evidence-backed reports |
 | | Isolated fault injection and GitHub Actions deployment validation |
 
-## Planned usage
+## Usage
 
-> [!NOTE]
-> **Planned, not yet implemented.** These commands do not exist yet, and the
-> interface may change.
+`stackdoctor scan` discovers the services, ports, networks, dependencies,
+healthchecks and environment of a Docker Compose project. It needs the Docker
+CLI with the Compose plugin, but no running containers and no AI API key. It is
+read-only: it runs `docker compose config` and never starts or changes
+anything.
 
 ```bash
-stackdoctor scan                         # discover services and dependencies
+stackdoctor scan                          # project in the current directory
+stackdoctor scan path/to/project          # project in another directory
+stackdoctor scan -f compose.yaml -f compose.prod.yaml   # explicit Compose files
+stackdoctor scan --json                   # machine-readable output
+```
+
+Secrets are redacted before anything is printed: values of sensitive variables
+(passwords, tokens, keys) become `[REDACTED]`, and passwords in connection URLs
+are removed while the host and port are kept. Healthcheck commands are not
+shown at all, because they can contain inline credentials. On failure, `scan`
+prints a redacted error to stderr and exits with code 1.
+
+### Planned
+
+> [!NOTE]
+> **Planned, not yet implemented.** The interface may change.
+
+```bash
 stackdoctor validate                     # check configuration and connectivity
 stackdoctor diagnose --provider openai   # AI-assisted root cause analysis
 ```
 
-`scan` and `validate` are designed to work without any AI API key.
+`validate` is designed to work without any AI API key.
 
 <!-- Demo GIF goes here once M1 works (for example recorded with charmbracelet/vhs). -->
 
@@ -131,6 +150,10 @@ uv run mypy
 uv run pytest --cov=stackdoctor --cov-report=term-missing
 uv run pre-commit run --all-files
 ```
+
+Tests marked `docker` run real `docker compose` and are skipped by default.
+Run them with `uv run pytest --run-docker` (they are skipped automatically if
+Docker is not available).
 
 ## Contributing
 

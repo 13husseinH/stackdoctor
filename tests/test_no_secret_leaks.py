@@ -1,0 +1,85 @@
+"""End-to-end check: fixture secrets never appear in any `scan` output.
+
+Covers normal output, JSON output and every error path, on both stdout and
+stderr. New output paths should be added here.
+"""
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from stackdoctor import cli
+from stackdoctor.discovery import RunResult, discover
+
+runner = CliRunner(env={"TERM": "dumb", "NO_COLOR": "1"})
+
+
+def fixture_text(compose_dir: Path) -> str:
+    return (compose_dir / "config.json").read_text(encoding="utf-8")
+
+
+def stderr_with_secrets(secrets: Sequence[str]) -> str:
+    # Shapes that real Compose errors (or a misbehaving plugin) could take.
+    password, url_password, token, *_ = secrets
+    return (
+        f"validating compose.yaml: DB_PASSWORD={password} is invalid\n"
+        f"invalid url postgres://app:{url_password}@db:5432/app\n"
+        f'"API_TOKEN": "{token}"\n'
+    )
+
+
+def invalid_values_output(compose_dir: Path) -> str:
+    data: dict[str, Any] = json.loads(fixture_text(compose_dir))
+    secret = data["services"]["api"]["environment"]["API_TOKEN"]
+    # Put a secret where a validation error would echo it.
+    data["services"]["api"]["ports"][0]["target"] = secret
+    data["services"]["db"]["healthcheck"]["retries"] = secret
+    return json.dumps(data)
+
+
+CASES = ["text", "json", "config-error", "invalid-json", "invalid-values"]
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_scan_never_outputs_fixture_secrets(
+    case: str,
+    monkeypatch: pytest.MonkeyPatch,
+    basic_compose_dir: Path,
+    basic_fixture_secrets: tuple[str, ...],
+) -> None:
+    secrets = basic_fixture_secrets
+    # Secrets from the process environment must not leak through stderr either.
+    monkeypatch.setenv("STACKDOCTOR_TEST_SECRET", secrets[-1])
+
+    stdout = fixture_text(basic_compose_dir)
+    result_for_case = {
+        "text": RunResult(0, stdout, ""),
+        "json": RunResult(0, stdout, ""),
+        "config-error": RunResult(1, "", stderr_with_secrets(secrets) + secrets[-1]),
+        "invalid-json": RunResult(0, stdout[:-20], ""),
+        "invalid-values": RunResult(0, invalid_values_output(basic_compose_dir), ""),
+    }[case]
+
+    def fake_runner(args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+        return result_for_case
+
+    def fake_discover(
+        project_dir: Path | str, compose_files: Sequence[Path | str] = (), *, timeout: float
+    ) -> Any:
+        return discover(project_dir, compose_files, runner=fake_runner, timeout=timeout)
+
+    monkeypatch.setattr(cli, "discover", fake_discover)
+    args = ["scan", str(basic_compose_dir)] + (["--json"] if case == "json" else [])
+
+    result = runner.invoke(cli.app, args)
+
+    # Every case must produce output, so the assertions below are meaningful.
+    assert result.stdout or result.stderr
+    assert result.exit_code == (0 if case in ("text", "json") else 1)
+    for secret in secrets:
+        assert secret not in result.stdout, f"{case}: leaked on stdout"
+        assert secret not in result.stderr, f"{case}: leaked on stderr"
