@@ -1,0 +1,97 @@
+{
+  "name": "nginx-wsgi-flask",
+  "networks": {
+    "default": {
+      "name": "nginx-wsgi-flask_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "flask-app": {
+      "restart": "always",
+      "command": [
+        "gunicorn",
+        "-w",
+        "3",
+        "-t",
+        "60",
+        "-b",
+        "0.0.0.0:8000",
+        "app:app"
+      ],
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      },
+      "build": {
+        "context": "/corpus/nginx-wsgi-flask/flask",
+        "dockerfile": "Dockerfile"
+      },
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "curl --silent --fail localhost:8000/flask-health-check || exit 1"
+        ],
+        "timeout": "10s",
+        "interval": "10s",
+        "retries": 3
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 8000,
+          "published": "8000",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "nginx-proxy": {
+      "restart": "always",
+      "command": [
+        "/app/start.sh"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "FLASK_SERVER_ADDR": "flask-app:8000"
+      },
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/nginx-wsgi-flask/nginx/default.conf",
+          "target": "/tmp/default.conf",
+          "bind": {}
+        }
+      ],
+      "build": {
+        "context": "/corpus/nginx-wsgi-flask/nginx",
+        "dockerfile": "Dockerfile"
+      },
+      "depends_on": {
+        "flask-app": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "curl --silent --fail localhost:80/health-check || exit 1"
+        ],
+        "timeout": "10s",
+        "interval": "10s",
+        "retries": 3
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "80",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

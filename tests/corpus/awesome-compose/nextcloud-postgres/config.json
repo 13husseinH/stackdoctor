@@ -1,0 +1,75 @@
+{
+  "name": "nextcloud-postgres",
+  "networks": {
+    "default": {
+      "name": "nextcloud-postgres_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "db": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_DB": "nextcloud",
+        "POSTGRES_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001",
+        "POSTGRES_USER": "nextcloud"
+      },
+      "image": "postgres:alpine",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "db_data",
+          "target": "/var/lib/postgresql/data",
+          "volume": {}
+        }
+      ],
+      "expose": [
+        "5432"
+      ]
+    },
+    "nc": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_DB": "nextcloud",
+        "POSTGRES_HOST": "db",
+        "POSTGRES_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001",
+        "POSTGRES_USER": "nextcloud"
+      },
+      "image": "nextcloud:apache",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "nc_data",
+          "target": "/var/www/html",
+          "volume": {}
+        }
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "80",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "db_data": {
+      "name": "nextcloud-postgres_db_data"
+    },
+    "nc_data": {
+      "name": "nextcloud-postgres_nc_data"
+    }
+  }
+}

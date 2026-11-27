@@ -1,0 +1,31 @@
+{
+  "name": "django",
+  "networks": {
+    "default": {
+      "name": "django_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      },
+      "build": {
+        "context": "/corpus/django/app",
+        "dockerfile": "Dockerfile",
+        "target": "builder"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 8000,
+          "published": "8000",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

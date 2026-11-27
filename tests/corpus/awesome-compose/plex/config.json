@@ -1,0 +1,24 @@
+{
+  "name": "plex",
+  "services": {
+    "plex": {
+      "restart": "always",
+      "container_name": "plex",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "VERSION": "docker"
+      },
+      "image": "linuxserver/plex",
+      "network_mode": "host",
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/media/your/plex/path",
+          "target": "/media",
+          "bind": {}
+        }
+      ]
+    }
+  }
+}

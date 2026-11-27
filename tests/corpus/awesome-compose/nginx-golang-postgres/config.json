@@ -1,0 +1,116 @@
+{
+  "name": "nginx-golang-postgres",
+  "networks": {
+    "default": {
+      "name": "nginx-golang-postgres_default",
+      "ipam": {}
+    }
+  },
+  "secrets": {
+    "db-password": {
+      "name": "nginx-golang-postgres_db-password",
+      "file": "/corpus/nginx-golang-postgres/db/password.txt"
+    }
+  },
+  "services": {
+    "backend": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      },
+      "secrets": [
+        {
+          "source": "db-password",
+          "target": "/run/secrets/db-password"
+        }
+      ],
+      "build": {
+        "context": "/corpus/nginx-golang-postgres/backend",
+        "dockerfile": "Dockerfile",
+        "target": "builder"
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy",
+          "required": true
+        }
+      }
+    },
+    "db": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_DB": "example",
+        "POSTGRES_PASSWORD_FILE": "/run/secrets/db-password"
+      },
+      "image": "postgres",
+      "networks": {
+        "default": null
+      },
+      "secrets": [
+        {
+          "source": "db-password",
+          "target": "/run/secrets/db-password"
+        }
+      ],
+      "user": "postgres",
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "db-data",
+          "target": "/var/lib/postgresql/data",
+          "volume": {}
+        }
+      ],
+      "expose": [
+        "5432"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "pg_isready"
+        ],
+        "timeout": "5s",
+        "interval": "10s",
+        "retries": 5
+      }
+    },
+    "proxy": {
+      "command": null,
+      "entrypoint": null,
+      "image": "nginx",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/nginx-golang-postgres/proxy/nginx.conf",
+          "target": "/etc/nginx/conf.d/default.conf",
+          "read_only": true
+        }
+      ],
+      "depends_on": {
+        "backend": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "80",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "db-data": {
+      "name": "nginx-golang-postgres_db-data"
+    }
+  }
+}

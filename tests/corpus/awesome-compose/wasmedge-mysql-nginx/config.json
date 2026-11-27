@@ -1,0 +1,73 @@
+{
+  "name": "wasmedge-mysql-nginx",
+  "networks": {
+    "default": {
+      "name": "wasmedge-mysql-nginx_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "backend": {
+      "restart": "unless-stopped",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "DATABASE_URL": "mysql://root:SD_FAKE_SENTINEL_CORPUS_001@db:3306/mysql",
+        "RUST_BACKTRACE": "full"
+      },
+      "image": "demo-microservice",
+      "networks": {
+        "default": null
+      },
+      "platform": "wasi/wasm",
+      "runtime": "io.containerd.wasmedge.v1",
+      "build": {
+        "context": "/corpus/wasmedge-mysql-nginx/backend",
+        "dockerfile": "Dockerfile"
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 8080,
+          "published": "8080",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_ROOT_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001"
+      },
+      "image": "mariadb:10.9",
+      "networks": {
+        "default": null
+      }
+    },
+    "frontend": {
+      "command": null,
+      "entrypoint": null,
+      "image": "nginx:alpine",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/wasmedge-mysql-nginx/frontend",
+          "target": "/usr/share/nginx/html",
+          "bind": {}
+        }
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "8090",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

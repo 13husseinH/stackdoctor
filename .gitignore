@@ -51,3 +51,6 @@ Thumbs.db
 *.log
 *.tmp
 tmp/
+
+# Real-world Compose corpus checkouts (scripts/corpus.py fetch)
+.corpus-cache/

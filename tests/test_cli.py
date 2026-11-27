@@ -1,15 +1,17 @@
 """Tests for the StackDoctor command-line skeleton."""
 
+import io
 import os
 import re
 import subprocess
 import sys
 from importlib.metadata import version
 
+import pytest
 from typer.testing import CliRunner
 
 from stackdoctor import __version__
-from stackdoctor.cli import app
+from stackdoctor.cli import app, tolerate_unencodable_output
 
 # Typer renders help with Rich, which forces styled terminal output when
 # GITHUB_ACTIONS, FORCE_COLOR or PY_COLORS is set, and wraps to the detected
@@ -63,3 +65,30 @@ def test_python_dash_m_entry_point() -> None:
 
     assert completed.returncode == 0, completed.stderr
     assert "Usage" in plain(completed.stdout)
+
+
+def test_unencodable_output_is_escaped_instead_of_crashing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buffer = io.BytesIO()
+    stream = io.TextIOWrapper(buffer, encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", stream)
+
+    tolerate_unencodable_output()
+    print("café → 日本")
+    stream.flush()
+
+    expected = "café \\u2192 \\u65e5\\u672c"
+    assert buffer.getvalue().decode("cp1252").strip() == expected
+
+
+def test_streams_that_are_not_text_wrappers_are_left_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stream = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", stream)
+    monkeypatch.setattr(sys, "stderr", stream)
+
+    tolerate_unencodable_output()
+
+    assert sys.stdout is stream

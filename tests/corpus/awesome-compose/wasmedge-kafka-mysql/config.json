@@ -1,0 +1,100 @@
+{
+  "name": "wasmedge-kafka-mysql",
+  "networks": {
+    "default": {
+      "name": "wasmedge-kafka-mysql_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_ROOT_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001"
+      },
+      "image": "mariadb:10.9",
+      "networks": {
+        "default": null
+      }
+    },
+    "etl": {
+      "restart": "unless-stopped",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "DATABASE_URL": "mysql://root:SD_FAKE_SENTINEL_CORPUS_001@db:3306/mysql",
+        "KAFKA_URL": "kafka://redpanda:9092/order",
+        "RUST_BACKTRACE": "full",
+        "RUST_LOG": "info"
+      },
+      "image": "etl-kafka",
+      "networks": {
+        "default": null
+      },
+      "platform": "wasi/wasm",
+      "runtime": "io.containerd.wasmedge.v1",
+      "build": {
+        "context": "/corpus/wasmedge-kafka-mysql/etl",
+        "dockerfile": "Dockerfile"
+      }
+    },
+    "redpanda": {
+      "command": [
+        "redpanda start",
+        "--smp 1",
+        "--overprovisioned",
+        "--node-id 0",
+        "--kafka-addr PLAINTEXT://0.0.0.0:29092,OUTSIDE://0.0.0.0:9092",
+        "--advertise-kafka-addr PLAINTEXT://redpanda:29092,OUTSIDE://redpanda:9092",
+        "--pandaproxy-addr 0.0.0.0:8082",
+        "--advertise-pandaproxy-addr localhost:8082"
+      ],
+      "entrypoint": null,
+      "image": "docker.redpanda.com/vectorized/redpanda:v22.2.2",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/wasmedge-kafka-mysql/kafka",
+          "target": "/app",
+          "bind": {}
+        }
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 8081,
+          "published": "8081",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 8082,
+          "published": "8082",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 9092,
+          "published": "9092",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 9644,
+          "published": "9644",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 29092,
+          "published": "29092",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

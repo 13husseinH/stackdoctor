@@ -1,0 +1,56 @@
+{
+  "name": "postgresql-pgadmin",
+  "networks": {
+    "default": {
+      "name": "postgresql-pgadmin_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "pgadmin": {
+      "restart": "always",
+      "container_name": "pgadmin",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "PGADMIN_DEFAULT_EMAIL": "your@email.com",
+        "PGADMIN_DEFAULT_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001"
+      },
+      "image": "dpage/pgadmin4:latest",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "5050",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "postgres": {
+      "restart": "always",
+      "container_name": "postgres",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_DB": "postgres",
+        "POSTGRES_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001",
+        "POSTGRES_USER": "yourUser"
+      },
+      "image": "postgres:latest",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 5432,
+          "published": "5432",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

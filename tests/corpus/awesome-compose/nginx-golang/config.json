@@ -1,0 +1,53 @@
+{
+  "name": "nginx-golang",
+  "networks": {
+    "default": {
+      "name": "nginx-golang_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "backend": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "default": null
+      },
+      "build": {
+        "context": "/corpus/nginx-golang/backend",
+        "dockerfile": "Dockerfile",
+        "target": "builder"
+      }
+    },
+    "proxy": {
+      "command": null,
+      "entrypoint": null,
+      "image": "nginx",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/nginx-golang/proxy/nginx.conf",
+          "target": "/etc/nginx/conf.d/default.conf",
+          "read_only": true
+        }
+      ],
+      "depends_on": {
+        "backend": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "80",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

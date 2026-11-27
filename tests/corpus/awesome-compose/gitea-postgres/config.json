@@ -1,0 +1,76 @@
+{
+  "name": "gitea-postgres",
+  "networks": {
+    "default": {
+      "name": "gitea-postgres_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "db": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_DB": "gitea",
+        "POSTGRES_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001",
+        "POSTGRES_USER": "gitea"
+      },
+      "image": "postgres:alpine",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "db_data",
+          "target": "/var/lib/postgresql/data",
+          "volume": {}
+        }
+      ],
+      "expose": [
+        "5432"
+      ]
+    },
+    "gitea": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "DB_HOST": "db:5432",
+        "DB_NAME": "gitea",
+        "DB_PASSWD": "SD_FAKE_SENTINEL_CORPUS_001",
+        "DB_TYPE": "postgres",
+        "DB_USER": "gitea"
+      },
+      "image": "gitea/gitea:latest",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "git_data",
+          "target": "/data",
+          "volume": {}
+        }
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 3000,
+          "published": "3000",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "db_data": {
+      "name": "gitea-postgres_db_data"
+    },
+    "git_data": {
+      "name": "gitea-postgres_git_data"
+    }
+  }
+}

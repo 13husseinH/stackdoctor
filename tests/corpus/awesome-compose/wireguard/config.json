@@ -1,0 +1,67 @@
+{
+  "name": "wireguard",
+  "networks": {
+    "default": {
+      "name": "wireguard_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "wireguard": {
+      "restart": "unless-stopped",
+      "container_name": "wireguard",
+      "cap_add": [
+        "NET_ADMIN",
+        "SYS_MODULE"
+      ],
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "ALLOWEDIPS": "0.0.0.0/0",
+        "INTERNAL_SUBNET": "10.13.13.0",
+        "PEERDNS": "auto",
+        "PEERS": "1",
+        "PGID": "1000",
+        "PUID": "1000",
+        "SERVERPORT": "51820",
+        "SERVERURL": "your-domain.dyndns.com",
+        "TZ": "Etc/UTC"
+      },
+      "image": "linuxserver/wireguard",
+      "networks": {
+        "default": null
+      },
+      "sysctls": {
+        "net.ipv4.conf.all.src_valid_mark": "1"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/usr/share/appdata/wireguard/config",
+          "target": "/config",
+          "bind": {}
+        },
+        {
+          "type": "bind",
+          "source": "/usr/src",
+          "target": "/usr/src",
+          "bind": {}
+        },
+        {
+          "type": "bind",
+          "source": "/lib/modules",
+          "target": "/lib/modules",
+          "bind": {}
+        }
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 51820,
+          "published": "51820",
+          "protocol": "udp"
+        }
+      ]
+    }
+  }
+}

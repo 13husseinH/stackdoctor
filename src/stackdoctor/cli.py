@@ -1,5 +1,7 @@
 """Command-line interface for StackDoctor."""
 
+import io
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated
@@ -28,6 +30,9 @@ app = typer.Typer(
     ),
     no_args_is_help=True,
     add_completion=False,
+    # Explicit, although it is Typer's default: a crash report must never
+    # print local variables, which can hold configuration data.
+    pretty_exceptions_show_locals=False,
 )
 
 
@@ -50,6 +55,20 @@ def main(
     ] = False,
 ) -> None:
     """StackDoctor command-line interface."""
+    tolerate_unencodable_output()
+
+
+def tolerate_unencodable_output() -> None:
+    """Escape characters the output encoding cannot represent, instead of crashing.
+
+    Configuration values can contain any Unicode text. A console or pipe with a
+    legacy encoding (for example cp1252 on Windows) would otherwise raise
+    UnicodeEncodeError in the middle of the output. Found by the real-world
+    corpus run.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
 
 
 # Exit codes shared by commands that analyze a project.

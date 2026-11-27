@@ -1,0 +1,46 @@
+{
+  "name": "minecraft",
+  "networks": {
+    "default": {
+      "name": "minecraft_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "minecraft": {
+      "deploy": {
+        "resources": {
+          "limits": {
+            "memory": "1610612736"
+          }
+        },
+        "placement": {}
+      },
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "EULA": "TRUE"
+      },
+      "image": "itzg/minecraft-server",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/home/user/minecraft_data",
+          "target": "/data",
+          "bind": {}
+        }
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 25565,
+          "published": "25565",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "name": "traefik-golang",
+  "networks": {
+    "default": {
+      "name": "traefik-golang_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "backend": {
+      "command": null,
+      "entrypoint": null,
+      "labels": {
+        "traefik.enable": "true",
+        "traefik.http.routers.go.rule": "Path(`/`)",
+        "traefik.http.services.go.loadbalancer.server.port": "80"
+      },
+      "networks": {
+        "default": null
+      },
+      "build": {
+        "context": "/corpus/traefik-golang/backend",
+        "dockerfile": "Dockerfile"
+      }
+    },
+    "frontend": {
+      "command": [
+        "--providers.docker",
+        "--entrypoints.web.address=:80",
+        "--providers.docker.exposedbydefault=false"
+      ],
+      "entrypoint": null,
+      "image": "traefik:2.6",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/var/run/docker.sock",
+          "target": "/var/run/docker.sock",
+          "bind": {}
+        }
+      ],
+      "depends_on": {
+        "backend": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "80",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

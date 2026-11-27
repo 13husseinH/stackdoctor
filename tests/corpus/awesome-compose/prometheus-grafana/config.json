@@ -1,0 +1,80 @@
+{
+  "name": "prometheus-grafana",
+  "networks": {
+    "default": {
+      "name": "prometheus-grafana_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "grafana": {
+      "restart": "unless-stopped",
+      "container_name": "grafana",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "GF_SECURITY_ADMIN_PASSWORD": "SD_FAKE_SENTINEL_CORPUS_001",
+        "GF_SECURITY_ADMIN_USER": "admin"
+      },
+      "image": "grafana/grafana",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/prometheus-grafana/grafana",
+          "target": "/etc/grafana/provisioning/datasources",
+          "bind": {}
+        }
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 3000,
+          "published": "3000",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "prometheus": {
+      "restart": "unless-stopped",
+      "container_name": "prometheus",
+      "command": [
+        "--config.file=/etc/prometheus/prometheus.yml"
+      ],
+      "entrypoint": null,
+      "image": "prom/prometheus",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/prometheus-grafana/prometheus",
+          "target": "/etc/prometheus",
+          "bind": {}
+        },
+        {
+          "type": "volume",
+          "source": "prom_data",
+          "target": "/prometheus",
+          "volume": {}
+        }
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 9090,
+          "published": "9090",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "prom_data": {
+      "name": "prometheus-grafana_prom_data"
+    }
+  }
+}

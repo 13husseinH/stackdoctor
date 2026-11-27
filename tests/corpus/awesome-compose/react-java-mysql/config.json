@@ -1,0 +1,137 @@
+{
+  "name": "react-java-mysql",
+  "networks": {
+    "react-spring": {
+      "name": "react-java-mysql_react-spring",
+      "ipam": {}
+    },
+    "spring-mysql": {
+      "name": "react-java-mysql_spring-mysql",
+      "ipam": {}
+    }
+  },
+  "secrets": {
+    "db-password": {
+      "name": "react-java-mysql_db-password",
+      "file": "/corpus/react-java-mysql/db/password.txt"
+    }
+  },
+  "services": {
+    "backend": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_HOST": "db"
+      },
+      "networks": {
+        "react-spring": null,
+        "spring-mysql": null
+      },
+      "secrets": [
+        {
+          "source": "db-password",
+          "target": "/run/secrets/db-password"
+        }
+      ],
+      "build": {
+        "context": "/corpus/react-java-mysql/backend",
+        "dockerfile": "Dockerfile"
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy",
+          "required": true
+        }
+      }
+    },
+    "db": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_DATABASE": "example",
+        "MYSQL_ROOT_PASSWORD_FILE": "/run/secrets/db-password"
+      },
+      "image": "mariadb:10.6.4-focal",
+      "networks": {
+        "spring-mysql": null
+      },
+      "secrets": [
+        {
+          "source": "db-password",
+          "target": "/run/secrets/db-password"
+        }
+      ],
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "db-data",
+          "target": "/var/lib/mysql",
+          "volume": {}
+        }
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "mysqladmin",
+          "ping",
+          "-h",
+          "127.0.0.1",
+          "--silent"
+        ],
+        "interval": "3s",
+        "retries": 5,
+        "start_period": "30s"
+      }
+    },
+    "frontend": {
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "react-spring": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/react-java-mysql/frontend/src",
+          "target": "/code/src",
+          "bind": {}
+        },
+        {
+          "type": "volume",
+          "target": "/project/node_modules",
+          "volume": {}
+        }
+      ],
+      "build": {
+        "context": "/corpus/react-java-mysql/frontend",
+        "dockerfile": "Dockerfile",
+        "target": "development"
+      },
+      "depends_on": {
+        "backend": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "expose": [
+        "3306",
+        "33060"
+      ],
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 3000,
+          "published": "3000",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "db-data": {
+      "name": "react-java-mysql_db-data"
+    }
+  }
+}

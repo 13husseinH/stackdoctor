@@ -1,0 +1,134 @@
+{
+  "name": "elasticsearch-logstash-kibana",
+  "networks": {
+    "elastic": {
+      "name": "elasticsearch-logstash-kibana_elastic",
+      "driver": "bridge",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "elasticsearch": {
+      "container_name": "es",
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "ES_JAVA_OPTS": "-Xms512m -Xmx512m",
+        "discovery.type": "single-node"
+      },
+      "image": "elasticsearch:7.16.1",
+      "networks": {
+        "elastic": null
+      },
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "curl --silent --fail localhost:9200/_cluster/health || exit 1"
+        ],
+        "timeout": "10s",
+        "interval": "10s",
+        "retries": 3
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 9200,
+          "published": "9200",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 9300,
+          "published": "9300",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "kibana": {
+      "container_name": "kib",
+      "command": null,
+      "entrypoint": null,
+      "image": "kibana:7.16.1",
+      "networks": {
+        "elastic": null
+      },
+      "depends_on": {
+        "elasticsearch": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 5601,
+          "published": "5601",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "logstash": {
+      "container_name": "log",
+      "command": [
+        "logstash",
+        "-f",
+        "/usr/share/logstash/pipeline/logstash-nginx.config"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "LS_JAVA_OPTS": "-Xms512m -Xmx512m",
+        "discovery.seed_hosts": "logstash"
+      },
+      "image": "logstash:7.16.1",
+      "networks": {
+        "elastic": null
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/corpus/elasticsearch-logstash-kibana/logstash/pipeline/logstash-nginx.config",
+          "target": "/usr/share/logstash/pipeline/logstash-nginx.config",
+          "bind": {}
+        },
+        {
+          "type": "bind",
+          "source": "/corpus/elasticsearch-logstash-kibana/logstash/nginx.log",
+          "target": "/home/nginx.log",
+          "bind": {}
+        }
+      ],
+      "depends_on": {
+        "elasticsearch": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 5000,
+          "published": "5000",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 5000,
+          "published": "5000",
+          "protocol": "udp"
+        },
+        {
+          "mode": "ingress",
+          "target": 5044,
+          "published": "5044",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 9600,
+          "published": "9600",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

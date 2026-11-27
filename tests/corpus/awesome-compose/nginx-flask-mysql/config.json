@@ -1,0 +1,128 @@
+{
+  "name": "nginx-flask-mysql",
+  "networks": {
+    "backnet": {
+      "name": "nginx-flask-mysql_backnet",
+      "ipam": {}
+    },
+    "frontnet": {
+      "name": "nginx-flask-mysql_frontnet",
+      "ipam": {}
+    }
+  },
+  "secrets": {
+    "db-password": {
+      "name": "nginx-flask-mysql_db-password",
+      "file": "/corpus/nginx-flask-mysql/db/password.txt"
+    }
+  },
+  "services": {
+    "backend": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "backnet": null,
+        "frontnet": null
+      },
+      "secrets": [
+        {
+          "source": "db-password",
+          "target": "/run/secrets/db-password"
+        }
+      ],
+      "build": {
+        "context": "/corpus/nginx-flask-mysql/backend",
+        "dockerfile": "Dockerfile",
+        "target": "builder"
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_healthy",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 8000,
+          "published": "8000",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "db": {
+      "restart": "always",
+      "command": [
+        "--default-authentication-plugin=[REDACTED]"
+      ],
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_DATABASE": "example",
+        "MYSQL_ROOT_PASSWORD_FILE": "/run/secrets/db-password"
+      },
+      "image": "mariadb:10-focal",
+      "networks": {
+        "backnet": null
+      },
+      "secrets": [
+        {
+          "source": "db-password",
+          "target": "/run/secrets/db-password"
+        }
+      ],
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "db-data",
+          "target": "/var/lib/mysql",
+          "volume": {}
+        }
+      ],
+      "expose": [
+        "3306",
+        "33060"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "mysqladmin ping -h 127.0.0.1 --password=\"[REDACTED]\" --silent"
+        ],
+        "interval": "3s",
+        "retries": 5,
+        "start_period": "30s"
+      }
+    },
+    "proxy": {
+      "restart": "always",
+      "command": null,
+      "entrypoint": null,
+      "networks": {
+        "frontnet": null
+      },
+      "build": {
+        "context": "/corpus/nginx-flask-mysql/proxy",
+        "dockerfile": "Dockerfile"
+      },
+      "depends_on": {
+        "backend": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "80",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "db-data": {
+      "name": "nginx-flask-mysql_db-data"
+    }
+  }
+}
