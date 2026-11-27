@@ -163,8 +163,9 @@ def create_server(
         """Check a Docker Compose project's configuration for integration problems
         (for example a connection URL naming a host that no service answers to).
 
-        Returns the dependency map and findings. Every finding cites evidence:
-        a path into the discovered configuration and the redacted value there.
+        Returns the dependency map, findings and the evidence they cite. Every
+        finding references an evidence item in the report (the discovered
+        configuration is item "config") by path, with the redacted value there.
         Read-only and deterministic; secret values are redacted.
 
         Args:

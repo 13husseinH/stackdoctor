@@ -11,6 +11,7 @@ from stackdoctor import rules
 from stackdoctor.discovery import parse_compose_config
 from stackdoctor.evidence import (
     EvidenceError,
+    check_report,
     format_path,
     format_value,
     make_evidence,
@@ -178,6 +179,11 @@ def test_default_rules_are_read_at_call_time(
 
 def fixture_dirs() -> list[Path]:
     return sorted(path.parent for path in FIXTURES_ROOT.rglob("config.json"))
+
+
+@pytest.mark.parametrize("compose_dir", fixture_dirs(), ids=lambda p: p.name)
+def test_full_reports_check_out(compose_dir: Path) -> None:
+    check_report(validate_project(load(compose_dir)))
 
 
 @pytest.mark.parametrize("compose_dir", fixture_dirs(), ids=lambda p: p.name)

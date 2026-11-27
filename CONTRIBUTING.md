@@ -108,6 +108,11 @@ redacted `ComposeProject` to findings, registered in `ALL_RULES`.
 6. **Document it** in `docs/fault-scenarios.md` and the rule table in the
    README.
 
+If you change a model that is part of `ValidationReport`, regenerate the
+committed JSON Schema with `uv run python scripts/update_schema.py`
+(`tests/test_schema.py` fails until you do). Bump `REPORT_SCHEMA_VERSION` when
+a field is removed or changes meaning.
+
 **Windows note:** if Windows Smart App Control or another application-control
 policy blocks `.venv\Scripts\mypy.exe`, run `uv run python -m mypy` instead.
 It runs the same type checker.

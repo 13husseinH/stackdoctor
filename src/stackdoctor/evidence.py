@@ -1,34 +1,56 @@
-"""Evidence references: pointers from findings to collected data.
+"""Evidence: collected data items, and references from findings to them.
 
-Every finding must cite evidence, and every citation must resolve. Rules
-create references with `make_evidence`, which resolves the path and records
-the value it found. Tests resolve every reference again independently, with
-`resolve_evidence`, so a rule cannot cite data that does not exist.
+Every finding must cite evidence, and every citation must resolve. Collected
+data is wrapped in an `EvidenceItem` (the Compose configuration is the item
+``config``; live checks add more). Rules create references with
+`make_evidence` (into the configuration) or `make_item_evidence` (into any
+item); both resolve the path first and record the value found there.
+`check_report` resolves every reference in a report again, independently, so
+a report cannot cite data that does not exist or says something else.
 
 A resolvable reference shows that the cited data exists and says what it
 says; it does not by itself prove the finding's conclusion.
 """
 
 import json
+from collections.abc import Mapping
 from typing import Any
 
-from stackdoctor.models import ComposeProject, EvidenceRef
+from stackdoctor.models import (
+    CONFIG_EVIDENCE_ID,
+    ComposeProject,
+    EvidenceItem,
+    EvidenceRef,
+    ValidationReport,
+)
 
 
 class EvidenceError(LookupError):
-    """An evidence path does not resolve in the project."""
+    """An evidence reference does not resolve, or does not match its excerpt."""
 
 
-def resolve_evidence(project: ComposeProject, path: tuple[str | int, ...]) -> Any:
-    """Return the value at ``path`` in the project, keyed the way Compose is.
+def config_item(project: ComposeProject) -> EvidenceItem:
+    """The discovered Compose configuration as an evidence item.
 
-    Services, their ``depends_on`` entries and top-level networks are addressed
-    by name; lists (such as ``ports``) by index.
+    Services, their ``depends_on`` entries and top-level networks are keyed by
+    name, the way Compose itself keys them; lists (such as ``ports``) are
+    addressed by index.
+    """
+    return EvidenceItem(
+        id=CONFIG_EVIDENCE_ID,
+        source="compose_config",
+        description="docker compose config --format json (allowlisted fields, redacted)",
+        data=_keyed(project),
+    )
+
+
+def resolve_path(data: Any, path: tuple[str | int, ...]) -> Any:
+    """Return the value at ``path`` inside ``data``.
 
     Raises:
         EvidenceError: if any part of the path does not exist.
     """
-    node: Any = _keyed(project)
+    node = data
     for depth, segment in enumerate(path):
         by_key = isinstance(node, dict) and isinstance(segment, str) and segment in node
         by_index = isinstance(node, list) and isinstance(segment, int) and 0 <= segment < len(node)
@@ -39,9 +61,37 @@ def resolve_evidence(project: ComposeProject, path: tuple[str | int, ...]) -> An
     return node
 
 
+def resolve_evidence(project: ComposeProject, path: tuple[str | int, ...]) -> Any:
+    """Return the value at ``path`` in the project's ``config`` evidence item."""
+    return resolve_path(config_item(project).data, path)
+
+
 def make_evidence(project: ComposeProject, *path: str | int) -> EvidenceRef:
-    """Create a reference to ``path``, recording the value found there."""
-    return EvidenceRef(path=path, excerpt=format_value(resolve_evidence(project, path)))
+    """Create a reference into the Compose configuration."""
+    return make_item_evidence(config_item(project), *path)
+
+
+def make_item_evidence(item: EvidenceItem, *path: str | int) -> EvidenceRef:
+    """Create a reference to ``path`` in ``item``, recording the value found there."""
+    return EvidenceRef(item=item.id, path=path, excerpt=format_value(resolve_path(item.data, path)))
+
+
+def check_report(report: ValidationReport) -> None:
+    """Resolve every evidence reference in ``report`` against its own items.
+
+    Raises:
+        EvidenceError: if a reference names a missing item, does not resolve,
+            or resolves to a value other than its excerpt.
+    """
+    items: Mapping[str, EvidenceItem] = {item.id: item for item in report.evidence}
+    for finding in report.findings:
+        for ref in finding.evidence:
+            item = items.get(ref.item)
+            if item is None:
+                raise EvidenceError(f"{finding.rule_id}: evidence item {ref.item!r} is missing")
+            if format_value(resolve_path(item.data, ref.path)) != ref.excerpt:
+                where = f"{ref.item}:{format_path(ref.path)}"
+                raise EvidenceError(f"{finding.rule_id}: evidence {where} does not match")
 
 
 def format_value(value: Any) -> str:
@@ -61,6 +111,12 @@ def format_path(path: tuple[str | int, ...]) -> str:
     for segment in path:
         text += f"[{segment}]" if isinstance(segment, int) else f".{segment}"
     return text.lstrip(".")
+
+
+def format_ref(ref: EvidenceRef) -> str:
+    """Render a reference for people; the ``config`` item is implied."""
+    where = format_path(ref.path)
+    return where if ref.item == CONFIG_EVIDENCE_ID else f"{ref.item}:{where}"
 
 
 def _keyed(project: ComposeProject) -> dict[str, Any]:

@@ -73,7 +73,7 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
 python_version = "3.12"
 warn_unreachable = true
 # Pydantic's plugin makes mypy check model constructor arguments

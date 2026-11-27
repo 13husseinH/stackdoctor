@@ -14,12 +14,28 @@ Pydantic's `model_construct()` and `model_copy(update=...)` skip validation,
 so engine code must not use them on these models.
 """
 
+import json
 from enum import StrEnum
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+    model_validator,
+)
 
-from stackdoctor.redaction import redact_environment
+from stackdoctor.redaction import redact_environment, redact_json
+
+# Version of the `ValidationReport` JSON shape (docs/schema/). Bump it when a
+# field is removed or changes meaning; adding an optional field does not.
+REPORT_SCHEMA_VERSION = 1
+
+# The ID of the evidence item that holds the discovered Compose configuration.
+CONFIG_EVIDENCE_ID = "config"
 
 
 class _Model(BaseModel):
@@ -125,16 +141,52 @@ class Severity(StrEnum):
     WARNING = "warning"
 
 
-class EvidenceRef(_Model):
-    """A pointer to the collected data that supports a finding.
+EvidenceSource = Literal[
+    "compose_config",  # `docker compose config`, as the redacted ComposeProject
+    "container_inspect",  # allowlisted fields of `docker inspect` / `docker compose ps`
+    "host_probe",  # a check run from the host, such as a TCP connect to a published port
+    "network_probe",  # a check run from a probe container inside a project network
+    "container_log",  # normalized events matched in container logs, never raw lines
+]
 
-    ``path`` addresses the discovered Compose configuration by key, for example
-    ``("services", "api", "environment", "DATABASE_URL")``. It is a tuple rather
-    than a dotted string because service names may contain dots. ``excerpt`` is
-    the (already-redacted) value found at that path, rendered as text.
+
+class EvidenceItem(_Model):
+    """One piece of collected data that findings can cite.
+
+    ``data`` holds only allowlisted, already-redacted fields. Every string in it
+    is passed through `redact_text` again on validation, as a last line of
+    defense. ``description`` says how the data was collected, in a fixed form
+    that never includes values (for example ``docker inspect api (state)``).
+    ``collected_at`` is ``None`` for data that does not depend on time, such as
+    the Compose configuration.
     """
 
-    source: Literal["compose_config"] = "compose_config"
+    id: str = Field(min_length=1)
+    source: EvidenceSource
+    subject: str | None = None
+    description: str
+    collected_at: AwareDatetime | None = None
+    data: dict[str, JsonValue]
+
+    @field_validator("data")
+    @classmethod
+    def _redact_data(cls, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        redacted: dict[str, JsonValue] = redact_json(value)
+        return redacted
+
+
+class EvidenceRef(_Model):
+    """A pointer from a finding to the data that supports it.
+
+    ``item`` is the ID of an `EvidenceItem` in the same report, and ``path``
+    addresses a value inside that item's data by key, for example
+    ``("services", "api", "environment", "DATABASE_URL")`` in the ``config``
+    item. The path is a tuple rather than a dotted string because service names
+    may contain dots. ``excerpt`` is the (already-redacted) value found there,
+    rendered as text.
+    """
+
+    item: str = CONFIG_EVIDENCE_ID
     path: tuple[str | int, ...]
     excerpt: str
 
@@ -152,10 +204,35 @@ class Finding(_Model):
 
 
 class ValidationReport(_Model):
-    """The result of validating one Compose project."""
+    """The result of validating one Compose project.
 
+    ``evidence`` holds every item the findings cite, so a report can be checked
+    on its own: each reference must name an item in it (enforced here) and
+    resolve to its excerpt (checked by `stackdoctor.evidence.check_report`).
+    """
+
+    schema_version: int = REPORT_SCHEMA_VERSION
     project: str
     dependencies: tuple[Dependency, ...] = ()
     findings: tuple[Finding, ...] = ()
     error_count: int = 0
     warning_count: int = 0
+    evidence: tuple[EvidenceItem, ...] = ()
+
+    @model_validator(mode="after")
+    def _check_evidence_items(self) -> Self:
+        ids = [item.id for item in self.evidence]
+        if len(ids) != len(set(ids)):
+            raise ValueError("evidence item IDs must be unique")
+        missing = sorted(
+            {ref.item for finding in self.findings for ref in finding.evidence} - set(ids)
+        )
+        if missing:
+            raise ValueError(f"findings cite evidence items not in the report: {missing}")
+        return self
+
+
+def report_json_schema() -> str:
+    """The JSON Schema of `ValidationReport`, as committed in docs/schema/."""
+    schema = ValidationReport.model_json_schema(mode="serialization")
+    return json.dumps(schema, indent=2, sort_keys=True) + "\n"

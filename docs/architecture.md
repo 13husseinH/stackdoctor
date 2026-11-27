@@ -146,19 +146,39 @@ variables, including secrets. Therefore:
 
 **Validation findings already follow these rules.** `stackdoctor validate`
 runs deterministic rules (`stackdoctor.rules`), which are plain functions from
-a redacted `ComposeProject` to findings. Each `Finding` must cite at least one
-`EvidenceRef`, which has two parts:
+a redacted `ComposeProject` to findings.
 
-- a `path` into the discovered configuration, addressed by key, for example
-  `("services", "api", "environment", "DATABASE_URL")`. It's a tuple, because
-  service names may contain dots;
-- the redacted `excerpt` found there.
+Collected data is stored as **evidence items** (`EvidenceItem`). Each has:
 
-Rules create references with `make_evidence`, which resolves the path first.
-A test then resolves every reference from every registered rule, on every
-fixture, independently with `resolve_evidence`, and fails if a path is missing
-or the excerpt doesn't match. The same mechanism will carry AI findings from
-M4 onward.
+- an `id`, unique within the report. The discovered configuration is the item
+  `config`; live checks add items such as `inspect:db`;
+- a `source`: `compose_config`, `container_inspect`, `host_probe`,
+  `network_probe` or `container_log`;
+- a fixed `description` of how it was collected, and `collected_at` for data
+  that depends on time;
+- `data`: allowlisted, already-redacted fields. Every string in it is
+  redacted once more when the item is created, as a last line of defense.
+
+Each `Finding` must cite at least one `EvidenceRef`: an `item` ID, a `path`
+into that item's data, addressed by key (for example
+`("services", "api", "environment", "DATABASE_URL")`; a tuple, because service
+names may contain dots), and the redacted `excerpt` found there.
+
+Validation is enforced at three points:
+
+1. Rules create references with `make_evidence` / `make_item_evidence`, which
+   resolve the path first.
+2. A `ValidationReport` carries every item its findings cite, and rejects a
+   reference to an item it does not hold.
+3. `validate_project` resolves every reference again against the report's
+   own items (`check_report`) before returning it. A rule that cites data that
+   is missing or says something else raises instead of producing a finding.
+   Tests do the same for every rule on every fixture.
+
+The report's JSON shape is versioned (`schema_version`) and published as
+[`schema/validation-report.schema.json`](schema/validation-report.schema.json),
+which a test keeps in sync with the models. The same mechanism will carry AI
+findings from M4 onward.
 - A valid evidence reference does not by itself prove a diagnosis. Findings
   are claims supported by evidence, not guaranteed truths.
 - Logs, configuration, and tool results are untrusted data, never instructions

@@ -2,11 +2,17 @@
 
 Deterministic and read-only. It works on the redacted `ComposeProject`, so
 findings, messages and evidence excerpts never contain secret values.
+
+The report carries the evidence its findings cite, and every reference is
+resolved again (`check_report`) before the report is returned: a rule that
+cites data that does not exist is a bug, and fails loudly instead of producing
+an unsupported finding.
 """
 
 from collections.abc import Sequence
 
 from stackdoctor import rules as rules_module
+from stackdoctor.evidence import check_report, config_item
 from stackdoctor.models import ComposeProject, Severity, ValidationReport
 from stackdoctor.rules import Rule
 
@@ -27,13 +33,16 @@ def validate_project(
             [str(part) for part in f.evidence[0].path],
         ),
     )
-    return ValidationReport(
+    report = ValidationReport(
         project=project.name,
         dependencies=project.dependencies,
         findings=tuple(findings),
         error_count=sum(f.severity is Severity.ERROR for f in findings),
         warning_count=sum(f.severity is Severity.WARNING for f in findings),
+        evidence=(config_item(project),),
     )
+    check_report(report)
+    return report
 
 
 def fails(report: ValidationReport, threshold: Severity) -> bool:

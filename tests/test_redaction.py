@@ -6,6 +6,7 @@ from stackdoctor.redaction import (
     REDACTED,
     is_sensitive_key,
     redact_environment,
+    redact_json,
     redact_text,
     redact_url_credentials,
 )
@@ -236,3 +237,19 @@ def test_environment_redaction_is_idempotent() -> None:
     once = redact_environment(environment)
 
     assert redact_environment(once) == once
+
+
+def test_redact_json_redacts_strings_at_any_depth_and_keeps_keys() -> None:
+    value = {
+        "auth": {"url": "redis://:SD_FAKE_SENTINEL_JSON_0902@cache:6379/0"},
+        "lines": ["ok", "api_key=SD_FAKE_SENTINEL_JSON_0902"],
+        "count": 3,
+        "none": None,
+    }
+
+    redacted = redact_json(value)
+
+    assert "SD_FAKE_SENTINEL_JSON_0902" not in repr(redacted)
+    assert list(redacted) == ["auth", "lines", "count", "none"]
+    assert redacted["count"] == 3 and redacted["none"] is None
+    assert redact_json(redacted) == redacted  # idempotent
