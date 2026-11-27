@@ -19,6 +19,7 @@ Design choices:
 
 import re
 from collections.abc import Iterable, Mapping
+from typing import Any
 
 REDACTED = "[REDACTED]"
 
@@ -150,6 +151,23 @@ def redact_text(text: str, known_values: Iterable[str] = ()) -> str:
     # (`token:...@host`) is then redacted entirely rather than partially.
     text = _redact_key_values(text)
     return redact_url_credentials(text)
+
+
+def redact_json(value: Any) -> Any:
+    """Apply :func:`redact_text` to every string inside a JSON-like value.
+
+    Used as a last line of defense on collected evidence. Keys are left
+    alone: they are structural (service names, field names), and replacing a
+    subtree because its key looks sensitive (a service called ``auth``) would
+    break evidence paths. Producers must still allowlist what they collect.
+    """
+    if isinstance(value, str):
+        return redact_text(value)
+    if isinstance(value, dict):
+        return {key: redact_json(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [redact_json(item) for item in value]
+    return value
 
 
 def redact_environment(environment: Mapping[str, str | None]) -> dict[str, str | None]:

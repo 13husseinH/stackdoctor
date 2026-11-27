@@ -8,7 +8,7 @@ import typer
 
 from stackdoctor import __version__
 from stackdoctor.discovery import DEFAULT_TIMEOUT_SECONDS, DiscoveryError, discover
-from stackdoctor.evidence import format_path
+from stackdoctor.evidence import format_ref
 from stackdoctor.models import (
     ComposeProject,
     Dependency,
@@ -211,7 +211,7 @@ def _format_finding(finding: Finding) -> list[str]:
     ]
     if finding.hint:
         lines.append(f"  hint: {finding.hint}")
-    lines += [f"  evidence: {format_path(ref.path)} = {ref.excerpt}" for ref in finding.evidence]
+    lines += [f"  evidence: {format_ref(ref)} = {ref.excerpt}" for ref in finding.evidence]
     return lines
 
 

@@ -124,9 +124,11 @@ stackdoctor validate --fail-on warning    # also fail on warnings (for CI)
 ```
 
 Each finding has a rule ID, a severity (`error` or `warning`), a message, an
-optional hint, and **evidence**: the path into the discovered configuration it
-is based on, with the redacted value found there. The report also includes the
-dependency map.
+optional hint, and **evidence**: the path into the collected data it is based
+on, with the redacted value found there. The report also includes the
+dependency map and the evidence items themselves, so every reference can be
+checked against the report alone. The `--json` output follows a versioned JSON
+Schema, [`docs/schema/validation-report.schema.json`](docs/schema/validation-report.schema.json).
 
 | Rule | Finds | Severity |
 |---|---|---|
