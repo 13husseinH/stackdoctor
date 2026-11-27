@@ -137,6 +137,9 @@ Schema, [`docs/schema/validation-report.schema.json`](docs/schema/validation-rep
 | SD103 | A published host port used between containers (or PostgreSQL on an undeclared port) | error (warning) |
 | SD104 | `localhost` used to reach another service | warning |
 | SD105 | `condition: service_healthy` on a service without a healthcheck | warning |
+| SD106 | A PostgreSQL client whose password (compared without revealing it) or user differs from the server's | error (warning) |
+| SD107 | The `postgres` image without a superuser password (for example from an unset variable) | warning |
+| SD108 | A PostgreSQL client asking for a database the server does not create | warning |
 
 Every rule targets a configuration that `docker compose config` accepts but
 that fails at runtime. See [`docs/fault-scenarios.md`](docs/fault-scenarios.md)

@@ -102,6 +102,16 @@ def redact_url_credentials(text: str) -> str:
     return _URL_USERINFO.sub(replace, text)
 
 
+def url_passwords(text: str) -> list[str]:
+    """Return the password of every URL in ``text`` that has one."""
+    passwords = []
+    for match in _URL_USERINFO.finditer(text):
+        _, has_password, password = match["userinfo"].partition(":")
+        if has_password and password:
+            passwords.append(password)
+    return passwords
+
+
 def _redact_key_values(text: str) -> str:
     parts: list[str] = []
     position = 0
@@ -176,12 +186,14 @@ def redact_environment(environment: Mapping[str, str | None]) -> dict[str, str |
     Values under sensitive keys become ``[REDACTED]``. Other values still go
     through :func:`redact_text`, which catches credentials in URLs and inline
     ``key=value`` options. ``None`` (declared but unset) is kept, because an
-    unset variable is useful diagnostic information.
+    unset variable is useful diagnostic information, and so is an empty value
+    (``""``, for example from an unset interpolated variable), which is not a
+    secret.
     """
     redacted: dict[str, str | None] = {}
     for key, value in environment.items():
-        if value is None:
-            redacted[key] = None
+        if value is None or value == "":
+            redacted[key] = value
         elif is_sensitive_key(key):
             redacted[key] = REDACTED
         else:

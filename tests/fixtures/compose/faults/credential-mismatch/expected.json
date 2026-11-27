@@ -1,0 +1,23 @@
+{
+  "findings": [
+    {
+      "rule_id": "SD106",
+      "severity": "error",
+      "service": "api",
+      "evidence": [
+        [
+          "services",
+          "api",
+          "secret_labels",
+          "DATABASE_URL"
+        ],
+        [
+          "services",
+          "db",
+          "secret_labels",
+          "POSTGRES_PASSWORD"
+        ]
+      ]
+    }
+  ]
+}

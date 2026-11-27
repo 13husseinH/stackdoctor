@@ -1,0 +1,19 @@
+# Fault scenario SD106: api's password differs from the one postgres is
+# initialized with. Test fixture only; never started outside an isolated test
+# environment. Credentials are fake SD_FAKE_SENTINEL_ values.
+name: stackdoctor-fault-credential-mismatch
+
+services:
+  api:
+    image: example/api:1.0
+    environment:
+      # The database is initialized with ..._0507, not ..._0506.
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_FAULT_PASSWORD_0506@db:5432/app
+    depends_on:
+      - db
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_FAULT_PASSWORD_0507

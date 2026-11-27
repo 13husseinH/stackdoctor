@@ -6,7 +6,7 @@ As of M2, the following exist:
 - **Compose discovery and secret redaction** (sections 1 and 6) back
   `stackdoctor scan`.
 - **Dependency mapping and configuration validation** (sections 1 and 7) back
-  `stackdoctor validate`, with five fault scenarios (see
+  `stackdoctor validate`, with eight fault scenarios (see
   [`fault-scenarios.md`](fault-scenarios.md)).
 - **The MCP server** (section 2) exposes both through `stackdoctor mcp`.
 
@@ -137,6 +137,14 @@ variables, including secrets. Therefore:
 - Secret-key detection is case-insensitive.
 - Credentials in connection URLs are removed while host and port are kept.
 - Diagnostic outputs use **allowlisted fields** rather than raw configuration.
+- Empty values are not secrets and are kept (`""`), because an empty
+  password is a common misconfiguration.
+- **Equality labels.** Rules sometimes need to know whether two secrets are
+  equal (a client's database password and the server's). Discovery, the only
+  code that sees raw values, assigns each secret a per-project label before
+  redaction (`secret-1`, ...); equal values share a label. Only labels are
+  stored, never values or hashes, and the model rejects anything that is not a
+  label. They reveal which secrets are equal, and nothing else.
 - Automated tests assert that known fixture secrets never appear in any output.
 
 ## 7. Evidence requirements

@@ -32,6 +32,22 @@ planned for the M6 benchmarks, together with larger real-world projects.
 |---|---|---|---|---|
 | nginx-aspnet-mysql | SD101 | `ASPNETCORE_URLS=http://+:8000`: unknown host `+` | **False positive.** `ASPNETCORE_URLS` is where the ASP.NET server listens; `+` means all interfaces. | Fixed: variables that configure the service's own listen address (`ASPNETCORE_URLS`, and any variable with `BIND` or `LISTEN` in its name, now also for URLs) are skipped, and hosts that cannot be DNS names or IP addresses (`+`, `*`) are never treated as references. Regression tests in `tests/test_dependencies.py`. |
 
+### PostgreSQL rules (SD106-SD108)
+
+The PostgreSQL rules were added after the first review and checked against the
+same corpus. Three projects have a client of a PostgreSQL service; all three
+are configured correctly, and none produces a finding (true negatives):
+
+| Project | Client | User / database | Password labels (client, server) |
+|---|---|---|---|
+| gitea-postgres | `DB_HOST=db:5432` with `DB_USER`, `DB_PASSWD`, `DB_NAME` | match | `secret-1`, `secret-1` |
+| nextcloud-postgres | `POSTGRES_HOST=db` with `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | match | `secret-1`, `secret-1` |
+| react-rust-postgres | `PG_HOST=db` with `PG_USER`, `PG_PASSWORD`, `PG_DBNAME` | match (`postgres` defaults) | `secret-1`, `secret-1` |
+
+The other PostgreSQL services read their password from `POSTGRES_PASSWORD_FILE`
+or have no client in the project, so SD106 has nothing to compare and SD107
+does not apply.
+
 ## Other problems found
 
 - **Crash on non-ASCII output (fixed).** Generating this review on Windows

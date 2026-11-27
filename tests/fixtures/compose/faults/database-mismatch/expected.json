@@ -1,0 +1,23 @@
+{
+  "findings": [
+    {
+      "rule_id": "SD108",
+      "severity": "warning",
+      "service": "api",
+      "evidence": [
+        [
+          "services",
+          "api",
+          "environment",
+          "DATABASE_URL"
+        ],
+        [
+          "services",
+          "db",
+          "environment",
+          "POSTGRES_DB"
+        ]
+      ]
+    }
+  ]
+}

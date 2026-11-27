@@ -98,6 +98,8 @@ def format_value(value: Any) -> str:
     """Render an evidence value as text, the same way every time."""
     if value is None:
         return "(none)"
+    if value == "":
+        return '""'
     if isinstance(value, str):
         return value
     if isinstance(value, list) and all(isinstance(item, str) for item in value):
