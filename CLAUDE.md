@@ -123,13 +123,26 @@ as milestones complete).
 
 ## Working style
 
-- Inspect first, then present one plan for the whole task and wait for approval
-  before creating or modifying files.
-- After the plan is approved, implement all of it without stopping: commits,
-  the standard checks before each commit, pushing branches, and opening PRs.
-- Stop and ask only when the work must deviate from the approved plan or a new
-  security decision comes up. Otherwise, report at the end.
-- Never merge a PR without the user's explicit approval.
+- **Scope** is whatever the user asks for: one fix, several tasks, or several
+  milestones. Follow the user's instructions and order; do not assume a fixed
+  sequence of work.
+- **Plan once.** Inspect first, then present one plan that covers the entire
+  requested scope, including how the work splits into branches and PRs. Put
+  every open question and decision in that plan, so the user can answer them
+  all at once. Do not create or modify files before the plan is approved.
+- **Then execute without stopping.** After approval, do all of it: implement,
+  run the standard checks before each commit, push branches, and open PRs. At
+  the end, report a short summary per PR and the order to merge them.
+- **Stop and ask only for:**
+  1. a change from the approved plan;
+  2. a new security decision;
+  3. anything destructive or irreversible (deleting files or branches,
+     force-pushing, rewriting history);
+  4. merging any PR;
+  5. anything involving accounts, paid services, or credentials;
+  6. a check that cannot pass without weakening the rules in this file.
+- **If a step is blocked,** keep going with the parts that do not depend on it,
+  and report the blocker at the end.
 - Explain important configuration and decisions; the user is learning the setup.
 - Verify, don't recall: look up commit SHAs, license texts, and package versions
   with `git ls-remote`, `uv`, or official docs. Never write them from memory.
