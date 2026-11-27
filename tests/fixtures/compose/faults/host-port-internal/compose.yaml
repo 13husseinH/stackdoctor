@@ -1,0 +1,17 @@
+# Fault scenario SD103: api uses db's published host port (5433) instead of the
+# container port (5432). Test fixture only; never started.
+name: stackdoctor-fault-host-port-internal
+
+services:
+  api:
+    image: example/api:1.0
+    environment:
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_FAULT_PASSWORD_0503@db:5433/app
+
+  db:
+    image: postgres:17-alpine
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_FAULT_PASSWORD_0503

@@ -8,7 +8,17 @@ import typer
 
 from stackdoctor import __version__
 from stackdoctor.discovery import DEFAULT_TIMEOUT_SECONDS, DiscoveryError, discover
-from stackdoctor.models import ComposeProject, Dependency, PortMapping, Service
+from stackdoctor.evidence import format_path
+from stackdoctor.models import (
+    ComposeProject,
+    Dependency,
+    Finding,
+    PortMapping,
+    Service,
+    Severity,
+    ValidationReport,
+)
+from stackdoctor.validation import fails, validate_project
 
 app = typer.Typer(
     name="stackdoctor",
@@ -42,45 +52,85 @@ def main(
     """StackDoctor command-line interface."""
 
 
+# Exit codes shared by commands that analyze a project.
+EXIT_FINDINGS = 1  # validate: findings at or above --fail-on
+EXIT_DISCOVERY_FAILED = 3  # the project could not be discovered
+# (2 is Typer's exit code for invalid command-line usage.)
+
+ProjectPath = Annotated[Path, typer.Argument(help="Directory of the Compose project.")]
+ComposeFiles = Annotated[
+    list[Path] | None,
+    typer.Option(
+        "--file",
+        "-f",
+        metavar="FILE",
+        help="Compose file to use (repeatable). Defaults to Compose's own lookup.",
+    ),
+]
+JsonOutput = Annotated[bool, typer.Option("--json", help="Print the result as JSON.")]
+Timeout = Annotated[
+    float, typer.Option(min=1.0, help="Seconds to wait for `docker compose config`.")
+]
+
+
+def _discover_or_exit(path: Path, files: list[Path] | None, timeout: float) -> ComposeProject:
+    try:
+        return discover(path, files or (), timeout=timeout)
+    except DiscoveryError as error:
+        typer.echo(f"Error: {_printable(str(error))}", err=True)
+        raise typer.Exit(code=EXIT_DISCOVERY_FAILED) from None
+
+
 @app.command()
 def scan(
-    path: Annotated[
-        Path,
-        typer.Argument(help="Directory of the Compose project."),
-    ] = Path("."),
-    files: Annotated[
-        list[Path] | None,
-        typer.Option(
-            "--file",
-            "-f",
-            metavar="FILE",
-            help="Compose file to use (repeatable). Defaults to Compose's own lookup.",
-        ),
-    ] = None,
-    json_output: Annotated[
-        bool,
-        typer.Option("--json", help="Print the result as JSON."),
-    ] = False,
-    timeout: Annotated[
-        float,
-        typer.Option(min=1.0, help="Seconds to wait for `docker compose config`."),
-    ] = DEFAULT_TIMEOUT_SECONDS,
+    path: ProjectPath = Path("."),
+    files: ComposeFiles = None,
+    json_output: JsonOutput = False,
+    timeout: Timeout = DEFAULT_TIMEOUT_SECONDS,
 ) -> None:
     """Discover the services, ports, networks and dependencies of a Compose project.
 
     Read-only: runs `docker compose config` and never starts or changes
-    containers. Secrets in the configuration are redacted.
+    containers. Secrets in the configuration are redacted. Exits with 3 if the
+    project cannot be discovered.
     """
-    try:
-        project = discover(path, files or (), timeout=timeout)
-    except DiscoveryError as error:
-        typer.echo(f"Error: {_printable(str(error))}", err=True)
-        raise typer.Exit(code=1) from None
+    project = _discover_or_exit(path, files, timeout)
 
     if json_output:
         typer.echo(project.model_dump_json(indent=2))
     else:
         typer.echo(format_project(project))
+
+
+@app.command()
+def validate(
+    path: ProjectPath = Path("."),
+    files: ComposeFiles = None,
+    json_output: JsonOutput = False,
+    timeout: Timeout = DEFAULT_TIMEOUT_SECONDS,
+    fail_on: Annotated[
+        Severity,
+        typer.Option(
+            "--fail-on",
+            case_sensitive=False,
+            help="Lowest severity that makes the command exit with 1.",
+        ),
+    ] = Severity.ERROR,
+) -> None:
+    """Check a Compose project's configuration for integration problems.
+
+    Read-only and deterministic: no containers are started and no AI is used.
+    Exit codes: 0 no findings at or above --fail-on, 1 such findings,
+    2 invalid usage, 3 the project could not be discovered.
+    """
+    report = validate_project(_discover_or_exit(path, files, timeout))
+
+    if json_output:
+        typer.echo(report.model_dump_json(indent=2))
+    else:
+        typer.echo(format_report(report))
+    if fails(report, fail_on):
+        raise typer.Exit(code=EXIT_FINDINGS)
 
 
 @app.command("mcp")
@@ -136,6 +186,33 @@ def format_project(project: ComposeProject) -> str:
             lines.append(f"  {network.name}{suffix}")
     lines += ["", *format_dependencies(project.dependencies)]
     return "\n".join(_printable(line) for line in lines)
+
+
+def format_report(report: ValidationReport) -> str:
+    """Render a validation report as plain, human-readable text."""
+    errors = f"{report.error_count} error{'' if report.error_count == 1 else 's'}"
+    warnings = f"{report.warning_count} warning{'' if report.warning_count == 1 else 's'}"
+    lines = [f"Project: {report.project}"]
+    if report.findings:
+        lines.append(f"Findings: {errors}, {warnings}")
+        for finding in report.findings:
+            lines += ["", *_format_finding(finding)]
+    else:
+        lines.append("No problems found.")
+    lines += ["", *format_dependencies(report.dependencies)]
+    return "\n".join(_printable(line) for line in lines)
+
+
+def _format_finding(finding: Finding) -> list[str]:
+    service = f"  {finding.service}" if finding.service else ""
+    lines = [
+        f"{finding.severity.value:<8}{finding.rule_id}{service}  {finding.title}",
+        f"  {finding.message}",
+    ]
+    if finding.hint:
+        lines.append(f"  hint: {finding.hint}")
+    lines += [f"  evidence: {format_path(ref.path)} = {ref.excerpt}" for ref in finding.evidence]
+    return lines
 
 
 def format_dependencies(dependencies: Sequence[Dependency]) -> list[str]:

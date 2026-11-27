@@ -1,0 +1,23 @@
+{
+  "findings": [
+    {
+      "rule_id": "SD103",
+      "severity": "error",
+      "service": "api",
+      "evidence": [
+        [
+          "services",
+          "api",
+          "environment",
+          "DATABASE_URL"
+        ],
+        [
+          "services",
+          "db",
+          "ports",
+          0
+        ]
+      ]
+    }
+  ]
+}

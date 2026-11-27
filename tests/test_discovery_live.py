@@ -1,32 +1,56 @@
 """Live discovery against a real `docker compose` (opt in with --run-docker).
 
-These tests detect drift between the captured fixture and what the installed
-Compose version actually produces. They need only the Docker CLI with the
-Compose plugin; `docker compose config` does not start containers.
+For every Compose fixture (the `basic` project and each fault scenario), these
+tests check that the installed Compose version still produces the captured
+`config.json` (fixture drift), that validating the live result yields the
+fixture's `expected.json` findings, and that no fixture secret leaks. They need
+only the Docker CLI with the Compose plugin; `docker compose config` does not
+start containers.
 """
 
 import json
+import re
 from pathlib import Path
 
 import pytest
 
 from stackdoctor.discovery import discover, parse_compose_config
+from stackdoctor.validation import validate_project
 
 pytestmark = pytest.mark.docker
 
+FIXTURES_ROOT = Path(__file__).parent / "fixtures" / "compose"
+FIXTURE_DIRS = sorted(path.parent for path in FIXTURES_ROOT.rglob("compose.yaml"))
+SENTINEL = re.compile(r"SD_FAKE_SENTINEL_\w+")
 
-def test_live_discovery_matches_captured_fixture(basic_compose_dir: Path) -> None:
-    captured = json.loads((basic_compose_dir / "config.json").read_text(encoding="utf-8"))
 
-    live = discover(basic_compose_dir)
+@pytest.mark.parametrize("compose_dir", FIXTURE_DIRS, ids=lambda p: p.name)
+def test_live_discovery_matches_captured_fixture(compose_dir: Path) -> None:
+    captured = json.loads((compose_dir / "config.json").read_text(encoding="utf-8"))
+
+    live = discover(compose_dir)
 
     assert live == parse_compose_config(captured)
 
 
-def test_live_discovery_redacts_fixture_secrets(
-    basic_compose_dir: Path, basic_fixture_secrets: tuple[str, ...]
-) -> None:
-    dumped = discover(basic_compose_dir).model_dump_json()
+@pytest.mark.parametrize("compose_dir", FIXTURE_DIRS, ids=lambda p: p.name)
+def test_live_validation_matches_expected_findings(compose_dir: Path) -> None:
+    expected = json.loads((compose_dir / "expected.json").read_text(encoding="utf-8"))
 
-    for secret in basic_fixture_secrets:
+    report = validate_project(discover(compose_dir))
+
+    assert [(f.rule_id, f.service) for f in report.findings] == [
+        (f["rule_id"], f["service"]) for f in expected["findings"]
+    ]
+
+
+@pytest.mark.parametrize("compose_dir", FIXTURE_DIRS, ids=lambda p: p.name)
+def test_live_results_contain_no_fixture_secrets(compose_dir: Path) -> None:
+    secrets = set(SENTINEL.findall((compose_dir / "compose.yaml").read_text(encoding="utf-8")))
+    assert secrets, "every fixture should carry sentinel secrets"
+
+    project = discover(compose_dir)
+    dumped = project.model_dump_json() + validate_project(project).model_dump_json()
+
+    for secret in secrets:
         assert secret not in dumped

@@ -1,0 +1,23 @@
+# Fault scenario SD102: api refers to db, but they share no network.
+# Test fixture only; never started. Credentials are fake SD_FAKE_SENTINEL_ values.
+name: stackdoctor-fault-no-shared-network
+
+services:
+  api:
+    image: example/api:1.0
+    environment:
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_FAULT_PASSWORD_0502@db:5432/app
+    networks:
+      - frontend
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_FAULT_PASSWORD_0502
+    networks:
+      - backend
+
+networks:
+  frontend:
+  backend:

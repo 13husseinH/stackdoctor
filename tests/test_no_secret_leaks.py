@@ -1,10 +1,11 @@
-"""End-to-end check: fixture secrets never appear in any `scan` output.
+"""End-to-end check: fixture secrets never appear in any `scan` or `validate` output.
 
 Covers normal output, JSON output and every error path, on both stdout and
 stderr. New output paths should be added here.
 """
 
 import json
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -12,8 +13,10 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from stackdoctor import cli
+from stackdoctor import cli, rules
 from stackdoctor.discovery import RunResult, discover
+from stackdoctor.evidence import make_evidence
+from stackdoctor.models import ComposeProject, Finding, Severity
 
 runner = CliRunner(env={"TERM": "dumb", "NO_COLOR": "1"})
 
@@ -44,8 +47,26 @@ def invalid_values_output(compose_dir: Path) -> str:
 CASES = ["text", "json", "config-error", "invalid-json", "invalid-values"]
 
 
+def cite_every_environment_value(project: ComposeProject) -> list[Finding]:
+    """Test-only rule: every environment value appears as an evidence excerpt."""
+    return [
+        Finding(
+            rule_id="TEST001",
+            severity=Severity.WARNING,
+            title=f"{service.name} {key}",
+            message=f"{key} is set",
+            service=service.name,
+            evidence=(make_evidence(project, "services", service.name, "environment", key),),
+        )
+        for service in project.services
+        for key in service.environment
+    ]
+
+
+@pytest.mark.parametrize("command", ["scan", "validate"])
 @pytest.mark.parametrize("case", CASES)
-def test_scan_never_outputs_fixture_secrets(
+def test_commands_never_output_fixture_secrets(
+    command: str,
     case: str,
     monkeypatch: pytest.MonkeyPatch,
     basic_compose_dir: Path,
@@ -54,6 +75,7 @@ def test_scan_never_outputs_fixture_secrets(
     secrets = basic_fixture_secrets
     # Secrets from the process environment must not leak through stderr either.
     monkeypatch.setenv("STACKDOCTOR_TEST_SECRET", secrets[-1])
+    monkeypatch.setattr(rules, "ALL_RULES", (cite_every_environment_value,))
 
     stdout = fixture_text(basic_compose_dir)
     result_for_case = {
@@ -73,13 +95,46 @@ def test_scan_never_outputs_fixture_secrets(
         return discover(project_dir, compose_files, runner=fake_runner, timeout=timeout)
 
     monkeypatch.setattr(cli, "discover", fake_discover)
-    args = ["scan", str(basic_compose_dir)] + (["--json"] if case == "json" else [])
+    args = [command, str(basic_compose_dir)] + (["--json"] if case == "json" else [])
 
     result = runner.invoke(cli.app, args)
 
     # Every case must produce output, so the assertions below are meaningful.
     assert result.stdout or result.stderr
-    assert result.exit_code == (0 if case in ("text", "json") else 1)
+    assert result.exit_code == (0 if case in ("text", "json") else 3)
     for secret in secrets:
         assert secret not in result.stdout, f"{case}: leaked on stdout"
         assert secret not in result.stderr, f"{case}: leaked on stderr"
+
+
+FIXTURES_ROOT = Path(__file__).parent / "fixtures" / "compose"
+FIXTURE_DIRS = sorted(path.parent for path in FIXTURES_ROOT.rglob("config.json"))
+SENTINEL = re.compile(r"SD_FAKE_SENTINEL_\w+")
+
+
+@pytest.mark.parametrize("output", [[], ["--json"]], ids=["text", "json"])
+@pytest.mark.parametrize("command", ["scan", "validate"])
+@pytest.mark.parametrize("compose_dir", FIXTURE_DIRS, ids=lambda p: p.name)
+def test_real_rules_never_output_fixture_secrets(
+    compose_dir: Path, command: str, output: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stdout = fixture_text(compose_dir)
+    secrets = set(SENTINEL.findall(stdout))
+    assert secrets, "every fixture should carry sentinel secrets"
+
+    def fake_runner(args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+        return RunResult(0, stdout, "")
+
+    def fake_discover(
+        project_dir: Path | str, compose_files: Sequence[Path | str] = (), *, timeout: float
+    ) -> Any:
+        return discover(project_dir, compose_files, runner=fake_runner, timeout=timeout)
+
+    monkeypatch.setattr(cli, "discover", fake_discover)
+
+    result = runner.invoke(cli.app, [command, str(compose_dir), *output])
+
+    assert result.stdout
+    for secret in secrets:
+        assert secret not in result.stdout
+        assert secret not in result.stderr

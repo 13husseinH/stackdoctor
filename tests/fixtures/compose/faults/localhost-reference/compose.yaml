@@ -1,0 +1,15 @@
+# Fault scenario SD104: api connects to "localhost", which inside its container
+# is api itself, not db. Test fixture only; never started.
+name: stackdoctor-fault-localhost-reference
+
+services:
+  api:
+    image: example/api:1.0
+    environment:
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_FAULT_PASSWORD_0504@localhost:5432/app
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_FAULT_PASSWORD_0504

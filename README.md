@@ -23,9 +23,10 @@
 
 > [!WARNING]
 > StackDoctor is in **pre-alpha**. Today it can discover a Docker Compose
-> project with secrets redacted, from the CLI (`stackdoctor scan`) or from an
-> MCP client (`stackdoctor mcp`). Everything else on this page is planned and
-> is labeled as such.
+> project and its dependencies with secrets redacted (`stackdoctor scan`), and
+> check its configuration for integration faults (`stackdoctor validate`),
+> from the CLI or from an MCP client (`stackdoctor mcp`). Everything else on
+> this page is planned and is labeled as such.
 
 ## Why StackDoctor
 
@@ -70,14 +71,15 @@ Design details are in [docs/architecture.md](docs/architecture.md).
 
 | Implemented | Planned |
 |---|---|
-| CLI: `--help`, `--version`, `python -m stackdoctor` | Dependency mapping and configuration validation |
-| Docker Compose service discovery (`stackdoctor scan`) | Live connectivity and PostgreSQL diagnostics |
-| Secret redaction in the core engine | Independent, model-agnostic AI investigation agent |
+| CLI: `--help`, `--version`, `python -m stackdoctor` | Live connectivity and PostgreSQL diagnostics |
+| Docker Compose service discovery (`stackdoctor scan`) | Independent, model-agnostic AI investigation agent |
+| Secret redaction in the core engine | Isolated fault injection and GitHub Actions deployment validation |
+| Dependency mapping (declared and inferred) | |
+| Configuration validation with evidence-backed findings (`stackdoctor validate`) | |
+| Five fault scenarios ([catalog](docs/fault-scenarios.md)) | |
 | MCP server for external AI agents (`stackdoctor mcp`) | |
-| CI on Linux and Windows, Python 3.12 and 3.13 | |
+| CI on Linux and Windows, Python 3.12 and 3.13, plus live Docker tests | |
 | Strict typing, linting, tests, and secret scanning hooks | |
-| | Structured, evidence-backed reports |
-| | Isolated fault injection and GitHub Actions deployment validation |
 
 ## Usage
 
@@ -105,17 +107,63 @@ stackdoctor scan --json                   # machine-readable output
 Secrets are redacted before anything is printed: values of sensitive variables
 (passwords, tokens, keys) become `[REDACTED]`, and passwords in connection URLs
 are removed while the host and port are kept. Healthcheck commands are not
-shown at all, because they can contain inline credentials. On failure, `scan`
-prints a redacted error to stderr and exits with code 1.
+shown at all, because they can contain inline credentials. If the project
+cannot be discovered, `scan` prints a redacted error to stderr and exits with
+code 3.
+
+### Validating a project
+
+`stackdoctor validate` checks the same discovered configuration for
+integration problems that Compose itself accepts but that break at runtime. It
+is deterministic and read-only, and it needs no AI API key.
+
+```bash
+stackdoctor validate                      # project in the current directory
+stackdoctor validate path/to/project --json
+stackdoctor validate --fail-on warning    # also fail on warnings (for CI)
+```
+
+Each finding has a rule ID, a severity (`error` or `warning`), a message, an
+optional hint, and **evidence**: the path into the discovered configuration it
+is based on, with the redacted value found there. The report also includes the
+dependency map.
+
+| Rule | Finds | Severity |
+|---|---|---|
+| SD101 | A connection URL or `*_HOST` naming a host no service answers to (with a "did you mean" hint) | error |
+| SD102 | A service referring to another one it shares no network with | error |
+| SD103 | A published host port used between containers (or PostgreSQL on an undeclared port) | error (warning) |
+| SD104 | `localhost` used to reach another service | warning |
+| SD105 | `condition: service_healthy` on a service without a healthcheck | warning |
+
+Every rule targets a configuration that `docker compose config` accepts but
+that fails at runtime. See [`docs/fault-scenarios.md`](docs/fault-scenarios.md)
+for each scenario, its runtime symptom, and the limits of its detection.
+
+```text
+error   SD103  api  db:5433 is a host port
+  DATABASE_URL connects to db:5433, but 5433 is the port db publishes on the host. Other containers reach db directly on its container port, 5432.
+  hint: Use db:5432.
+  evidence: services.api.environment.DATABASE_URL = postgres://app:[REDACTED]@db:5433/app
+  evidence: services.db.ports[0] = {"host_ip": null, "protocol": "tcp", "published": "5433", "target": 5432}
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | No findings at or above `--fail-on` (default: `error`) |
+| 1 | Findings at or above `--fail-on` |
+| 2 | Invalid command-line usage |
+| 3 | The project could not be discovered (`scan` uses the same code) |
 
 ### Connecting an MCP client
 
 `stackdoctor mcp` runs an [MCP](https://modelcontextprotocol.io) server over
-stdio. It offers one read-only tool, `discover_compose_project`, which returns
-the same redacted result as `stackdoctor scan --json`. Agents such as Claude or
-HolmesGPT can call it.
+stdio. It offers two read-only tools: `discover_compose_project`, which returns
+the same redacted result as `stackdoctor scan --json`, and
+`validate_compose_project`, which returns the same report as
+`stackdoctor validate --json`. Agents such as Claude or HolmesGPT can call them.
 
-The tool only reaches projects inside the allowed roots. Paths are resolved,
+The tools only reach projects inside the allowed roots. Paths are resolved,
 including `..` and symlinks, before they are checked. Desktop clients start
 servers from an unpredictable working directory, so always pass `--root`
 explicitly. For example, in Claude Desktop's `claude_desktop_config.json`:
@@ -151,11 +199,9 @@ to the server entry; Docker uses that variable to find
 > **Planned, not yet implemented.** The interface may change.
 
 ```bash
-stackdoctor validate                     # check configuration and connectivity
+stackdoctor validate                     # M3: also check live connectivity
 stackdoctor diagnose --provider openai   # AI-assisted root cause analysis
 ```
-
-`validate` is designed to work without any AI API key.
 
 <!-- Demo GIF goes here once M1 works (for example recorded with charmbracelet/vhs). -->
 
@@ -163,7 +209,7 @@ stackdoctor diagnose --provider openai   # AI-assisted root cause analysis
 
 - [x] **M0**: Project infrastructure and development setup
 - [x] **M1**: Docker Compose discovery, secret redaction, and minimal MCP server
-- [ ] **M2**: Dependency mapping, configuration validation, and first fault scenarios
+- [x] **M2**: Dependency mapping, configuration validation, and first fault scenarios
 - [ ] **M3**: Live connectivity, PostgreSQL diagnostics, and structured evidence
 - [ ] **M4**: Independent agentic AI engine and comparison against HolmesGPT
 - [ ] **M5**: Multiple LLM providers and agent reliability improvements

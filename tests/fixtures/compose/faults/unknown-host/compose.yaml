@@ -1,0 +1,18 @@
+# Fault scenario SD101: a connection URL names a host no service answers to.
+# Test fixture only; never started. Credentials are fake SD_FAKE_SENTINEL_ values.
+name: stackdoctor-fault-unknown-host
+
+services:
+  api:
+    image: example/api:1.0
+    environment:
+      # Typo: the service is called "postgres".
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_FAULT_PASSWORD_0501@postgress:5432/app
+    depends_on:
+      - postgres
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_FAULT_PASSWORD_0501

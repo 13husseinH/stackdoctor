@@ -1,0 +1,40 @@
+{
+  "name": "stackdoctor-fault-unknown-host",
+  "networks": {
+    "default": {
+      "name": "stackdoctor-fault-unknown-host_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "api": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "DATABASE_URL": "postgres://app:SD_FAKE_SENTINEL_FAULT_PASSWORD_0501@postgress:5432/app"
+      },
+      "image": "example/api:1.0",
+      "networks": {
+        "default": null
+      },
+      "depends_on": {
+        "postgres": {
+          "condition": "service_started",
+          "required": true
+        }
+      }
+    },
+    "postgres": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_PASSWORD": "SD_FAKE_SENTINEL_FAULT_PASSWORD_0501",
+        "POSTGRES_USER": "app"
+      },
+      "image": "postgres:17-alpine",
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}

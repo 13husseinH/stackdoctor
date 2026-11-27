@@ -1,0 +1,23 @@
+{
+  "findings": [
+    {
+      "rule_id": "SD105",
+      "severity": "warning",
+      "service": "api",
+      "evidence": [
+        [
+          "services",
+          "api",
+          "depends_on",
+          "db",
+          "condition"
+        ],
+        [
+          "services",
+          "db",
+          "healthcheck"
+        ]
+      ]
+    }
+  ]
+}
