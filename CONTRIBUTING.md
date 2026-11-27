@@ -57,6 +57,29 @@ Do not weaken strict typing, add blanket `# type: ignore`, or skip tests to get
 a green build. If a targeted ignore is genuinely needed, scope it to one error
 code and explain why in a comment.
 
+### Live Docker tests
+
+Tests marked `docker` run the real `docker compose config` against the
+fixture in `tests/fixtures/compose/basic/`. They check that the output of the
+installed Compose version still matches the captured `config.json`. They need
+the Docker CLI with the Compose v2 plugin and do not start any containers.
+
+They are skipped by default. Opt in with `--run-docker`:
+
+```bash
+uv run pytest --run-docker              # all tests, including live ones
+uv run pytest --run-docker -m docker    # only the live tests
+```
+
+If Docker or the Compose plugin is missing, they are skipped even with
+`--run-docker`, and `-ra` prints the reason. In CI they run in the separate
+Ubuntu-only `Docker integration` workflow, which is not part of `ci-success`
+yet.
+
+If a live test fails because the Compose output changed (for example after a
+Docker upgrade), recapture the fixture as described in
+`tests/fixtures/compose/basic/README.md` and review the diff before committing.
+
 **Windows note:** if Windows Smart App Control or another application-control
 policy blocks `.venv\Scripts\mypy.exe`, run `uv run python -m mypy` instead.
 It runs the same type checker.
@@ -113,7 +136,9 @@ chore: update development tooling
 2. Push your branch and open a PR into `main`. The PR template asks for a
    summary, related issue, testing performed, security considerations, and
    documentation changes.
-3. CI must pass. The `ci-success` check summarizes all CI jobs.
+3. CI must pass. The `ci-success` check summarizes all CI jobs. The
+   `Docker integration` workflow also runs; it is not a required check yet, but
+   a failure there should be investigated before merging.
 4. Keep PRs focused. Unrelated changes belong in separate PRs.
 
 ## Security

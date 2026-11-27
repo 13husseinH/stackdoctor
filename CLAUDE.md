@@ -91,7 +91,9 @@ suppress errors to get a green build. Explain any targeted ignore.
 CI (`.github/workflows/ci.yml`): quality job on Ubuntu/3.12, test matrix on
 Ubuntu+Windows × 3.12+3.13, and a stable `ci-success` gate. Actions are pinned
 to full commit SHAs. CI must not need Docker, external services, or API keys.
-Live Docker integration tests will go in a separate Ubuntu-only workflow.
+Live Docker tests (`docker` marker, `--run-docker`) run in the separate
+Ubuntu-only `.github/workflows/docker-integration.yml`, which is not part of
+`ci-success`.
 
 ## Git workflow
 
@@ -119,7 +121,7 @@ Live Docker integration tests will go in a separate Ubuntu-only workflow.
 | M6 | Diagnostic accuracy, evidence quality, latency, and cost benchmarking |
 | M7 | GitHub Actions deployment validation integration, documentation, and public v1.0 release |
 
-M7 completes the core project. **Current milestone: M0 → M1** (update this line
+M7 completes the core project. **Current milestone: M1 complete → M2** (update this line
 as milestones complete).
 
 ## Working style
