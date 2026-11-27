@@ -29,4 +29,4 @@
 
 ## Documentation changes
 
-<!-- README, docs/, CONTRIBUTING, SECURITY, CLAUDE.md. Write "None" if not needed. -->
+<!-- README, docs/, CONTRIBUTING, SECURITY, AGENTS.md. Write "None" if not needed. -->
