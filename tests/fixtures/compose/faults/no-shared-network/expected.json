@@ -1,0 +1,27 @@
+{
+  "findings": [
+    {
+      "rule_id": "SD102",
+      "severity": "error",
+      "service": "api",
+      "evidence": [
+        [
+          "services",
+          "api",
+          "environment",
+          "DATABASE_URL"
+        ],
+        [
+          "services",
+          "api",
+          "networks"
+        ],
+        [
+          "services",
+          "db",
+          "networks"
+        ]
+      ]
+    }
+  ]
+}

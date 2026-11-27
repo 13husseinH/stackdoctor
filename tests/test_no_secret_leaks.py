@@ -5,6 +5,7 @@ stderr. New output paths should be added here.
 """
 
 import json
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -104,3 +105,36 @@ def test_commands_never_output_fixture_secrets(
     for secret in secrets:
         assert secret not in result.stdout, f"{case}: leaked on stdout"
         assert secret not in result.stderr, f"{case}: leaked on stderr"
+
+
+FIXTURES_ROOT = Path(__file__).parent / "fixtures" / "compose"
+FIXTURE_DIRS = sorted(path.parent for path in FIXTURES_ROOT.rglob("config.json"))
+SENTINEL = re.compile(r"SD_FAKE_SENTINEL_\w+")
+
+
+@pytest.mark.parametrize("output", [[], ["--json"]], ids=["text", "json"])
+@pytest.mark.parametrize("command", ["scan", "validate"])
+@pytest.mark.parametrize("compose_dir", FIXTURE_DIRS, ids=lambda p: p.name)
+def test_real_rules_never_output_fixture_secrets(
+    compose_dir: Path, command: str, output: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stdout = fixture_text(compose_dir)
+    secrets = set(SENTINEL.findall(stdout))
+    assert secrets, "every fixture should carry sentinel secrets"
+
+    def fake_runner(args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+        return RunResult(0, stdout, "")
+
+    def fake_discover(
+        project_dir: Path | str, compose_files: Sequence[Path | str] = (), *, timeout: float
+    ) -> Any:
+        return discover(project_dir, compose_files, runner=fake_runner, timeout=timeout)
+
+    monkeypatch.setattr(cli, "discover", fake_discover)
+
+    result = runner.invoke(cli.app, [command, str(compose_dir), *output])
+
+    assert result.stdout
+    for secret in secrets:
+        assert secret not in result.stdout
+        assert secret not in result.stderr

@@ -59,10 +59,12 @@ code and explain why in a comment.
 
 ### Live Docker tests
 
-Tests marked `docker` run the real `docker compose config` against the
-fixture in `tests/fixtures/compose/basic/`. They check that the output of the
-installed Compose version still matches the captured `config.json`. They need
-the Docker CLI with the Compose v2 plugin and do not start any containers.
+Tests marked `docker` run the real `docker compose config` against every
+fixture in `tests/fixtures/compose/`: `basic/` and each fault scenario in
+`faults/`. They check that the installed Compose version still produces the
+captured `config.json`, and that validation yields the fixture's
+`expected.json`. They need the Docker CLI with the Compose v2 plugin and do not
+start any containers.
 
 They are skipped by default. Opt in with `--run-docker`:
 
@@ -78,7 +80,33 @@ yet.
 
 If a live test fails because the Compose output changed (for example after a
 Docker upgrade), recapture the fixture as described in
-`tests/fixtures/compose/basic/README.md` and review the diff before committing.
+`tests/fixtures/compose/basic/README.md` (or `faults/README.md`) and review
+the diff before committing.
+
+### Adding a validation rule and fault scenario
+
+Rules live in `src/stackdoctor/rules.py`. Each rule is a plain function from a
+redacted `ComposeProject` to findings, registered in `ALL_RULES`.
+
+1. **Start from a real failure.** Pick a configuration that
+   `docker compose config` accepts but that breaks at runtime. If Compose
+   already rejects it, a rule adds nothing.
+2. **Add a fixture** in `tests/fixtures/compose/faults/<name>/`: `compose.yaml`
+   (explicit `name:`, fake `SD_FAKE_SENTINEL_` credentials, no host paths), the
+   captured `config.json`, and `expected.json` with exactly the expected
+   findings. See `faults/README.md`.
+3. **Write the rule.** Give it the next free `SD1xx` ID. Cite evidence only
+   with `make_evidence(project, "services", <name>, ...)`, which fails if the
+   path does not exist. Never build messages from anything but the redacted
+   model.
+4. **Be conservative.** Use `warning` when the configuration cannot prove the
+   problem (for example, an image may define its own healthcheck), and report
+   nothing when the needed information is not there.
+5. **Test the edges** in `tests/test_rules.py`, especially the cases that
+   must *not* fire. Every fixture, including `basic`, must produce exactly its
+   `expected.json`.
+6. **Document it** in `docs/fault-scenarios.md` and the rule table in the
+   README.
 
 **Windows note:** if Windows Smart App Control or another application-control
 policy blocks `.venv\Scripts\mypy.exe`, run `uv run python -m mypy` instead.

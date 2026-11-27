@@ -1,0 +1,18 @@
+# Fault scenario SD105: api waits for db to be healthy, but db has no
+# healthcheck. Test fixture only; never started.
+name: stackdoctor-fault-healthy-without-healthcheck
+
+services:
+  api:
+    image: example/api:1.0
+    environment:
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_FAULT_PASSWORD_0505@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_FAULT_PASSWORD_0505

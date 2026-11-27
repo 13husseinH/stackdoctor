@@ -1,12 +1,18 @@
 # StackDoctor Architecture
 
 This document records the architectural decisions StackDoctor is built on.
-As of M1, Compose discovery and secret redaction (sections 1 and 6) back
-`stackdoctor scan`, and the MCP server (section 2) exposes the same discovery
-to MCP clients through `stackdoctor mcp`. Unit tests run without Docker; live
-tests against a real `docker compose` run in a separate Ubuntu-only workflow
-(`.github/workflows/docker-integration.yml`). Everything else below describes
-the intended design.
+As of M2, the following exist:
+
+- **Compose discovery and secret redaction** (sections 1 and 6) back
+  `stackdoctor scan`.
+- **Dependency mapping and configuration validation** (sections 1 and 7) back
+  `stackdoctor validate`, with five fault scenarios (see
+  [`fault-scenarios.md`](fault-scenarios.md)).
+- **The MCP server** (section 2) exposes both through `stackdoctor mcp`.
+
+Unit tests run without Docker. Live tests against a real `docker compose` run
+in a separate Ubuntu-only workflow (`.github/workflows/docker-integration.yml`).
+Everything else below describes the intended design.
 
 ## Overview
 

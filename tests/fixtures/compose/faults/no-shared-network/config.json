@@ -1,0 +1,38 @@
+{
+  "name": "stackdoctor-fault-no-shared-network",
+  "networks": {
+    "backend": {
+      "name": "stackdoctor-fault-no-shared-network_backend",
+      "ipam": {}
+    },
+    "frontend": {
+      "name": "stackdoctor-fault-no-shared-network_frontend",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "api": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "DATABASE_URL": "postgres://app:SD_FAKE_SENTINEL_FAULT_PASSWORD_0502@db:5432/app"
+      },
+      "image": "example/api:1.0",
+      "networks": {
+        "frontend": null
+      }
+    },
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_PASSWORD": "SD_FAKE_SENTINEL_FAULT_PASSWORD_0502",
+        "POSTGRES_USER": "app"
+      },
+      "image": "postgres:17-alpine",
+      "networks": {
+        "backend": null
+      }
+    }
+  }
+}
