@@ -4,7 +4,7 @@ Built on `MCPServer`, the high-level server bundled with the official `mcp`
 SDK (it was called FastMCP before SDK v2). Any MCP-capable agent, such as
 HolmesGPT or Claude, can call the same deterministic engine the CLI uses.
 
-This layer adds no discovery logic. It only:
+This layer adds no discovery or validation logic. It only:
 
 - restricts which directories and Compose files a client may name, because the
   caller is an agent, not the person who started the server;
@@ -36,7 +36,8 @@ from stackdoctor.discovery import (
     discover,
     subprocess_runner,
 )
-from stackdoctor.models import ComposeProject
+from stackdoctor.models import ComposeProject, ValidationReport
+from stackdoctor.validation import validate_project
 
 OUTSIDE_ROOTS = "Project directory is outside the allowed roots."
 COMPOSE_FILE_OUTSIDE_ROOTS = "Compose file is outside the allowed roots."
@@ -104,32 +105,15 @@ def create_server(
         version=__version__,
         instructions=SERVER_INSTRUCTIONS,
     )
-
-    @server.tool(
-        annotations=ToolAnnotations(
-            read_only_hint=True,
-            destructive_hint=False,
-            idempotent_hint=True,
-            open_world_hint=False,
-        ),
+    read_only = ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
     )
-    def discover_compose_project(
-        project_dir: str,
-        compose_files: list[str] | None = None,
-    ) -> ComposeProject:
-        """Discover a Docker Compose project: services, images, ports, networks,
-        dependencies, healthcheck timing and environment variables.
 
-        Read-only: runs `docker compose config` and never starts or changes
-        containers. Secret values are redacted.
-
-        Args:
-            project_dir: Project directory, absolute or relative to the server's
-                first allowed root. Must be inside an allowed root.
-            compose_files: Optional Compose files, absolute or relative to
-                project_dir. Each must be inside an allowed root. When omitted,
-                Compose uses its default file lookup.
-        """
+    def discover_within_roots(project_dir: str, compose_files: list[str] | None) -> ComposeProject:
+        # Shared by every tool, so all of them enforce the same path rules.
         try:
             directory = _resolve_within_roots(project_dir, resolved_roots, base=resolved_roots[0])
         except _OutsideRootsError:
@@ -150,5 +134,45 @@ def create_server(
             return discover(directory, files, runner=runner, timeout=timeout)
         except DiscoveryError as error:
             raise ToolError(str(error)) from None
+
+    @server.tool(annotations=read_only)
+    def discover_compose_project(
+        project_dir: str,
+        compose_files: list[str] | None = None,
+    ) -> ComposeProject:
+        """Discover a Docker Compose project: services, images, ports, networks,
+        dependencies, healthcheck timing and environment variables.
+
+        Read-only: runs `docker compose config` and never starts or changes
+        containers. Secret values are redacted.
+
+        Args:
+            project_dir: Project directory, absolute or relative to the server's
+                first allowed root. Must be inside an allowed root.
+            compose_files: Optional Compose files, absolute or relative to
+                project_dir. Each must be inside an allowed root. When omitted,
+                Compose uses its default file lookup.
+        """
+        return discover_within_roots(project_dir, compose_files)
+
+    @server.tool(annotations=read_only)
+    def validate_compose_project(
+        project_dir: str,
+        compose_files: list[str] | None = None,
+    ) -> ValidationReport:
+        """Check a Docker Compose project's configuration for integration problems
+        (for example a connection URL naming a host that no service answers to).
+
+        Returns the dependency map and findings. Every finding cites evidence:
+        a path into the discovered configuration and the redacted value there.
+        Read-only and deterministic; secret values are redacted.
+
+        Args:
+            project_dir: Project directory, absolute or relative to the server's
+                first allowed root. Must be inside an allowed root.
+            compose_files: Optional Compose files, absolute or relative to
+                project_dir. Each must be inside an allowed root.
+        """
+        return validate_project(discover_within_roots(project_dir, compose_files))
 
     return server

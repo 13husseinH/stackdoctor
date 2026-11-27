@@ -13,8 +13,9 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent
 from typer.testing import CliRunner
 
-from stackdoctor import cli, mcp_server
+from stackdoctor import cli, mcp_server, rules
 from stackdoctor.discovery import RunResult, parse_compose_config
+from stackdoctor.evidence import make_evidence
 from stackdoctor.mcp_server import (
     COMPOSE_FILE_OUTSIDE_ROOTS,
     INVALID_PATH,
@@ -22,8 +23,11 @@ from stackdoctor.mcp_server import (
     OUTSIDE_ROOTS,
     create_server,
 )
+from stackdoctor.models import ComposeProject, Finding, Severity
+from stackdoctor.validation import validate_project
 
 TOOL = "discover_compose_project"
+VALIDATE_TOOL = "validate_compose_project"
 SENTINEL = "SD_FAKE_SENTINEL_MCP_0301"
 
 
@@ -40,13 +44,13 @@ class FakeRunner:
         return self.result
 
 
-async def _call(server: MCPServer, arguments: dict[str, Any]) -> CallToolResult:
+async def _call(server: MCPServer, arguments: dict[str, Any], tool: str) -> CallToolResult:
     async with Client(server) as client:
-        return await client.call_tool(TOOL, arguments)
+        return await client.call_tool(tool, arguments)
 
 
-def call_tool(server: MCPServer, arguments: dict[str, Any]) -> CallToolResult:
-    return asyncio.run(_call(server, arguments))
+def call_tool(server: MCPServer, arguments: dict[str, Any], tool: str = TOOL) -> CallToolResult:
+    return asyncio.run(_call(server, arguments, tool))
 
 
 def error_text(result: CallToolResult) -> str:
@@ -79,23 +83,24 @@ def outside(tmp_path: Path) -> Path:
 # --- Tool definition -----------------------------------------------------------
 
 
-def test_tool_is_listed_as_read_only() -> None:
+def test_tools_are_listed_as_read_only() -> None:
     async def list_tools() -> Any:
         async with Client(create_server([Path.cwd()])) as client:
             return await client.list_tools()
 
-    (tool,) = asyncio.run(list_tools()).tools
+    tools = asyncio.run(list_tools()).tools
 
-    assert tool.name == TOOL
-    assert tool.annotations is not None
-    assert tool.annotations.read_only_hint is True
-    assert tool.annotations.destructive_hint is False
-    assert tool.annotations.idempotent_hint is True
-    assert tool.annotations.open_world_hint is False
-    # The client may choose paths but not the timeout.
-    assert set(tool.input_schema["properties"]) == {"project_dir", "compose_files"}
-    assert tool.input_schema["required"] == ["project_dir"]
-    assert tool.output_schema is not None
+    assert sorted(tool.name for tool in tools) == [TOOL, VALIDATE_TOOL]
+    for tool in tools:
+        assert tool.annotations is not None
+        assert tool.annotations.read_only_hint is True
+        assert tool.annotations.destructive_hint is False
+        assert tool.annotations.idempotent_hint is True
+        assert tool.annotations.open_world_hint is False
+        # The client may choose paths but not the timeout.
+        assert set(tool.input_schema["properties"]) == {"project_dir", "compose_files"}
+        assert tool.input_schema["required"] == ["project_dir"]
+        assert tool.output_schema is not None
 
 
 def test_create_server_requires_existing_roots(tmp_path: Path) -> None:
@@ -290,11 +295,62 @@ def test_tool_never_outputs_fixture_secrets(
         RunResult(0, stdout.replace('"target": 8000', f'"target": "{secrets[3]}"'), ""),
     ]
 
+    monkeypatch.setattr(rules, "ALL_RULES", (env_value_rule,))
+
     for run_result in results:
         server = create_server([basic_compose_dir.parent], runner=FakeRunner(run_result))
-        output = all_output(call_tool(server, {"project_dir": "basic"}))
-        for secret in secrets:
-            assert secret not in output
+        for tool in (TOOL, VALIDATE_TOOL):
+            output = all_output(call_tool(server, {"project_dir": "basic"}, tool))
+            for secret in secrets:
+                assert secret not in output
+
+
+# --- Validation tool ------------------------------------------------------------------
+
+
+def env_value_rule(project: ComposeProject) -> list[Finding]:
+    """Test-only rule: cites every environment value, so excerpts are exercised."""
+    return [
+        Finding(
+            rule_id="TEST001",
+            severity=Severity.WARNING,
+            title="Environment value",
+            message=f"{service.name} sets {key}",
+            service=service.name,
+            evidence=(make_evidence(project, "services", service.name, "environment", key),),
+        )
+        for service in project.services
+        for key in service.environment
+    ]
+
+
+def test_validate_tool_returns_report(
+    basic_compose_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rules, "ALL_RULES", (env_value_rule,))
+    stdout = (basic_compose_dir / "config.json").read_text(encoding="utf-8")
+    server = create_server([basic_compose_dir.parent], runner=FakeRunner(RunResult(0, stdout, "")))
+
+    result = call_tool(server, {"project_dir": "basic"}, VALIDATE_TOOL)
+
+    assert not result.is_error
+    project = parse_compose_config(json.loads(stdout))
+    expected = validate_project(project, [env_value_rule]).model_dump(mode="json")
+    assert result.structured_content == expected
+    assert expected["warning_count"] == 8
+    assert expected["dependencies"] == [d.model_dump(mode="json") for d in project.dependencies]
+
+
+def test_validate_tool_enforces_roots_and_converts_errors(root: Path, outside: Path) -> None:
+    runner = FakeRunner(RunResult(1, "", f"DB_PASSWORD={SENTINEL} is invalid"))
+    server = create_server([root], runner=runner)
+
+    escaped = call_tool(server, {"project_dir": str(outside)}, VALIDATE_TOOL)
+    failed = call_tool(server, {"project_dir": "project"}, VALIDATE_TOOL)
+
+    assert error_text(escaped).endswith(OUTSIDE_ROOTS)
+    assert error_text(failed).endswith("exit code 1: DB_PASSWORD=[REDACTED] is invalid")
+    assert len(runner.calls) == 1
 
 
 # --- `stackdoctor mcp` command ------------------------------------------------------

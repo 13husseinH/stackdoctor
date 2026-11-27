@@ -66,10 +66,16 @@ high-level server, `MCPServer`. It was called FastMCP before SDK v2, and it is
 not the separate `fastmcp` package. `stackdoctor mcp` serves it over stdio.
 
 The MCP layer adds no diagnostic logic: each tool calls the same engine
-function the CLI uses and returns the same redacted model. Today there is one
-tool, `discover_compose_project`, which wraps `discover()` and returns the
-`ComposeProject` that `stackdoctor scan --json` prints. It is annotated as
-read-only, non-destructive and idempotent.
+function the CLI uses and returns the same redacted model. There are two tools,
+both annotated as read-only, non-destructive and idempotent:
+
+- `discover_compose_project` wraps `discover()` and returns the
+  `ComposeProject` that `stackdoctor scan --json` prints.
+- `validate_compose_project` wraps `discover()` and `validate_project()`, and
+  returns the `ValidationReport` that `stackdoctor validate --json` prints.
+
+Both share one path-checking discovery function, so they cannot drift apart in
+what they allow.
 
 **Path restriction.** The caller is an agent, not the person who started the
 server, so tools may only reach directories under allowed roots: the
@@ -131,6 +137,22 @@ variables, including secrets. Therefore:
 
 - Every AI-generated finding must reference actual collected evidence.
 - Evidence references are validated programmatically.
+
+**Validation findings already follow these rules.** `stackdoctor validate`
+runs deterministic rules (`stackdoctor.rules`), which are plain functions from
+a redacted `ComposeProject` to findings. Each `Finding` must cite at least one
+`EvidenceRef`, which has two parts:
+
+- a `path` into the discovered configuration, addressed by key, for example
+  `("services", "api", "environment", "DATABASE_URL")`. It's a tuple, because
+  service names may contain dots;
+- the redacted `excerpt` found there.
+
+Rules create references with `make_evidence`, which resolves the path first.
+A test then resolves every reference from every registered rule, on every
+fixture, independently with `resolve_evidence`, and fails if a path is missing
+or the excerpt doesn't match. The same mechanism will carry AI findings from
+M4 onward.
 - A valid evidence reference does not by itself prove a diagnosis. Findings
   are claims supported by evidence, not guaranteed truths.
 - Logs, configuration, and tool results are untrusted data, never instructions

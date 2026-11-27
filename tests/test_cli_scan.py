@@ -176,14 +176,14 @@ def test_scan_defaults_to_current_directory(
         (returning(0, stdout="not json"), "Error: Compose returned invalid JSON (8 bytes)."),
     ],
 )
-def test_scan_errors_exit_1_with_message_on_stderr(
+def test_scan_errors_exit_3_with_message_on_stderr(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, behavior: Behavior, message: str
 ) -> None:
     patch_discover(monkeypatch, behavior)
 
     result = runner.invoke(cli.app, ["scan", str(tmp_path)])
 
-    assert result.exit_code == 1
+    assert result.exit_code == 3
     assert result.stdout == ""
     assert result.stderr.startswith(message)
     assert "Traceback" not in result.output
@@ -194,7 +194,7 @@ def test_scan_missing_directory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
 
     result = runner.invoke(cli.app, ["scan", str(tmp_path / "missing")])
 
-    assert result.exit_code == 1
+    assert result.exit_code == 3
     assert result.stderr.startswith("Error: Project directory not found:")
     assert calls == []
 

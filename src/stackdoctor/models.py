@@ -14,6 +14,7 @@ Pydantic's `model_construct()` and `model_copy(update=...)` skip validation,
 so engine code must not use them on these models.
 """
 
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -117,3 +118,44 @@ class ComposeProject(_Model):
     services: tuple[Service, ...]
     networks: tuple[Network, ...] = ()
     dependencies: tuple[Dependency, ...] = ()
+
+
+class Severity(StrEnum):
+    ERROR = "error"
+    WARNING = "warning"
+
+
+class EvidenceRef(_Model):
+    """A pointer to the collected data that supports a finding.
+
+    ``path`` addresses the discovered Compose configuration by key, for example
+    ``("services", "api", "environment", "DATABASE_URL")``. It is a tuple rather
+    than a dotted string because service names may contain dots. ``excerpt`` is
+    the (already-redacted) value found at that path, rendered as text.
+    """
+
+    source: Literal["compose_config"] = "compose_config"
+    path: tuple[str | int, ...]
+    excerpt: str
+
+
+class Finding(_Model):
+    """One problem found by a validation rule, backed by evidence."""
+
+    rule_id: str
+    severity: Severity
+    title: str
+    message: str
+    service: str | None = None
+    hint: str | None = None
+    evidence: tuple[EvidenceRef, ...] = Field(min_length=1)
+
+
+class ValidationReport(_Model):
+    """The result of validating one Compose project."""
+
+    project: str
+    dependencies: tuple[Dependency, ...] = ()
+    findings: tuple[Finding, ...] = ()
+    error_count: int = 0
+    warning_count: int = 0

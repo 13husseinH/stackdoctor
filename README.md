@@ -105,17 +105,43 @@ stackdoctor scan --json                   # machine-readable output
 Secrets are redacted before anything is printed: values of sensitive variables
 (passwords, tokens, keys) become `[REDACTED]`, and passwords in connection URLs
 are removed while the host and port are kept. Healthcheck commands are not
-shown at all, because they can contain inline credentials. On failure, `scan`
-prints a redacted error to stderr and exits with code 1.
+shown at all, because they can contain inline credentials. If the project
+cannot be discovered, `scan` prints a redacted error to stderr and exits with
+code 3.
+
+### Validating a project
+
+`stackdoctor validate` checks the same discovered configuration for
+integration problems that Compose itself accepts but that break at runtime. It
+is deterministic and read-only, and it needs no AI API key.
+
+```bash
+stackdoctor validate                      # project in the current directory
+stackdoctor validate path/to/project --json
+stackdoctor validate --fail-on warning    # also fail on warnings (for CI)
+```
+
+Each finding has a rule ID, a severity (`error` or `warning`), a message, an
+optional hint, and **evidence**: the path into the discovered configuration it
+is based on, with the redacted value found there. The report also includes the
+dependency map.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | No findings at or above `--fail-on` (default: `error`) |
+| 1 | Findings at or above `--fail-on` |
+| 2 | Invalid command-line usage |
+| 3 | The project could not be discovered (`scan` uses the same code) |
 
 ### Connecting an MCP client
 
 `stackdoctor mcp` runs an [MCP](https://modelcontextprotocol.io) server over
-stdio. It offers one read-only tool, `discover_compose_project`, which returns
-the same redacted result as `stackdoctor scan --json`. Agents such as Claude or
-HolmesGPT can call it.
+stdio. It offers two read-only tools: `discover_compose_project`, which returns
+the same redacted result as `stackdoctor scan --json`, and
+`validate_compose_project`, which returns the same report as
+`stackdoctor validate --json`. Agents such as Claude or HolmesGPT can call them.
 
-The tool only reaches projects inside the allowed roots. Paths are resolved,
+The tools only reach projects inside the allowed roots. Paths are resolved,
 including `..` and symlinks, before they are checked. Desktop clients start
 servers from an unpredictable working directory, so always pass `--root`
 explicitly. For example, in Claude Desktop's `claude_desktop_config.json`:
@@ -151,11 +177,9 @@ to the server entry; Docker uses that variable to find
 > **Planned, not yet implemented.** The interface may change.
 
 ```bash
-stackdoctor validate                     # check configuration and connectivity
+stackdoctor validate                     # M3: also check live connectivity
 stackdoctor diagnose --provider openai   # AI-assisted root cause analysis
 ```
-
-`validate` is designed to work without any AI API key.
 
 <!-- Demo GIF goes here once M1 works (for example recorded with charmbracelet/vhs). -->
 
