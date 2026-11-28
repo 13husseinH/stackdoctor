@@ -1,4 +1,8 @@
-# StackDoctor's agent compared with HolmesGPT (M4)
+# StackDoctor's agent compared with HolmesGPT
+
+> **Status:** this comparison is planned for M6, as part of benchmarking.
+> The tooling is ready: the runner (`scripts/compare_agents.py`), the
+> HolmesGPT config example and the results template. No results yet.
 
 M4 adds StackDoctor's own investigation agent (`stackdoctor diagnose`). This
 page describes a small, repeatable comparison with

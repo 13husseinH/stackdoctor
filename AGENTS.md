@@ -119,12 +119,12 @@ Ubuntu-only `.github/workflows/docker-integration.yml`, which is not part of
 | M1 | Docker Compose discovery, secret redaction, and minimal MCP server |
 | M2 | Dependency mapping, configuration validation, and first five fault scenarios |
 | M3 | Live connectivity, PostgreSQL diagnostics, and structured evidence |
-| M4 | Independent agentic AI engine and comparison against HolmesGPT |
+| M4 | Independent agentic AI engine |
 | M5 | Multiple LLM providers and agent reliability improvements |
-| M6 | Diagnostic accuracy, evidence quality, latency, and cost benchmarking |
+| M6 | Diagnostic accuracy, evidence quality, latency, and cost benchmarking, including a comparison against HolmesGPT |
 | M7 | GitHub Actions deployment validation integration, documentation, and public v1.0 release |
 
-M7 completes the core project. **Current milestone: M4 in progress** (update this line
+M7 completes the core project. **Current milestone: M4 complete → M5** (update this line
 as milestones complete).
 
 ## Before starting
