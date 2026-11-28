@@ -58,6 +58,7 @@ class ScriptedProvider:
     price_value: Price | None = FLASH_PRICE
     name: str = "fake"
     model: str = "fake-model"
+    can_force_tool: bool = True
     settings: Mapping[str, str] = field(default_factory=lambda: {"thinking_level": "low"})
     requests: list[Request] = field(default_factory=list)
 

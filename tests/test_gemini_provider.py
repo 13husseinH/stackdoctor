@@ -1,12 +1,10 @@
 """The Gemini provider, with a fake client and real google-genai types (no network)."""
 
 import asyncio
-import json
 import re
 import sys
 from collections.abc import Sequence
 from datetime import date
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -15,10 +13,9 @@ import pytest
 from google import genai
 from google.genai import errors, types
 
-from agent_fakes import FAULTS_DIR, fixture_server
 from stackdoctor.agent import providers
 from stackdoctor.agent.diagnosis import SUBMIT_PARAMETERS, SUBMIT_TOOL
-from stackdoctor.agent.loop import VALIDATE_TOOL, Limits, run_agent
+from stackdoctor.agent.loop import VALIDATE_TOOL
 from stackdoctor.agent.providers.base import (
     Price,
     ProviderError,
@@ -27,7 +24,8 @@ from stackdoctor.agent.providers.base import (
     ToolResult,
     ToolSpec,
 )
-from stackdoctor.agent.providers.gemini import GeminiProvider, GeminiSession, price_for
+from stackdoctor.agent.providers.gemini import GeminiProvider, GeminiSession
+from stackdoctor.agent.providers.prices import price_for
 
 SENTINEL = re.compile(r"SD_FAKE_SENTINEL_[A-Z0-9_]+")
 FAKE_KEY = "SD_FAKE_SENTINEL_GEMINI_API_KEY_1001"
@@ -299,9 +297,10 @@ def test_settings_and_defaults() -> None:
 
 
 def test_prices_follow_the_published_schedule() -> None:
-    assert price_for("gemini-3.8-flash", date(2026, 11, 27)) == Price(0.75, 3.75)
-    assert price_for("gemini-3.8-flash", date(2027, 1, 1)) == Price(1.50, 7.50)
-    assert price_for("gemini-unknown", date(2026, 11, 27)) is None
+    assert price_for("gemini", "gemini-3.8-flash", date(2026, 11, 27)) == Price(0.75, 3.75)
+    assert price_for("gemini", "gemini-3.8-flash", date(2027, 1, 1)) == Price(1.50, 7.50)
+    assert price_for("gemini", "gemini-3.5-flash-lite", date(2026, 11, 28)) == Price(0.30, 2.50)
+    assert price_for("gemini", "gemini-unknown", date(2026, 11, 27)) is None
     custom = GeminiProvider(model="gemini-unknown", client=FakeClient(), price=Price(1, 2))
     assert custom.price() == Price(1, 2)
     assert GeminiProvider(model="gemini-unknown", client=FakeClient()).price() is None
@@ -341,50 +340,3 @@ def test_install_hint_never_points_at_pypi() -> None:
     assert providers.REPOSITORY_URL in hint
     assert "uv sync --extra gemini" in hint
     assert 'uv tool install ".[gemini]"' in hint
-
-
-# --- Secrets, end to end through the real provider code -------------------------
-
-
-@pytest.mark.parametrize(
-    "compose_dir", sorted(p for p in FAULTS_DIR.iterdir() if p.is_dir()), ids=lambda p: p.name
-)
-def test_no_fixture_secret_reaches_the_gemini_request(
-    compose_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
-    secrets = set(SENTINEL.findall((compose_dir / "config.json").read_text("utf-8")))
-    client = FakeClient(
-        reply(function_call(VALIDATE_TOOL, {})),
-        reply(
-            function_call(
-                SUBMIT_TOOL,
-                {"status": "no_problem_found", "findings": []},
-                id="fc-2",
-            )
-        ),
-    )
-    provider = GeminiProvider(client=client)
-
-    diagnosis = asyncio.run(
-        run_agent(
-            provider,
-            fixture_server(compose_dir),
-            project_dir=str(compose_dir),
-            limits=Limits(),
-        )
-    )
-
-    assert diagnosis.status == "no_problem_found"
-    requests = json.dumps(
-        [
-            {
-                "contents": [c.model_dump(mode="json") for c in call["contents"]],
-                "config": call["config"].model_dump(mode="json"),
-            }
-            for call in client.models.calls
-        ]
-    )
-    assert "untrusted_tool_output" in requests
-    for secret in {*secrets, FAKE_KEY}:
-        assert secret not in requests

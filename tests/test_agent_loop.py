@@ -22,7 +22,7 @@ from agent_fakes import (
     text,
     tools,
 )
-from stackdoctor.agent import loop
+from stackdoctor.agent import loop, providers
 from stackdoctor.agent.diagnosis import SUBMIT_TOOL
 from stackdoctor.agent.loop import (
     DISCOVER_TOOL,
@@ -34,8 +34,9 @@ from stackdoctor.agent.loop import (
     server_parameters,
 )
 from stackdoctor.agent.prompts import LIMIT_REACHED, TEXT_ONLY
-from stackdoctor.agent.providers.base import Price, ProviderError, Usage
+from stackdoctor.agent.providers.base import Price, ProviderError, ToolCall, Usage
 from stackdoctor.discovery import RunResult
+from stackdoctor.mcp_server import create_server
 from stackdoctor.models import ValidationReport
 
 URL_EXCERPT = "postgres://app:[REDACTED]@postgress:5432/app"
@@ -300,12 +301,47 @@ def test_rate_limits_and_server_errors_are_retried_with_backoff() -> None:
 
 def test_backoff_is_capped() -> None:
     sleeps = Sleeps()
-    errors = [ProviderError("busy", retryable=True, status=500, retry_after=999) for _ in range(3)]
+    errors = [ProviderError("busy", retryable=True, status=500, retry_after=5.0) for _ in range(3)]
     provider = ScriptedProvider([*errors, submit({"status": "no_problem_found", "findings": []})])
 
-    run(provider, sleep=sleeps, limits=Limits(max_backoff_seconds=5.0))
+    run(provider, sleep=sleeps, limits=Limits(backoff_seconds=4.0, max_backoff_seconds=5.0))
 
-    assert sleeps.delays == [5.0, 5.0, 5.0]
+    assert sleeps.delays[0] == 5.0  # Retry-After, within the cap
+    assert all(delay <= 5.0 for delay in sleeps.delays)
+    assert len(sleeps.delays) == 3
+
+
+def test_a_wait_longer_than_the_cap_is_not_retried() -> None:
+    # A daily quota, for example: sleeping for the cap would only fail again.
+    sleeps = Sleeps()
+    provider = ScriptedProvider(
+        [ProviderError("quota", retryable=True, status=429, retry_after=999)]
+    )
+
+    diagnosis = run(provider, sleep=sleeps, limits=Limits(max_backoff_seconds=5.0))
+
+    assert diagnosis.run.stop_reason == "provider_error"
+    assert diagnosis.run.retries == 0
+    assert sleeps.delays == []
+
+
+@pytest.mark.parametrize("kind", ["exhausted", "too_large", "fatal"])
+def test_only_transient_errors_are_retried(kind: Any) -> None:
+    provider = ScriptedProvider([ProviderError("no", kind=kind, status=429)])
+
+    diagnosis = run(provider)
+
+    assert diagnosis.run.stop_reason == "provider_error"
+    assert diagnosis.run.retries == 0
+    assert len(provider.requests) == 1
+
+
+def test_error_kinds() -> None:
+    assert ProviderError("x", retryable=True).kind == "transient"
+    assert ProviderError("x", retryable=False).kind == "fatal"
+    assert ProviderError("x").kind == "fatal"
+    assert ProviderError("x", kind="exhausted").retryable is False
+    assert ProviderError("x", kind="transient").retryable is True
 
 
 def test_retries_are_bounded() -> None:
@@ -399,6 +435,69 @@ def test_calling_other_tools_when_asked_to_submit_stops() -> None:
 
     assert diagnosis.run.stop_reason == "invalid_output"
     assert diagnosis.run.tool_calls == 1
+
+
+def test_malformed_submission_call_gets_the_repair_turn() -> None:
+    # A provider reports a call it could not decode with `error` set; every
+    # provider does it the same way.
+    broken = ToolCall(SUBMIT_TOOL, {}, id="c1", error="arguments are not valid JSON")
+    provider = ScriptedProvider([tools(call(VALIDATE_TOOL)), tools(broken), submit()])
+
+    diagnosis = run(provider)
+
+    assert diagnosis.status == "diagnosed"
+    assert diagnosis.run.repairs == 1
+    repair = results(provider.requests[2])[0]
+    assert "arguments are not valid JSON" in str(repair.content)
+    assert provider.requests[2].force_tool == SUBMIT_TOOL
+
+
+def test_malformed_submission_call_twice_stops() -> None:
+    broken = ToolCall(SUBMIT_TOOL, {}, id="c1", error="arguments are not valid JSON")
+    provider = ScriptedProvider([tools(broken), tools(broken)])
+
+    diagnosis = run(provider)
+
+    assert diagnosis.run.stop_reason == "invalid_output"
+    assert "not valid JSON" in (diagnosis.run.stop_detail or "")
+
+
+def test_malformed_tool_call_is_reported_not_run() -> None:
+    broken = ToolCall(VALIDATE_TOOL, {}, id="c1", error="arguments are not a JSON object")
+    provider = ScriptedProvider(
+        [tools(broken), submit({"status": "no_problem_found", "findings": []})]
+    )
+
+    diagnosis = run(provider)
+
+    assert diagnosis.status == "no_problem_found"
+    assert diagnosis.run.tool_calls == 1
+    (result,) = results(provider.requests[1])
+    assert result.content == {"error": "Not run: arguments are not a JSON object"}
+
+
+def test_output_the_provider_rejected_is_sent_again_once() -> None:
+    rejected = ProviderError("Invalid tool call generated", kind="malformed_output", status=400)
+    provider = ScriptedProvider([rejected, tools(call(VALIDATE_TOOL)), submit()])
+
+    diagnosis = run(provider)
+
+    assert diagnosis.status == "diagnosed"
+    assert diagnosis.run.repairs == 1
+    assert diagnosis.run.retries == 0
+    assert provider.requests[0].message == provider.requests[1].message
+
+
+def test_output_rejected_twice_stops_without_retrying() -> None:
+    rejected = ProviderError("Invalid tool call generated", kind="malformed_output", status=400)
+    sleeps = Sleeps()
+    provider = ScriptedProvider([rejected, rejected])
+
+    diagnosis = run(provider, sleep=sleeps)
+
+    assert diagnosis.run.stop_reason == "invalid_output"
+    assert "Invalid tool call generated" in (diagnosis.run.stop_detail or "")
+    assert sleeps.delays == []
 
 
 def test_other_calls_next_to_a_rejected_submission_are_not_run() -> None:
@@ -522,6 +621,50 @@ def test_server_parameters(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     assert static.env["COMPOSE_PROFILES"] == "debug"
     with pytest.raises(AgentConfigError, match="probe requires live"):
         server_parameters(tmp_path, live=False, probe=True)
+
+
+def test_server_never_gets_any_api_key(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    named = "MY_GATEWAY_TOKEN"
+    for variable in (*providers.key_variables(), named):
+        monkeypatch.setenv(variable, "SD_FAKE_SENTINEL_KEY_0903")
+
+    parameters = server_parameters(tmp_path, live=False, key_variables=[named])
+
+    assert parameters.env is not None
+    assert "SD_FAKE_SENTINEL_KEY_0903" not in parameters.env.values()
+    for spec in providers.PROVIDER_SPECS.values():
+        assert spec.key_variable is None or spec.key_variable in providers.key_variables()
+
+
+def test_compose_files_reach_every_tool_call() -> None:
+    compose_dir = FAULTS_DIR / "unknown-host"
+    seen: list[dict[str, Any]] = []
+
+    def runner(args: Any, *, cwd: Path, timeout: float) -> RunResult:
+        seen.append({"args": list(args)})
+        return RunResult(0, (compose_dir / "config.json").read_text(encoding="utf-8"), "")
+
+    server = create_server([compose_dir], runner=runner)
+    provider = ScriptedProvider(
+        [
+            tools(call(DISCOVER_TOOL), call(VALIDATE_TOOL)),
+            submit({"status": "no_problem_found", "findings": []}),
+        ]
+    )
+
+    asyncio.run(
+        run_agent(
+            provider,
+            server,
+            project_dir=str(compose_dir),
+            compose_files=[str(compose_dir / "compose.yaml")],
+            known_secrets=(),
+        )
+    )
+
+    assert len(seen) == 2
+    for entry in seen:
+        assert entry["args"][entry["args"].index("-f") + 1].endswith("compose.yaml")
 
 
 def test_runs_against_the_real_server_over_stdio(tmp_path: Path) -> None:

@@ -13,7 +13,7 @@ itself: it only hands the session the next message.
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import JsonValue
 
@@ -34,11 +34,18 @@ class ToolCall:
     """A tool call requested by the model.
 
     ``id`` is the provider's call ID when it has one; results must echo it.
+
+    ``error`` is set when the provider returned a call it could not decode
+    (for example, arguments that are not a JSON object). ``arguments`` is
+    then empty. Every provider reports such calls the same way, so the loop
+    treats them the same way: a malformed submission gets the repair turn,
+    any other malformed call gets an error result.
     """
 
     name: str
     arguments: Mapping[str, JsonValue]
     id: str | None = None
+    error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -90,25 +97,47 @@ class Price:
         ) / 1_000_000
 
 
-class ProviderError(Exception):
-    """A model call failed.
+ErrorKind = Literal["transient", "exhausted", "too_large", "malformed_output", "fatal"]
+"""Why a model call failed, which decides what the loop does next.
 
-    ``retryable`` is True for rate limits (429) and server errors (5xx), which
-    the loop retries with backoff. The message must already be redacted.
+- ``transient``: a rate limit (429), a server error (5xx) or a network
+  failure. Retried with backoff.
+- ``exhausted``: a quota that will not recover within the run (for example
+  a daily limit). Not retried.
+- ``too_large``: the request is larger than the provider accepts. Not
+  retried.
+- ``malformed_output``: the provider rejected the model's own output, for
+  example a tool call it could not parse. Handled like a malformed
+  submission: one repair turn, never a retry with another model.
+- ``fatal``: anything else (a bad key, an unknown model, an invalid
+  request). The run stops.
+"""
+
+
+class ProviderError(Exception):
+    """A model call failed. The message must already be redacted.
+
+    Give either ``kind`` or ``retryable`` (True means ``transient``, False
+    means ``fatal``).
     """
 
     def __init__(
         self,
         message: str,
         *,
-        retryable: bool,
+        retryable: bool | None = None,
+        kind: ErrorKind | None = None,
         status: int | None = None,
         retry_after: float | None = None,
     ) -> None:
         super().__init__(message)
-        self.retryable = retryable
+        self.kind: ErrorKind = kind or ("transient" if retryable else "fatal")
         self.status = status
         self.retry_after = retry_after
+
+    @property
+    def retryable(self) -> bool:
+        return self.kind == "transient"
 
 
 class ProviderUnavailableError(Exception):
@@ -116,7 +145,14 @@ class ProviderUnavailableError(Exception):
 
 
 class Session(Protocol):
-    """One conversation with the model."""
+    """One conversation with the model.
+
+    With ``force_tool``, a provider that supports it must make the model call
+    that tool (and only that one). A provider that cannot force a tool call
+    (`LLMProvider.can_force_tool` is False) sends the request normally; the
+    loop has already told the model, in the message, which tool to call, and
+    checks what the model did.
+    """
 
     async def send(
         self,
@@ -126,9 +162,10 @@ class Session(Protocol):
     ) -> Turn:
         """Send a user message or tool results, and return the model's reply.
 
-        With ``force_tool``, the model must call that tool (and only that one).
-        If this raises, the session's history must be unchanged, so the loop
-        can retry the same message.
+        ``force_tool`` names the tool the model must call, where the provider
+        can enforce it (see the class docstring). If this raises, the
+        session's history must be unchanged, so the loop can send the same
+        message again.
 
         Raises:
             ProviderError: if the call fails.
@@ -148,6 +185,11 @@ class LLMProvider(Protocol):
     @property
     def settings(self) -> Mapping[str, str]:
         """Model settings worth reporting, for example ``{"thinking_level": "low"}``."""
+        ...
+
+    @property
+    def can_force_tool(self) -> bool:
+        """Whether `Session.send` can require one specific tool call."""
         ...
 
     def price(self) -> Price | None:
