@@ -81,6 +81,11 @@ def _environment_has(*names: str) -> Callable[[], bool]:
 LIVE_PROVIDERS: dict[str, tuple[str, str, Callable[[], bool]]] = {
     "gemini": ("--run-gemini", "GEMINI_API_KEY", _environment_has("GEMINI_API_KEY")),
     "groq": ("--run-groq", "GROQ_API_KEY", _environment_has("GROQ_API_KEY")),
+    "anthropic": (
+        "--run-anthropic",
+        "ANTHROPIC_API_KEY",
+        _environment_has("ANTHROPIC_API_KEY"),
+    ),
     "ollama": ("--run-ollama", f"an Ollama server at {OLLAMA_MODELS_URL}", _ollama_running),
     "openai_compatible": (
         "--run-openai-compatible",

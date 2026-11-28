@@ -90,7 +90,34 @@ def openai_compatible_case(name: str) -> Callable[[], Case]:
     return build
 
 
+def anthropic_case() -> Case:
+    from stackdoctor.agent.providers.claude import ClaudeProvider
+    from test_claude_provider import FakeClient, message, thinking, tool_use
+
+    client = FakeClient(
+        message(
+            thinking(),
+            tool_use(DISCOVER_TOOL, {}, id="c1"),
+            tool_use(VALIDATE_TOOL, {}, id="c2"),
+        ),
+        message(tool_use(SUBMIT_TOOL, NO_PROBLEM, id="c3")),
+    )
+
+    def recorded() -> str:
+        def encode(value: object) -> object:
+            dump = getattr(value, "model_dump", None)
+            if callable(dump):
+                return dump(mode="json")
+            raise TypeError(type(value).__name__)
+
+        return json.dumps(client.messages.calls, default=encode)
+
+    provider = ClaudeProvider(model="claude-haiku-5-5", thinking_level="low", client=client)
+    return Case(provider, recorded)
+
+
 CASES: dict[str, Callable[[], Case]] = {
+    "anthropic": anthropic_case,
     "gemini": gemini_case,
     "groq": openai_compatible_case("groq"),
     "ollama": openai_compatible_case("ollama"),

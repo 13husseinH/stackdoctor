@@ -84,6 +84,20 @@ GROQ = ProviderSpec(
     max_backoff_seconds=65.0,
 )
 
+ANTHROPIC = ProviderSpec(
+    name="anthropic",
+    title="Anthropic",
+    extra="anthropic",
+    package="anthropic",
+    key_variable="ANTHROPIC_API_KEY",
+    # Fits the default $0.10 cost cap. Larger models (claude-opus-5-5, at
+    # $4 / $20 per million tokens) need a higher --max-cost.
+    default_model="claude-haiku-5-5",
+    recipient="Anthropic",
+    # Current Claude models reject a forced tool_choice.
+    can_force_tool=False,
+)
+
 OLLAMA = ProviderSpec(
     name="ollama",
     title="Ollama",
@@ -111,7 +125,7 @@ OPENAI_COMPATIBLE = ProviderSpec(
 )
 
 PROVIDER_SPECS: dict[str, ProviderSpec] = {
-    spec.name: spec for spec in (GEMINI, GROQ, OLLAMA, OPENAI_COMPATIBLE)
+    spec.name: spec for spec in (GEMINI, GROQ, ANTHROPIC, OLLAMA, OPENAI_COMPATIBLE)
 }
 PROVIDERS = tuple(PROVIDER_SPECS)
 DEFAULT_PROVIDER = GEMINI.name
@@ -123,7 +137,7 @@ OTHER_KEY_VARIABLES = (
     "GOOGLE_API_KEY",
     "OPENAI_API_KEY",
     "OPENAI_ADMIN_KEY",
-    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
     "OPENROUTER_API_KEY",
 )
 
@@ -203,6 +217,12 @@ def create_provider(
         except ImportError:
             raise ProviderUnavailableError(install_hint(spec)) from None
         return GeminiProvider(model=chosen, thinking_level=thinking_level, price=price)
+    if spec is ANTHROPIC:
+        try:
+            from stackdoctor.agent.providers.claude import ClaudeProvider
+        except ImportError:
+            raise ProviderUnavailableError(install_hint(spec)) from None
+        return ClaudeProvider(model=chosen, thinking_level=thinking_level, price=price)
     try:
         from stackdoctor.agent.providers.openai_compat import create_openai_compatible
     except ImportError:

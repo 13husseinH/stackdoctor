@@ -30,6 +30,8 @@ class PriceEntry:
 
 GEMINI_PRICING_URL = "https://aistudio.google.com/docs/pricing"
 _GEMINI_CHECKED = date(2026, 11, 28)
+ANTHROPIC_PRICING_URL = "https://platform.claude.com/docs/en/about-claude/pricing"
+_ANTHROPIC_CHECKED = date(2026, 11, 28)
 
 # (provider, model) -> price entries, oldest first.
 PRICES: dict[tuple[str, str], tuple[PriceEntry, ...]] = {
@@ -39,6 +41,18 @@ PRICES: dict[tuple[str, str], tuple[PriceEntry, ...]] = {
     ),
     ("gemini", "gemini-3.5-flash-lite"): (
         PriceEntry(date.min, Price(0.30, 2.50), GEMINI_PRICING_URL, _GEMINI_CHECKED),
+    ),
+    # Base input and output prices. Claude Haiku 5.5 costs more for a prompt
+    # over 100,000 tokens ($0.50 / $2.50); StackDoctor's requests stay far
+    # below that.
+    ("anthropic", "claude-haiku-5-5"): (
+        PriceEntry(date.min, Price(0.10, 0.50), ANTHROPIC_PRICING_URL, _ANTHROPIC_CHECKED),
+    ),
+    ("anthropic", "claude-sonnet-5-5"): (
+        PriceEntry(date.min, Price(2.00, 10.00), ANTHROPIC_PRICING_URL, _ANTHROPIC_CHECKED),
+    ),
+    ("anthropic", "claude-opus-5-5"): (
+        PriceEntry(date.min, Price(4.00, 20.00), ANTHROPIC_PRICING_URL, _ANTHROPIC_CHECKED),
     ),
     # Groq lists each price on the model's own page.
     ("groq", "openai/gpt-oss-120b"): (
