@@ -92,7 +92,8 @@ uv run stackdoctor validate path/to/project   # integration problems
 ```
 
 To get a `stackdoctor` command outside the clone, install it as a uv tool
-from the clone (`[gemini]` adds the AI provider):
+from the clone. The extras add AI providers (`gemini`; `openai` for Groq,
+Ollama and other OpenAI-compatible APIs; `anthropic`):
 
 ```bash
 uv tool install ".[gemini]"
@@ -130,7 +131,7 @@ run against a [corpus of 39 real-world Compose projects](docs/corpus-review.md).
 |---|---|---|
 | `stackdoctor scan` | Discovers services, ports, networks, dependencies and environment | Docker CLI |
 | `stackdoctor validate` | Checks the configuration for integration problems; `--live` also checks the running containers | Docker CLI (and a running project for `--live`) |
-| `stackdoctor diagnose` | Investigates with an AI agent and explains the root cause | Docker CLI, the `gemini` extra and `GEMINI_API_KEY` |
+| `stackdoctor diagnose` | Investigates with an AI agent and explains the root cause | Docker CLI, a provider's extra and its API key (or a local Ollama server) |
 | `stackdoctor mcp` | Serves the same tools to MCP clients such as Claude or HolmesGPT | Docker CLI |
 
 All of them are read-only and have `--help`. `scan`, `validate` and
@@ -221,6 +222,7 @@ export GEMINI_API_KEY=...                 # read from this variable only
 stackdoctor diagnose path/to/project      # gemini-3.8-flash, low thinking level
 stackdoctor diagnose --live               # also inspect the running containers
 stackdoctor diagnose --json               # the diagnosis as JSON
+stackdoctor diagnose -f compose.prod.yaml # Compose files, as for scan and validate
 ```
 
 StackDoctor checks every citation against the evidence it actually collected
@@ -230,14 +232,46 @@ that the cited data exists; it does not prove the diagnosis, so claims are
 "supported by" evidence, never "proven". The suggested fix is only text:
 nothing is changed.
 
-Gemini is the first provider; get an API key from
-[Google AI Studio](https://aistudio.google.com/apikey).
+#### Providers
+
+| `--provider` | Install | Key | Default model |
+|---|---|---|---|
+| `gemini` (default) | `uv sync --extra gemini` | `GEMINI_API_KEY` ([get one](https://aistudio.google.com/apikey)) | `gemini-3.8-flash` |
+| `groq` | `uv sync --extra openai` | `GROQ_API_KEY` ([get one](https://console.groq.com/keys)) | `openai/gpt-oss-120b` |
+| `anthropic` | `uv sync --extra anthropic` | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` |
+| `ollama` | `uv sync --extra openai` | none (a local server) | `--model` required |
+| `openai-compatible` | `uv sync --extra openai` | `--api-key-env NAME` | `--model` and `--base-url` required |
+
+```bash
+stackdoctor diagnose path/to/project --provider groq
+stackdoctor diagnose path/to/project --provider ollama --model MODEL
+stackdoctor diagnose path/to/project --provider groq \
+  --fallback groq:qwen/qwen3.8-27b --fallback gemini:gemini-3.5-flash-lite
+```
+
+- **Groq's free tier is slow**: 8,000 tokens per minute, so a run waits for
+  the limit to reset several times. The `groq` preset allows 600 seconds and
+  shortens large tool results to fit; no extra flags are needed.
+- **Claude**: the default `claude-haiku-5-5` fits the $0.10 cost cap;
+  `claude-opus-5-5` needs a higher `--max-cost`.
+- **OpenAI** has no preset yet. Use it through `--provider openai-compatible
+  --base-url https://api.openai.com/v1 --api-key-env OPENAI_API_KEY`, with a
+  model that supports function calling in Chat Completions, and its price.
+- **`--fallback PROVIDER:MODEL`** (repeatable) tries the next model only for
+  overload, server errors, rate limits after retries, exhausted quotas or a
+  request too large, never for invalid output. Limits cover the whole run,
+  and the report names the model that answered and every model tried.
+
+Prices, request limits, fallback rules and each provider's details are in
+[docs/providers.md](docs/providers.md).
 
 > [!IMPORTANT]
 > Data is redacted before it leaves StackDoctor (twice: in the engine, and
-> again before the provider), and the API key is never logged or stored. The
-> redacted data is still sent to Google. On the Gemini API free tier, Google
-> may use what it receives to improve its products.
+> again before the provider), and API keys are never logged, stored or passed
+> to the MCP server. The redacted data is still sent to the provider you
+> choose (Google, Groq, Anthropic, or the server at `--base-url`); with
+> Ollama it stays on your machine. On the Gemini API free tier, Google may
+> use what it receives to improve its products.
 
 <details>
 <summary><strong>Limits, models and output</strong></summary>
@@ -247,10 +281,13 @@ Every run is bounded, and every bound is an option:
 | Limit | Default | Option |
 |---|---|---|
 | Tool calls | 10 | `--max-tool-calls` |
-| Wall-clock time | 120 seconds | `--max-time` |
+| Wall-clock time | 120 seconds (600 for `groq` and `ollama`) | `--max-time` |
 | Tokens | 150,000 | `--max-tokens` |
 | Retries on rate limits and server errors | 3 | `--max-retries` |
 | Estimated cost, from the model's published price | $0.10 | `--max-cost` (`--no-cost-cap` turns it off) |
+| Request size, for small providers | 6,000 tokens for `groq`, none otherwise | `--max-request-tokens` |
+
+With fallback models, every limit covers the whole run, not each model.
 
 The model is set with `--model` or `STACKDOCTOR_MODEL`, and the thinking
 level with `--thinking-level` (`low`, `medium` or `high`). The run summary
@@ -369,7 +406,7 @@ Design details are in [docs/architecture.md](docs/architecture.md).
 - [x] **M2**: Dependency mapping, configuration validation, and first fault scenarios
 - [x] **M3**: Live connectivity, PostgreSQL diagnostics, and structured evidence
 - [x] **M4**: Independent agentic AI engine
-- [ ] **M5**: Multiple LLM providers (such as `--provider openai`) and agent reliability improvements
+- [x] **M5**: Multiple LLM providers and agent reliability improvements
 - [ ] **M6**: Accuracy, evidence quality, latency, and cost benchmarking, including a [comparison against HolmesGPT](docs/holmesgpt-comparison.md)
 - [ ] **M7**: GitHub Actions deployment validation, documentation, and v1.0 release
 
@@ -397,8 +434,10 @@ uv run pre-commit run --all-files
 
 Tests marked `docker` run real `docker compose` and are skipped by default.
 Run them with `uv run pytest --run-docker` (they are skipped automatically if
-Docker is not available). Tests marked `gemini` call the real Gemini API; they
-need `--run-gemini` and `GEMINI_API_KEY`, and never run in CI.
+Docker is not available). Live provider tests call real models and never run
+in CI: `--run-gemini`, `--run-groq`, `--run-anthropic` (each needs its key),
+`--run-ollama` (a local server) and `--run-openai-compatible`; see
+[docs/providers.md](docs/providers.md#live-tests).
 
 `scripts/compare_agents.py` runs StackDoctor's agent and HolmesGPT on the
 fault scenarios; see [docs/holmesgpt-comparison.md](docs/holmesgpt-comparison.md).

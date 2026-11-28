@@ -1,0 +1,217 @@
+# LLM providers
+
+`stackdoctor diagnose` works with several LLM providers through hand-written
+adapters behind one small interface (`stackdoctor.agent.providers.base`). Each
+provider's SDK is an optional extra, imported only when that provider is
+chosen, so `scan`, `validate` and `mcp` need no SDK and no key.
+
+| `--provider` | Extra | API key | Default model | Notes |
+|---|---|---|---|---|
+| `gemini` (default) | `gemini` | `GEMINI_API_KEY` | `gemini-3.8-flash` | Google's `google-genai` SDK |
+| `groq` | `openai` | `GROQ_API_KEY` | `openai/gpt-oss-120b` | Slow on the free tier (see below) |
+| `anthropic` | `anthropic` | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` | Anthropic's `anthropic` SDK |
+| `ollama` | `openai` | none | `--model` required | A local server; nothing leaves the machine |
+| `openai-compatible` | `openai` | `--api-key-env NAME` (optional) | `--model` required | Any OpenAI-compatible endpoint, with `--base-url` |
+
+StackDoctor is not on PyPI (the `stackdoctor` package there is a different
+project). Install extras from a clone:
+
+```bash
+uv sync --extra openai                     # for uv run, in the clone
+uv tool install ".[gemini,openai,anthropic]"  # the stackdoctor command, all providers
+```
+
+Every key is read only from its own environment variable, passed to the SDK
+explicitly, removed from the MCP server's environment, and redacted from
+everything sent to any provider. A key is never given on the command line.
+
+## Gemini
+
+```bash
+export GEMINI_API_KEY=...            # https://aistudio.google.com/apikey
+stackdoctor diagnose path/to/project
+```
+
+`--thinking-level` sets Gemini's thinking level. On the Gemini API free tier,
+Google may use what it receives to improve its products.
+
+## Groq
+
+```bash
+export GROQ_API_KEY=...              # https://console.groq.com/keys
+stackdoctor diagnose path/to/project --provider groq
+stackdoctor diagnose path/to/project --provider groq --model qwen/qwen3.8-27b
+```
+
+Both models support tool calling on Groq. `--thinking-level` is sent as the
+request's `reasoning_effort`.
+
+**The free tier is slow.** It allows 8,000 tokens per minute, and every
+request carries the whole conversation, so a run waits for the per-minute
+limit to reset (Groq says how long, up to a minute) several times and can take
+a few minutes. The `groq` preset therefore has its own defaults: 600 seconds
+for the whole run and a 65-second backoff cap, and a 6,000-token request
+limit. Tool results are shortened to fit that limit (see
+[Request limits](#request-limits)). A daily limit cannot be waited out: the
+run stops, or moves on to a fallback model.
+
+## Anthropic
+
+```bash
+export ANTHROPIC_API_KEY=...         # https://platform.claude.com/settings/keys
+stackdoctor diagnose path/to/project --provider anthropic
+stackdoctor diagnose path/to/project --provider anthropic --model claude-opus-5-5 --max-cost 1
+```
+
+The default, `claude-haiku-5-5`, fits the default $0.10 cost cap. Larger
+models need a higher `--max-cost`: `claude-opus-5-5` costs $4 / $20 per
+million input / output tokens, so a single run can exceed $0.10.
+
+Thinking is adaptive, with `--thinking-level` as the effort. Current Claude
+models do not accept a forced tool call, so the agent asks the model in text
+to submit its diagnosis, and checks that it did. A refusal ends the run; it is
+not retried with another model. Anthropic's server-side fallbacks are not
+used, because the report must name the model that produced the answer.
+
+The Anthropic adapter is tested with fake clients and a mock transport only;
+`pytest --run-anthropic` runs a live check when `ANTHROPIC_API_KEY` is set.
+
+## Ollama
+
+```bash
+ollama pull MODEL                    # a model that supports tool calling
+stackdoctor diagnose path/to/project --provider ollama --model MODEL
+```
+
+StackDoctor checks that the server answers at `http://localhost:11434/v1` and
+has the model before the run starts (`--base-url` for another address on this
+machine). The price is zero, and the run defaults to 600 seconds because local
+models can be slow. Ollama does not support forced tool calls, so the agent
+asks in text, as for Anthropic. Small local models may not follow the tool
+protocol well; the run still ends within its limits. If the server does not
+report token usage, the token budget cannot be enforced for that run.
+
+## Any other OpenAI-compatible endpoint (OpenAI, OpenRouter, vLLM, ...)
+
+```bash
+export OPENAI_API_KEY=...
+stackdoctor diagnose path/to/project --provider openai-compatible \
+  --base-url https://api.openai.com/v1 --api-key-env OPENAI_API_KEY --model MODEL \
+  --price-input INPUT_USD_PER_MILLION --price-output OUTPUT_USD_PER_MILLION
+```
+
+There is no `openai` preset yet; use `openai-compatible` for OpenAI. The
+adapter uses the Chat Completions API with function calling. On OpenAI, check
+that the model supports function calling there: some current OpenAI models
+support tool calling only through the Responses API, or only with reasoning
+turned off.
+
+- `--base-url` must use `https`, except for a server on this machine
+  (`localhost`, `127.0.0.1`, `::1`). It must not contain credentials or a
+  query string. Reports show only its scheme, host and port.
+- `--api-key-env` names the variable that holds the key. That variable is
+  removed from the MCP server's environment and redacted like any key.
+- StackDoctor does not know the price of an arbitrary model, so give it with
+  `--price-input` and `--price-output` (USD per million tokens), or run with
+  `--no-cost-cap`.
+- `--max-request-tokens` sets a request limit for small providers.
+- The SDK's `OPENAI_BASE_URL`, `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` are
+  never used: requests go only to `--base-url`, without OpenAI account
+  headers.
+
+## Fallback models
+
+```bash
+stackdoctor diagnose path/to/project --provider groq \
+  --fallback groq:qwen/qwen3.8-27b --fallback gemini:gemini-3.5-flash-lite
+```
+
+`--fallback PROVIDER:MODEL` (repeatable) names models to try, in order, when
+the current one fails with a provider problem:
+
+- overload, server errors and rate limits that the retries did not clear;
+- an exhausted quota, including a wait longer than the backoff cap;
+- a request too large for the provider, even after shortening.
+
+A fallback is **never** used for invalid output (a malformed or unsupported
+answer), a refusal, or a configuration error such as a bad key: another model
+would not fix those, and an answer must not be replaced by a different
+model's. The providers allowed are `gemini`, `groq`, `anthropic` and `ollama`.
+
+Every fallback is created before the run, so a missing key or SDK is reported
+before any tokens are spent, and with a cost cap every model in the chain
+needs a known price. Tool calls, time, tokens, repairs and cost are limits on
+the whole run, not on each model; cost adds up each model at its own price.
+
+A fallback model starts a new conversation (providers cannot continue each
+other's). Its first message carries every tool result collected so far, still
+wrapped as untrusted tool output and redacted again, so it can cite that
+evidence without collecting it again. The report names the model that
+produced the answer and lists every model tried, with its calls, tokens, cost
+and why it stopped (`run.attempts` in the JSON).
+
+## Request limits
+
+A provider can have a request-size limit (`groq`: 6,000 tokens by default;
+`--max-request-tokens` for any OpenAI-compatible provider). The agent keeps
+track of the conversation's size, from the provider's own token counts when it
+reports them. When new tool results would go over the limit, it shortens them
+before sending:
+
+- only long text values are cut, each with a `…[truncated N chars]` marker;
+- every key, every list item and every evidence ID is kept, so every path the
+  model could cite still exists;
+- citations are checked against the full evidence kept locally, so excerpts in
+  the diagnosis are never shortened.
+
+If the results cannot fit even shortened, the run moves on to the next
+fallback model, or stops with a provider error.
+
+## Malformed tool calls
+
+Every provider reports a malformed tool call the same way: arguments that are
+not a JSON object, or a call the provider itself rejected (Groq returns a 400
+with `failed_generation`). A malformed submission gets the single repair
+turn; a malformed call to another tool gets an error result; a call the
+provider rejected is sent again once. None of them is retried with backoff or
+moved to a fallback model.
+
+## Prices
+
+The cost cap uses each model's published standard (paid) price, in USD per
+million tokens. Thinking tokens are billed as output.
+
+| Provider | Model | Input | Output | Source (checked 2026-11-28) |
+|---|---|---|---|---|
+| gemini | `gemini-3.8-flash` | $0.75 (from 2027-01-01: $1.50) | $3.75 (from 2027-01-01: $7.50) | [Gemini API pricing](https://aistudio.google.com/docs/pricing) |
+| gemini | `gemini-3.5-flash-lite` | $0.30 | $2.50 | [Gemini API pricing](https://aistudio.google.com/docs/pricing) |
+| groq | `openai/gpt-oss-120b` | $0.15 | $0.60 | [Groq model page](https://console.groq.com/docs/model/openai/gpt-oss-120b) |
+| groq | `qwen/qwen3.8-27b` | $0.80 | $4.00 | [Groq model page](https://console.groq.com/docs/model/qwen/qwen3.8-27b) |
+| anthropic | `claude-haiku-5-5` | $0.10 | $0.50 | [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing) |
+| anthropic | `claude-sonnet-5-5` | $2.00 | $10.00 | [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing) |
+| anthropic | `claude-opus-5-5` | $4.00 | $20.00 | [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing) |
+| ollama | any | $0 | $0 | Runs locally |
+
+Claude Haiku 5.5 costs more for a prompt over 100,000 tokens ($0.50 /
+$2.50); StackDoctor's requests stay far below that. For any other model, give
+the price with `--price-input` and `--price-output`, or use `--no-cost-cap`.
+The table lives in `src/stackdoctor/agent/providers/prices.py`, where every
+entry records its source and check date.
+
+## Live tests
+
+Live tests call real providers with redacted fixture data only. They are
+skipped unless their option is given and their key or server is available,
+and they never run in CI.
+
+| Option | Needs |
+|---|---|
+| `--run-gemini` | `GEMINI_API_KEY` |
+| `--run-groq` | `GROQ_API_KEY` (tests both Groq models) |
+| `--run-anthropic` | `ANTHROPIC_API_KEY` |
+| `--run-ollama` | An Ollama server at `localhost:11434` (`STACKDOCTOR_OLLAMA_MODEL` picks the model) |
+| `--run-openai-compatible` | `STACKDOCTOR_LIVE_BASE_URL`, `STACKDOCTOR_LIVE_MODEL`, and optionally `STACKDOCTOR_LIVE_API_KEY_ENV` |
+
+```bash
+uv run pytest tests/test_groq_live.py --run-groq
+```

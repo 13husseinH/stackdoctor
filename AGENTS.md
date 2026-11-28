@@ -13,7 +13,7 @@ evidence-backed diagnostic reports. It must be a genuinely useful engineering
 tool, not an LLM wrapper.
 
 - Repository: https://github.com/13husseinH/stackdoctor (private)
-- Target commands: `stackdoctor scan`, `validate`, `diagnose [--provider gemini|openai|anthropic]`
+- Target commands: `stackdoctor scan`, `validate`, `diagnose [--provider gemini|groq|anthropic|ollama|openai-compatible]`
 - Initial ecosystem: Docker Compose, PostgreSQL, REST APIs, container networking.
   Kubernetes, Redis, Podman, Prometheus, and OpenTelemetry are post-v1.0 options.
 
@@ -28,7 +28,8 @@ tool, not an LLM wrapper.
    package), usable by HolmesGPT, Claude, and others.
 3. **Independent AI agent** (later): a hand-written orchestration loop using the
    same MCP tools. No LangGraph until there is a demonstrated need. Providers
-   stay interchangeable (provider abstraction or LiteLLM). Never hard-code Gemini.
+   stay interchangeable behind hand-written adapters (`agent/providers/base.py`;
+   no LiteLLM). Never hard-code one provider.
 
 HolmesGPT is an architectural reference and potential integration partner only.
 Do not fork it, copy its code, or make it a runtime dependency.
@@ -66,6 +67,10 @@ See `docs/architecture.md`.
 - Added in M4: `google-genai` as the optional extra `stackdoctor[gemini]`
   (also in the dev group). Live Gemini tests (`gemini` marker,
   `--run-gemini`, `GEMINI_API_KEY`) are opt-in and never run in CI.
+- Added in M5: `openai` as the extra `stackdoctor[openai]` (Groq, Ollama and
+  other OpenAI-compatible APIs) and `anthropic` as `stackdoctor[anthropic]`,
+  both also in the dev group. Live tests: `--run-groq`, `--run-anthropic`,
+  `--run-ollama`, `--run-openai-compatible`; opt-in, never in CI.
 - License: Apache-2.0. The version (`0.1.0`) lives only in `pyproject.toml`;
   code reads it via `importlib.metadata`.
 
@@ -127,7 +132,7 @@ Ubuntu-only `.github/workflows/docker-integration.yml`, which is not part of
 | M6 | Diagnostic accuracy, evidence quality, latency, and cost benchmarking, including a comparison against HolmesGPT |
 | M7 | GitHub Actions deployment validation integration, documentation, and public v1.0 release |
 
-M7 completes the core project. **Current milestone: M4 complete → M5** (update this line
+M7 completes the core project. **Current milestone: M5 complete → M6** (update this line
 as milestones complete).
 
 ## Before starting
