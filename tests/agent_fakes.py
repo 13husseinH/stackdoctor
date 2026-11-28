@@ -59,6 +59,7 @@ class ScriptedProvider:
     name: str = "fake"
     model: str = "fake-model"
     can_force_tool: bool = True
+    max_request_tokens: int | None = None
     settings: Mapping[str, str] = field(default_factory=lambda: {"thinking_level": "low"})
     requests: list[Request] = field(default_factory=list)
 
@@ -171,6 +172,7 @@ def run(
     known_secrets: Sequence[str] | None = (),
     sleep: Sleeps | None = None,
     result: RunResult | None = None,
+    fallbacks: Sequence[ScriptedProvider] = (),
 ) -> Diagnosis:
     server = fixture_server(
         compose_dir, live_tools=live if live_tools is None else live_tools, result=result
@@ -179,6 +181,7 @@ def run(
         run_agent(
             provider,
             server,
+            fallbacks=fallbacks,
             project_dir=str(compose_dir),
             live=live,
             limits=limits or Limits(),

@@ -75,6 +75,7 @@ class ClaudeProvider:
 
     name = ANTHROPIC.name
     can_force_tool = False
+    max_request_tokens = None
 
     def __init__(
         self,

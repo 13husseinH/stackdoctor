@@ -131,6 +131,7 @@ def create_openai_compatible(
     price: Price | None,
     base_url: str | None,
     api_key_variable: str | None,
+    max_request_tokens: int | None = None,
     client: Any = None,
 ) -> "OpenAICompatibleProvider":
     """Create the provider for a preset (``groq``, ``ollama``) or ``openai-compatible``.
@@ -168,6 +169,7 @@ def create_openai_compatible(
         thinking_level=thinking_level,
         price=price,
         client=client if client is not None else _client(api_key, url),
+        max_request_tokens=max_request_tokens or spec.max_request_tokens,
     )
 
 
@@ -220,6 +222,7 @@ class OpenAICompatibleProvider:
         thinking_level: str,
         price: Price | None,
         client: Any,
+        max_request_tokens: int | None = None,
     ) -> None:
         if thinking_level not in THINKING_LEVELS:
             raise ValueError(f"thinking_level must be one of {', '.join(THINKING_LEVELS)}")
@@ -230,6 +233,7 @@ class OpenAICompatibleProvider:
         self._thinking_level = thinking_level
         self._price = price
         self._client = client
+        self._max_request_tokens = max_request_tokens
 
     @property
     def name(self) -> str:
@@ -242,6 +246,10 @@ class OpenAICompatibleProvider:
     @property
     def can_force_tool(self) -> bool:
         return self._spec.can_force_tool
+
+    @property
+    def max_request_tokens(self) -> int | None:
+        return self._max_request_tokens
 
     @property
     def settings(self) -> Mapping[str, str]:

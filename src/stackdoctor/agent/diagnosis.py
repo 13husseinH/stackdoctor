@@ -93,8 +93,31 @@ class UnsupportedClaim(_Model):
     problems: tuple[str, ...] = Field(min_length=1)
 
 
+class Attempt(_Model):
+    """One model's part of a run. A run tries the next model only after a provider failure."""
+
+    provider: str
+    model: str
+    settings: dict[str, str] = Field(default_factory=dict)
+    model_calls: int = 0
+    retries: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    thinking_tokens: int = 0
+    # None when the model's price is not known.
+    estimated_cost_usd: float | None = None
+    stop_reason: StopReason
+    stop_detail: str | None = None
+
+
 class RunStats(_Model):
-    """How the run went: model, limits used, and why it stopped."""
+    """How the run went: model, limits used, and why it stopped.
+
+    ``provider`` and ``model`` name the model that produced the answer (or
+    the last one tried). The counters are totals over the whole run;
+    ``attempts`` lists every model tried, in order, with its own share and
+    why it stopped.
+    """
 
     provider: str
     model: str
@@ -113,6 +136,7 @@ class RunStats(_Model):
     stop_reason: StopReason
     # A short, redacted explanation when the run stopped early.
     stop_detail: str | None = None
+    attempts: tuple[Attempt, ...] = ()
 
 
 class Diagnosis(_Model):
