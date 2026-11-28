@@ -12,6 +12,13 @@
 <p>Integration validation and root cause analysis for containerized applications.</p>
 
 <p>
+  <a href="https://github.com/13husseinH/stackdoctor/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/13husseinH/stackdoctor/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.12%20%7C%203.13-3776AB?logo=python&logoColor=white" alt="Python 3.12 | 3.13"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/status-pre--alpha-orange" alt="Status: pre-alpha">
+</p>
+
+<p>
   <a href="#quickstart">Quickstart</a> ·
   <a href="#what-it-finds">What it finds</a> ·
   <a href="#usage">Usage</a> ·
@@ -40,15 +47,30 @@ start too late.
 
 StackDoctor finds those integration failures systematically:
 
-- **Discover** how the services in a Docker Compose stack depend on each
-  other, declared or inferred from their configuration.
-- **Validate** the configuration with deterministic rules, and optionally
-  check the running containers.
-- **Diagnose** with an AI agent whose every claim is checked against the
-  evidence StackDoctor actually collected.
+<table>
+<tr>
+<th width="33%">Discover</th>
+<th width="33%">Validate</th>
+<th width="33%">Diagnose</th>
+</tr>
+<tr>
+<td valign="top">Map how the services in a Docker Compose stack depend on each other, declared or inferred from their configuration.</td>
+<td valign="top">Check the configuration with deterministic rules, and optionally the running containers.</td>
+<td valign="top">Investigate with an AI agent whose every claim is checked against the evidence StackDoctor collected.</td>
+</tr>
+<tr>
+<td valign="top"><code>stackdoctor scan</code></td>
+<td valign="top"><code>stackdoctor validate</code></td>
+<td valign="top"><code>stackdoctor diagnose</code></td>
+</tr>
+</table>
 
 It is **read-only** and **redacts secrets** before anything leaves the
 engine. `scan` and `validate` need no AI API key at all.
+
+<p align="center">
+  <img src="docs/assets/demo-validate.svg" alt="Terminal output of stackdoctor validate on a project whose DATABASE_URL names the host postgress: error SD101, unknown host, with the hint Did you mean postgres? and the redacted URL as evidence" width="820">
+</p>
 
 ## Quickstart
 
@@ -62,20 +84,10 @@ uv sync
 ```
 
 Try it on one of the bundled fault scenarios, a connection URL with a typo in
-its hostname:
+its hostname. The output is the [demo above](#why-stackdoctor):
 
-```console
-$ uv run stackdoctor validate tests/fixtures/compose/faults/unknown-host
-Project: stackdoctor-fault-unknown-host
-Findings: 1 error, 0 warnings
-
-error   SD101  api  Unknown host "postgress"
-  DATABASE_URL points at "postgress", but no service, network alias or container name in this project answers to that name, so the lookup fails inside the container.
-  hint: Did you mean "postgres"?
-  evidence: services.api.environment.DATABASE_URL = postgres://app:[REDACTED]@postgress:5432/app
-
-Dependencies
-  api -> postgres  depends_on (service_started)
+```bash
+uv run stackdoctor validate tests/fixtures/compose/faults/unknown-host
 ```
 
 The password in the URL is already redacted, and the finding points at the
@@ -397,6 +409,8 @@ need `--run-gemini` and `GEMINI_API_KEY`, and never run in CI.
 
 `scripts/compare_agents.py` runs StackDoctor's agent and HolmesGPT on the
 fault scenarios; see [docs/holmesgpt-comparison.md](docs/holmesgpt-comparison.md).
+`scripts/render_demo.py` regenerates the terminal demo at the top of this
+README from a real `validate` run.
 
 ## Contributing
 
