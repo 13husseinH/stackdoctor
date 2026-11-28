@@ -15,7 +15,7 @@ from stackdoctor.agent.providers.base import LLMProvider, Price, ProviderUnavail
 REPOSITORY_URL = "https://github.com/13husseinH/stackdoctor"
 
 # Thinking levels every provider accepts. Each maps them to its own setting
-# (Gemini's thinking level, for example).
+# (Gemini's thinking level, Groq's reasoning effort, ...).
 THINKING_LEVELS = ("low", "medium", "high")
 DEFAULT_THINKING_LEVEL = "low"
 
@@ -30,14 +30,25 @@ class ProviderSpec:
 
     name: str
     title: str
-    # The optional extra that installs the provider's SDK: stackdoctor[<extra>].
+    # The optional extra that installs the provider's SDK: stackdoctor[<extra>],
+    # and the SDK's package name.
     extra: str
+    package: str
     # The environment variable holding the API key, or None if none is needed.
     key_variable: str | None
     # None: the provider has no sensible default, so --model is required.
     default_model: str | None
     # Where the data goes, for the documentation and `diagnose --help`.
     recipient: str
+    # The OpenAI-compatible endpoint, for providers that use one. None for
+    # providers with their own SDK, and for `openai-compatible` (--base-url).
+    base_url: str | None = None
+    # Whether the provider can require one specific tool call.
+    can_force_tool: bool = True
+    # Whether --thinking-level is sent as the request's reasoning effort.
+    sends_reasoning_effort: bool = False
+    # A model running on this machine: its price is zero.
+    local: bool = False
     max_time_seconds: float = DEFAULT_MAX_TIME_SECONDS
     max_backoff_seconds: float = DEFAULT_MAX_BACKOFF_SECONDS
 
@@ -50,19 +61,71 @@ GEMINI = ProviderSpec(
     name="gemini",
     title="Gemini",
     extra="gemini",
+    package="google-genai",
     key_variable=GEMINI_API_KEY_VARIABLE,
     default_model=GEMINI_DEFAULT_MODEL,
     recipient="Google",
 )
 
-PROVIDER_SPECS: dict[str, ProviderSpec] = {spec.name: spec for spec in (GEMINI,)}
+GROQ = ProviderSpec(
+    name="groq",
+    title="Groq",
+    extra="openai",
+    package="openai",
+    key_variable="GROQ_API_KEY",
+    default_model="openai/gpt-oss-120b",
+    recipient="Groq",
+    base_url="https://api.groq.com/openai/v1",
+    sends_reasoning_effort=True,
+    # The free tier allows 8K tokens per minute, and every request carries the
+    # whole conversation, so a run waits for the per-minute limit to reset
+    # (Retry-After up to a minute) several times.
+    max_time_seconds=600.0,
+    max_backoff_seconds=65.0,
+)
+
+OLLAMA = ProviderSpec(
+    name="ollama",
+    title="Ollama",
+    extra="openai",
+    package="openai",
+    key_variable=None,
+    default_model=None,
+    recipient="the Ollama server on this machine",
+    base_url="http://localhost:11434/v1",
+    # Ollama's OpenAI-compatible API does not support tool_choice.
+    can_force_tool=False,
+    local=True,
+    # Local models can be slow on a laptop.
+    max_time_seconds=600.0,
+)
+
+OPENAI_COMPATIBLE = ProviderSpec(
+    name="openai-compatible",
+    title="OpenAI-compatible",
+    extra="openai",
+    package="openai",
+    key_variable=None,
+    default_model=None,
+    recipient="the server at --base-url",
+)
+
+PROVIDER_SPECS: dict[str, ProviderSpec] = {
+    spec.name: spec for spec in (GEMINI, GROQ, OLLAMA, OPENAI_COMPATIBLE)
+}
 PROVIDERS = tuple(PROVIDER_SPECS)
 DEFAULT_PROVIDER = GEMINI.name
 
 # Key variables of providers StackDoctor does not support (yet), or that an
 # SDK reads on its own. Like the registered keys, they are removed from the
 # MCP server's environment: the server never needs them.
-OTHER_KEY_VARIABLES = ("GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY")
+OTHER_KEY_VARIABLES = (
+    "GOOGLE_API_KEY",
+    "OPENAI_API_KEY",
+    "OPENAI_ADMIN_KEY",
+    "ANTHROPIC_API_KEY",
+    "OPENROUTER_API_KEY",
+)
 
 
 def key_variables() -> tuple[str, ...]:
@@ -71,14 +134,14 @@ def key_variables() -> tuple[str, ...]:
     return tuple(dict.fromkeys((*registered, *OTHER_KEY_VARIABLES)))
 
 
-def install_hint(spec: ProviderSpec, package: str) -> str:
+def install_hint(spec: ProviderSpec) -> str:
     """How to install a provider's SDK. StackDoctor is installed from its repository.
 
     It is not on PyPI, and the unrelated "stackdoctor" package there must
     never be suggested.
     """
     return (
-        f"The {spec.title} provider needs the {package} package from StackDoctor's "
+        f"The {spec.title} provider needs the {spec.package} package from StackDoctor's "
         f"{spec.extra} extra. In a clone of {REPOSITORY_URL}, run "
         f"'uv sync --extra {spec.extra}' (for uv run) or "
         f"'uv tool install \".[{spec.extra}]\"' (for the stackdoctor command). "
@@ -86,7 +149,7 @@ def install_hint(spec: ProviderSpec, package: str) -> str:
     )
 
 
-INSTALL_HINT = install_hint(GEMINI, "google-genai")
+INSTALL_HINT = install_hint(GEMINI)
 
 
 def provider_spec(name: str) -> ProviderSpec:
@@ -109,23 +172,46 @@ def create_provider(
     model: str | None = None,
     thinking_level: str = DEFAULT_THINKING_LEVEL,
     price: Price | None = None,
+    base_url: str | None = None,
+    api_key_variable: str | None = None,
 ) -> LLMProvider:
     """Create a provider by name.
 
-    ``price`` overrides the provider's published price (for a model it does
-    not know).
+    Args:
+        name: A registered provider.
+        model: The model ID; defaults to the provider's default model.
+        thinking_level: One of `THINKING_LEVELS`.
+        price: Overrides the provider's published price (for a model it
+            does not know).
+        base_url: For OpenAI-compatible providers: the endpoint, instead of
+            the preset's. Required for ``openai-compatible``.
+        api_key_variable: For ``openai-compatible``: the environment
+            variable holding the API key, if the server needs one.
 
     Raises:
-        ProviderUnavailableError: if the name is unknown, the provider's SDK is
-            not installed, its API key is not set, or it needs a model and
-            none was given.
+        ProviderUnavailableError: if the name is unknown, the provider's SDK
+            is not installed, its API key is not set, its server cannot be
+            reached, or it needs a model or a base URL and none was given.
     """
     spec = provider_spec(name)
     chosen = model or spec.default_model
-    if chosen is None:  # pragma: no cover - every provider so far has a default
+    if chosen is None:
         raise ProviderUnavailableError(f"The {spec.title} provider needs --model.")
+    if spec is GEMINI:
+        try:
+            from stackdoctor.agent.providers.gemini import GeminiProvider
+        except ImportError:
+            raise ProviderUnavailableError(install_hint(spec)) from None
+        return GeminiProvider(model=chosen, thinking_level=thinking_level, price=price)
     try:
-        from stackdoctor.agent.providers.gemini import GeminiProvider
+        from stackdoctor.agent.providers.openai_compat import create_openai_compatible
     except ImportError:
-        raise ProviderUnavailableError(INSTALL_HINT) from None
-    return GeminiProvider(model=chosen, thinking_level=thinking_level, price=price)
+        raise ProviderUnavailableError(install_hint(spec)) from None
+    return create_openai_compatible(
+        spec,
+        model=chosen,
+        thinking_level=thinking_level,
+        price=price,
+        base_url=base_url,
+        api_key_variable=api_key_variable,
+    )

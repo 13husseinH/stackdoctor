@@ -168,6 +168,7 @@ async def run_agent(
     live: bool = False,
     limits: Limits | None = None,
     known_secrets: Sequence[str] | None = None,
+    secret_variables: Sequence[str] = (),
     sleep: Sleep = asyncio.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> Diagnosis:
@@ -185,7 +186,11 @@ async def run_agent(
         limits: Bounds on the run.
         known_secrets: Values to remove from everything sent to the provider.
             Defaults to the values of secret-looking variables in this
-            process's environment.
+            process's environment. The values of every known API key
+            variable, and of ``secret_variables``, are always added.
+        secret_variables: More environment variables whose values are
+            secret, whatever their names (such as one named by
+            ``--api-key-env``).
         sleep, clock: Replaceable in tests.
 
     Raises:
@@ -198,6 +203,9 @@ async def run_agent(
             "enforced. Give its price or disable the cost cap."
         )
     secrets = sensitive_environment_values() if known_secrets is None else list(known_secrets)
+    for variable in (*providers.key_variables(), *secret_variables):
+        if value := os.environ.get(variable):
+            secrets.append(value)
     run = _Run(
         provider=provider,
         server=server,

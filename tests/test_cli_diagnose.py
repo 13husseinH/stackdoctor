@@ -78,9 +78,21 @@ class Setup:
             return provider
 
         def fake_server_parameters(
-            project_dir: Path, *, live: bool, probe: bool = False, timeout: float | None = None
+            project_dir: Path,
+            *,
+            live: bool,
+            probe: bool = False,
+            timeout: float | None = None,
+            key_variables: Sequence[str] = (),
         ) -> MCPServer:
-            self.server_args.append({"live": live, "probe": probe, "timeout": timeout})
+            self.server_args.append(
+                {
+                    "live": live,
+                    "probe": probe,
+                    "timeout": timeout,
+                    "key_variables": list(key_variables),
+                }
+            )
             return fixture_server(compose_dir, live_tools=live)
 
         monkeypatch.setattr(cli, "discover", fake_discover)
@@ -250,6 +262,8 @@ def test_options_reach_the_provider_and_the_loop(monkeypatch: pytest.MonkeyPatch
             "model": "gemini-from-env",
             "thinking_level": "high",
             "price": Price(1.0, 2.0),
+            "base_url": None,
+            "api_key_variable": None,
         }
     ]
     assert "--no-cost-cap" in result.stderr
@@ -316,6 +330,61 @@ def test_default_max_time_comes_from_the_provider(monkeypatch: pytest.MonkeyPatc
     assert second.timeout_seconds == 42
 
 
+def test_openai_compatible_options_reach_the_provider_and_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+
+    result = setup.invoke(
+        "--provider",
+        "openai-compatible",
+        "--model",
+        "m",
+        "--base-url",
+        "https://gw.example.com/v1",
+        "--api-key-env",
+        "MY_GATEWAY_TOKEN",
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert setup.provider_args[0]["name"] == "openai-compatible"
+    assert setup.provider_args[0]["base_url"] == "https://gw.example.com/v1"
+    assert setup.provider_args[0]["api_key_variable"] == "MY_GATEWAY_TOKEN"
+    assert setup.server_args[0]["key_variables"] == ["MY_GATEWAY_TOKEN"]
+    assert setup.agent_args[0]["secret_variables"] == ["MY_GATEWAY_TOKEN"]
+
+
+def test_groq_has_longer_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+
+    result = setup.invoke("--provider", "groq")
+
+    assert result.exit_code == 0, result.stderr
+    limits = setup.agent_args[0]["limits"]
+    assert (limits.timeout_seconds, limits.max_backoff_seconds) == (600.0, 65.0)
+
+
+def test_unavailable_openai_compatible_provider_exits_6(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(providers, "create_provider", REAL_CREATE_PROVIDER)
+
+    result = runner.invoke(
+        cli.app,
+        [
+            "diagnose",
+            str(UNKNOWN_HOST),
+            "--provider",
+            "openai-compatible",
+            "--model",
+            "m",
+            "--base-url",
+            "http://example.com/v1",
+        ],
+    )
+
+    assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE
+    assert "Plain http is only allowed" in result.stderr
+
+
 @pytest.mark.parametrize(
     ("args", "message"),
     [
@@ -324,6 +393,8 @@ def test_default_max_time_comes_from_the_provider(monkeypatch: pytest.MonkeyPatc
         (["--max-cost", "0"], "max_cost_usd must be positive"),
         (["--thinking-level", "minimal"], "minimal"),
         (["--provider", "openai"], "openai"),
+        (["--api-key-env", "X"], "--api-key-env is only for --provider openai-compatible"),
+        (["--base-url", "https://x.example/v1"], "--base-url is only for OpenAI-compatible"),
     ],
 )
 def test_invalid_usage_exits_2(
@@ -347,7 +418,9 @@ def test_live_checks_docker_first(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert result.exit_code == 0, result.stderr
     assert checked == ["stackdoctor-fault-unknown-host"]
-    assert setup.server_args == [{"live": True, "probe": True, "timeout": 30.0}]
+    assert setup.server_args == [
+        {"live": True, "probe": True, "timeout": 30.0, "key_variables": []}
+    ]
 
 
 def test_live_without_docker_exits_4(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -370,7 +443,9 @@ def test_static_run_does_not_offer_live_tools(monkeypatch: pytest.MonkeyPatch) -
 
     setup.invoke()
 
-    assert setup.server_args == [{"live": False, "probe": False, "timeout": 30.0}]
+    assert setup.server_args == [
+        {"live": False, "probe": False, "timeout": 30.0, "key_variables": []}
+    ]
 
 
 def _help_text(output: str) -> str:
