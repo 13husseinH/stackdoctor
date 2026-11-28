@@ -71,7 +71,7 @@ Design details are in [docs/architecture.md](docs/architecture.md).
 
 | Implemented | Planned |
 |---|---|
-| CLI: `--help`, `--version`, `python -m stackdoctor` | HolmesGPT comparison results (M4, in progress) |
+| CLI: `--help`, `--version`, `python -m stackdoctor` | HolmesGPT comparison results (M4, [prepared](docs/holmesgpt-comparison.md)) |
 | Docker Compose service discovery (`stackdoctor scan`) | Multiple LLM providers (M5) |
 | Secret redaction in the core engine, with equality labels for comparing secrets | Accuracy, latency and cost benchmarks (M6) |
 | Dependency mapping (declared and inferred) | GitHub Actions deployment validation (M7) |
@@ -330,7 +330,11 @@ uv run pre-commit run --all-files
 
 Tests marked `docker` run real `docker compose` and are skipped by default.
 Run them with `uv run pytest --run-docker` (they are skipped automatically if
-Docker is not available).
+Docker is not available). Tests marked `gemini` call the real Gemini API; they
+need `--run-gemini` and `GEMINI_API_KEY`, and never run in CI.
+
+`scripts/compare_agents.py` runs StackDoctor's agent and HolmesGPT on the
+fault scenarios; see [docs/holmesgpt-comparison.md](docs/holmesgpt-comparison.md).
 
 ## Contributing
 

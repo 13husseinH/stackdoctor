@@ -54,3 +54,6 @@ tmp/
 
 # Real-world Compose corpus checkouts (scripts/corpus.py fetch)
 .corpus-cache/
+
+# Agent comparison runs (scripts/compare_agents.py)
+comparison-results/

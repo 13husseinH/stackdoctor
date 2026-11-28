@@ -1,7 +1,7 @@
 # StackDoctor Architecture
 
 This document records the architectural decisions StackDoctor is built on.
-As of M3, the following exist:
+As of M4 (in progress), the following exist:
 
 - **Compose discovery and secret redaction** (sections 1 and 6) back
   `stackdoctor scan`.
@@ -17,6 +17,10 @@ As of M3, the following exist:
 - **The MCP server** (section 2) exposes all of it through `stackdoctor mcp`.
 - **A real-world corpus** of 39 awesome-compose projects and **runtime
   confirmation** of every fault scenario, in isolation.
+- **StackDoctor's own agent** (`stackdoctor diagnose`, sections 4, 5 and 7):
+  a bounded, hand-written loop over the same MCP tools, with Gemini as the
+  first provider and every citation resolved by the engine. A
+  [comparison with HolmesGPT](holmesgpt-comparison.md) is prepared.
 
 Unit tests run without Docker. Live tests against a real `docker compose` run
 in a separate Ubuntu-only workflow (`.github/workflows/docker-integration.yml`).
@@ -28,7 +32,7 @@ StackDoctor has three layers. Each layer builds on the one below and never
 bypasses it:
 
 ```text
-  StackDoctor agent (M4+)        External agents
+  StackDoctor agent              External agents
   own loop, any LLM provider     (HolmesGPT, Claude, ...)
             |                              |
             +-------- same MCP tools ------+
@@ -119,6 +123,11 @@ are part of the project's definition and are not restricted.
 server starts (`--timeout`, default 30 seconds) and is not a tool argument, so a
 client cannot raise it.
 
+**Server options.** `--no-live-tools` does not register `inspect_compose_runtime`
+at all, so clients can only work from the configuration; StackDoctor's own
+agent uses it unless `diagnose --live` is given. `--log-level` (default INFO)
+sets stderr logging; log messages carry only the redacted text of tool errors.
+
 **Errors.** A `DiscoveryError` becomes an MCP tool error (`is_error`) that
 carries only its already-redacted message. Path errors use fixed messages that
 contain no host paths. Any unexpected exception reaches the client only as the
@@ -133,22 +142,73 @@ tools. StackDoctor does not depend on any particular agent.
 partner. It is not forked, not copied, and not a runtime dependency.
 StackDoctor contains no HolmesGPT source code.
 
-## 4. Independent agent loop (M4+)
+## 4. Independent agent loop
 
-StackDoctor will have its own lightweight investigation agent that uses
-**the same MCP tools** external agents use, so both paths exercise identical
-capabilities.
+StackDoctor has its own lightweight investigation agent
+(`stackdoctor.agent.loop`, run by `stackdoctor diagnose`). It uses **the same
+MCP tools** external agents use, so both paths exercise identical
+capabilities: it is an MCP client of `stackdoctor mcp`, which it starts as a
+subprocess over stdio (tests connect to an in-process server instead).
 
-The loop is implemented by hand first to make tool calling, state management,
-retries, stopping conditions, context management, and structured output
-explicit. A framework such as LangGraph is introduced only if a concrete need
-appears.
+The loop is written by hand to keep tool calling, state, retries, stopping
+conditions and structured output explicit. No agent framework is used; one
+would be introduced only for a demonstrated need.
+
+```text
+diagnose -> discovery (no model; exit 3 if it fails)
+         -> [--live] read-only Docker pre-flight (exit 4)
+         -> loop:  model turn -> tool calls -> redacted, wrapped results -> ...
+         -> submit_diagnosis -> citations resolved by the engine -> Diagnosis
+```
+
+**Tools offered.** `discover_compose_project` and `validate_compose_project`;
+`inspect_compose_runtime` only with `--live`. The server is started with
+`--no-live-tools` otherwise, and the loop also refuses any tool it did not
+offer. The tools take no arguments from the model: the loop passes the project
+directory itself, so the model never sees or chooses host paths. The model
+gives its answer through a local `submit_diagnosis` tool, which works with any
+provider that supports tool calling.
+
+**Limits** (all `diagnose` options): at most 10 tool calls, after which the
+model is asked once to submit; 120 seconds of wall clock for the whole run; a
+150,000-token budget (input, output and thinking); a $0.10 cost cap from the
+model's published price (refused, not ignored, when the price is unknown); and
+3 retries with exponential backoff and jitter for rate limits, server errors
+and network errors, honoring Retry-After. One repair turn is allowed for a
+malformed or badly cited answer, or a text answer instead of a submission.
+Every path through the loop ends, and a run that stops early still returns a
+`Diagnosis` (status `incomplete`, with the stop reason and what was used).
+
+**History.** Each provider session keeps the provider's own message history
+and sends the model's turns back exactly as received. Gemini 3 requires this:
+its function calls carry thought signatures, and a rebuilt history without
+them is rejected.
 
 ## 5. Model-agnostic providers
 
-LLM access goes through a provider abstraction (or LiteLLM), selected with
-`--provider` (for example `gemini`, `openai`, `anthropic`). No provider is
-hard-coded into the engine or the agent.
+LLM access goes through a small interface of StackDoctor's own
+(`stackdoctor.agent.providers.base`): a provider starts a session with a
+system instruction and tool specs, and a session sends a message or tool
+results and returns a turn (text, tool calls, token usage). Errors become one
+`ProviderError` type that says whether a retry makes sense. The loop sees only
+these neutral types, so no SDK type leaks into it.
+
+**Gemini** is the first provider, through Google's official `google-genai`
+SDK (`generate_content`), selected with `--provider gemini`. Its SDK is an
+optional extra (`stackdoctor[gemini]`), imported only when that provider is
+chosen, so `scan`, `validate` and `mcp` need neither the SDK nor a key.
+
+- The API key comes only from `GEMINI_API_KEY`, is passed explicitly (the
+  SDK's `GOOGLE_API_KEY` lookup is never used), and is never stored, logged
+  or printed. The client is pinned to the Gemini Developer API.
+- The default model is `gemini-3.8-flash` (stable, no `-latest` alias), with a
+  low thinking level by default. Thinking tokens are reported separately and
+  priced as output.
+- Automatic function calling and the SDK's own retries are disabled; the loop
+  runs every tool and owns every retry.
+
+More providers (OpenAI, Anthropic) are M5 work. No provider is hard-coded into
+the engine or the loop.
 
 ## 6. Secret redaction
 
@@ -208,8 +268,25 @@ Validation is enforced at three points:
 
 The report's JSON shape is versioned (`schema_version`) and published as
 [`schema/validation-report.schema.json`](schema/validation-report.schema.json),
-which a test keeps in sync with the models. The same mechanism will carry AI
-findings from M4 onward.
+which a test keeps in sync with the models.
+
+**AI findings use the same evidence.** The agent's `Diagnosis`
+([`schema/diagnosis.schema.json`](schema/diagnosis.schema.json)) holds a root
+cause, findings and a suggested fix, each citing `EvidenceRef`s:
+
+1. The model cites `{item, path}`: an evidence item ID from a tool result
+   and a path inside its data.
+2. The engine resolves the path against the evidence the tools actually
+   returned **in that run** (re-validated, and so re-redacted, as it arrived),
+   and records the value found there as the excerpt. The model never supplies
+   excerpts, so it cannot quote data that was not collected.
+3. A citation of an unknown item, a path that does not resolve, or a value
+   too broad to be specific (a whole service) is a problem. The model gets one
+   repair turn; claims whose citations still do not all resolve are kept, but
+   moved to `unsupported` with the reasons, and never count as findings.
+4. `status` is `diagnosed` only when the root cause is supported by resolved
+   citations. `check_diagnosis` resolves every reference again before the
+   diagnosis is returned.
 - A valid evidence reference does not by itself prove a diagnosis. Findings
   are claims supported by evidence, not guaranteed truths.
 - Logs, configuration, and tool results are untrusted data, never instructions
@@ -219,7 +296,19 @@ findings from M4 onward.
 
 - Diagnostic operations are read-only by default. Changes to infrastructure
   require explicit authorization.
-- Tool execution is bounded: timeouts, retry limits, and agent cost limits.
+- Tool execution is bounded: timeouts, retry limits, and agent cost limits
+  (section 4).
+- Everything sent to an AI provider is redacted twice: by the engine, and
+  again by the agent loop, which also replaces the values of secret-looking
+  variables in its own environment (such as the provider's API key). Tool
+  output is wrapped as `{"untrusted_tool_output": ...}`, and the system prompt
+  says it is data, never instructions. Text the model writes is redacted too,
+  and nothing it suggests is executed. The MCP subprocess does not receive
+  provider API keys. A test captures the exact requests sent to the provider
+  and checks that no fixture secret appears in them.
+- Redacted data is still sent to the provider. On the Gemini API free tier,
+  Google may use what it receives to improve its products; `diagnose --help`
+  and the README say so.
 - Live checks are opt-in (`--live`) and read-only. The only live check that
   creates anything is `--probe`: probe containers that are removed when they
   finish, hardened (read-only, no capabilities, unprivileged, resource

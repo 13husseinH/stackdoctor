@@ -78,6 +78,21 @@ If Docker or the Compose plugin is missing, they are skipped even with
 Ubuntu-only `Docker integration` workflow, which is not part of `ci-success`
 yet.
 
+### Live Gemini tests
+
+Tests marked `gemini` call the real Gemini API. They are skipped unless you
+pass `--run-gemini` **and** `GEMINI_API_KEY` is set, and no CI workflow runs
+them. They send only redacted data from the fake fixture projects, but they
+use quota, and on the free tier Google may use the content to improve its
+products.
+
+```bash
+uv run pytest --run-gemini -m gemini
+```
+
+Everything else about the agent is tested with a scripted fake provider
+(`tests/agent_fakes.py`), with no network and no key.
+
 If a live test fails because the Compose output changed (for example after a
 Docker upgrade), recapture the fixture as described in
 `tests/fixtures/compose/basic/README.md` (or `faults/README.md`) and review
