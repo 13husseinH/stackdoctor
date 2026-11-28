@@ -17,9 +17,15 @@ GEMINI_API_KEY_VARIABLE = "GEMINI_API_KEY"
 THINKING_LEVELS = ("low", "medium", "high")
 DEFAULT_THINKING_LEVEL = "low"
 
+REPOSITORY_URL = "https://github.com/13husseinH/stackdoctor"
+
+# StackDoctor is installed from its repository. It is not on PyPI, and the
+# unrelated "stackdoctor" package there must never be suggested.
 INSTALL_HINT = (
-    "The Gemini provider needs the google-genai package. Install StackDoctor with the "
-    "gemini extra, for example: pip install 'stackdoctor[gemini]'"
+    "The Gemini provider needs the google-genai package from StackDoctor's gemini extra. "
+    f"In a clone of {REPOSITORY_URL}, run 'uv sync --extra gemini' (for uv run) or "
+    "'uv tool install \".[gemini]\"' (for the stackdoctor command). "
+    "StackDoctor is not on PyPI: the 'stackdoctor' package there is a different project."
 )
 
 
