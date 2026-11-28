@@ -110,6 +110,9 @@ Ubuntu-only `.github/workflows/docker-integration.yml`, which is not part of
   Code" lines, or similar in commits, PR titles, or PR descriptions.
 - Stage files deliberately (no blind `git add -A`); review the staged diff for
   secrets and generated artifacts before committing.
+- Merging: merge your own PRs once every CI check passes, in order for stacked
+  PRs, using squash merges, and delete the branch afterward. If any check
+  fails, stop and report instead of merging.
 
 ## Roadmap
 
@@ -119,12 +122,12 @@ Ubuntu-only `.github/workflows/docker-integration.yml`, which is not part of
 | M1 | Docker Compose discovery, secret redaction, and minimal MCP server |
 | M2 | Dependency mapping, configuration validation, and first five fault scenarios |
 | M3 | Live connectivity, PostgreSQL diagnostics, and structured evidence |
-| M4 | Independent agentic AI engine and comparison against HolmesGPT |
+| M4 | Independent agentic AI engine |
 | M5 | Multiple LLM providers and agent reliability improvements |
-| M6 | Diagnostic accuracy, evidence quality, latency, and cost benchmarking |
+| M6 | Diagnostic accuracy, evidence quality, latency, and cost benchmarking, including a comparison against HolmesGPT |
 | M7 | GitHub Actions deployment validation integration, documentation, and public v1.0 release |
 
-M7 completes the core project. **Current milestone: M4 in progress** (update this line
+M7 completes the core project. **Current milestone: M4 complete → M5** (update this line
 as milestones complete).
 
 ## Before starting
@@ -159,10 +162,8 @@ Before planning or editing anything in a new session:
   2. a new security decision;
   3. anything destructive or irreversible (deleting files or branches,
      force-pushing, rewriting history);
-  4. merging a PR, unless the user has explicitly authorized merging for the
-     current task; even then, only after every CI check passes;
-  5. anything involving accounts, paid services, or credentials;
-  6. a check that cannot pass without weakening the rules in this file.
+  4. anything involving accounts, paid services, or credentials;
+  5. a check that cannot pass without weakening the rules in this file.
 - **If a step is blocked,** keep going with the parts that do not depend on it,
   and report the blocker at the end.
 - Explain important configuration and decisions; the user is learning the setup.

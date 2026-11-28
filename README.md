@@ -71,7 +71,7 @@ Design details are in [docs/architecture.md](docs/architecture.md).
 
 | Implemented | Planned |
 |---|---|
-| CLI: `--help`, `--version`, `python -m stackdoctor` | HolmesGPT comparison results (M4, [prepared](docs/holmesgpt-comparison.md)) |
+| CLI: `--help`, `--version`, `python -m stackdoctor` | HolmesGPT comparison results (M6, [tooling ready](docs/holmesgpt-comparison.md)) |
 | Docker Compose service discovery (`stackdoctor scan`) | Multiple LLM providers (M5) |
 | Secret redaction in the core engine, with equality labels for comparing secrets | Accuracy, latency and cost benchmarks (M6) |
 | Dependency mapping (declared and inferred) | GitHub Actions deployment validation (M7) |
@@ -296,9 +296,9 @@ stackdoctor diagnose --provider openai   # more providers (M5)
 - [x] **M1**: Docker Compose discovery, secret redaction, and minimal MCP server
 - [x] **M2**: Dependency mapping, configuration validation, and first fault scenarios
 - [x] **M3**: Live connectivity, PostgreSQL diagnostics, and structured evidence
-- [ ] **M4**: Independent agentic AI engine and comparison against HolmesGPT
+- [x] **M4**: Independent agentic AI engine
 - [ ] **M5**: Multiple LLM providers and agent reliability improvements
-- [ ] **M6**: Accuracy, evidence quality, latency, and cost benchmarking
+- [ ] **M6**: Accuracy, evidence quality, latency, and cost benchmarking, including a comparison against HolmesGPT
 - [ ] **M7**: GitHub Actions deployment validation, documentation, and v1.0 release
 
 The initial ecosystem is Docker Compose, PostgreSQL, REST APIs, and container

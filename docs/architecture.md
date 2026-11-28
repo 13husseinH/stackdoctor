@@ -1,7 +1,7 @@
 # StackDoctor Architecture
 
 This document records the architectural decisions StackDoctor is built on.
-As of M4 (in progress), the following exist:
+As of M4 (complete), the following exist:
 
 - **Compose discovery and secret redaction** (sections 1 and 6) back
   `stackdoctor scan`.
@@ -20,7 +20,8 @@ As of M4 (in progress), the following exist:
 - **StackDoctor's own agent** (`stackdoctor diagnose`, sections 4, 5 and 7):
   a bounded, hand-written loop over the same MCP tools, with Gemini as the
   first provider and every citation resolved by the engine. A
-  [comparison with HolmesGPT](holmesgpt-comparison.md) is prepared.
+  [comparison with HolmesGPT](holmesgpt-comparison.md) is planned for M6
+  benchmarking; its tooling is ready.
 
 Unit tests run without Docker. Live tests against a real `docker compose` run
 in a separate Ubuntu-only workflow (`.github/workflows/docker-integration.yml`).
