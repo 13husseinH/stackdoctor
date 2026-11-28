@@ -12,21 +12,20 @@
 <p>Integration validation and root cause analysis for containerized applications.</p>
 
 <p>
-  <a href="#why-stackdoctor">Overview</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#what-it-finds">What it finds</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#how-it-works">How it works</a> ·
   <a href="#roadmap">Roadmap</a> ·
-  <a href="#development">Development</a> ·
-  <a href="#contributing">Contributing</a> ·
-  <a href="#security">Security</a>
+  <a href="#development">Development</a>
 </p>
 
 </div>
 
 > [!WARNING]
-> StackDoctor is in **pre-alpha**. Today it can discover a Docker Compose
-> project and its dependencies with secrets redacted (`stackdoctor scan`), and
-> check its configuration for integration faults (`stackdoctor validate`),
-> from the CLI or from an MCP client (`stackdoctor mcp`). Everything else on
-> this page is planned and is labeled as such.
+> StackDoctor is in **pre-alpha**, and interfaces may still change. It is not
+> published on PyPI yet: install it from source (see [Quickstart](#quickstart)).
+> The `stackdoctor` package currently on PyPI is an unrelated project.
 
 ## Why StackDoctor
 
@@ -35,105 +34,74 @@ PostgreSQL, because its connection string points at `localhost` instead of the
 `db` service.
 
 Health checks look at services one at a time. The failures that hurt most live
-*between* services: wrong hostnames, services on different networks, missing
-environment variables, dependencies that start too late.
+*between* services: wrong hostnames, services on different networks, host ports
+used inside the network, mismatched database credentials, dependencies that
+start too late.
 
-StackDoctor is being built to find those integration failures systematically:
+StackDoctor finds those integration failures systematically:
 
-- **Discover** how the services in a Docker Compose stack depend on each other.
-- **Validate** configuration and verify that services can actually talk.
-- **Diagnose** failures with findings that point to the evidence collected,
-  using any LLM provider you choose, or none at all for validation.
+<table>
+<tr>
+<th width="33%">Discover</th>
+<th width="33%">Validate</th>
+<th width="33%">Diagnose</th>
+</tr>
+<tr>
+<td valign="top">Map how the services in a Docker Compose stack depend on each other, declared or inferred from their configuration.</td>
+<td valign="top">Check the configuration with deterministic rules, and optionally the running containers.</td>
+<td valign="top">Investigate with an AI agent whose every claim is checked against the evidence StackDoctor collected.</td>
+</tr>
+<tr>
+<td valign="top"><code>stackdoctor scan</code></td>
+<td valign="top"><code>stackdoctor validate</code></td>
+<td valign="top"><code>stackdoctor diagnose</code></td>
+</tr>
+</table>
 
-## How it will work
+It is **read-only** and **redacts secrets** before anything leaves the
+engine. `scan` and `validate` need no AI API key at all.
 
-A deterministic engine does the real work. AI agents, whether StackDoctor's
-own or an external one, only reach it through the same MCP tools, and secrets
-are redacted before anything leaves the engine.
+<p align="center">
+  <img src="docs/assets/demo-validate.svg" alt="Terminal output of stackdoctor validate on a project whose DATABASE_URL names the host postgress: error SD101, unknown host, with the hint Did you mean postgres? and the redacted URL as evidence" width="820">
+</p>
 
-```mermaid
-flowchart TB
-    agent["StackDoctor agent<br/>own loop, any LLM provider"]
-    external["External agents<br/>HolmesGPT, Claude, ..."]
-    mcp["MCP interface<br/>official Python SDK"]
-    cli["CLI<br/>Typer"]
-    engine["Deterministic validation engine<br/>discovery, dependency map, config checks,<br/>connectivity, evidence, secret redaction"]
+## Quickstart
 
-    agent -- "same MCP tools" --> mcp
-    external -- "same MCP tools" --> mcp
-    mcp --> engine
-    cli --> engine
-```
-
-Design details are in [docs/architecture.md](docs/architecture.md).
-
-## Status
-
-| Implemented | Planned |
-|---|---|
-| CLI: `--help`, `--version`, `python -m stackdoctor` | HolmesGPT comparison results (M6, [tooling ready](docs/holmesgpt-comparison.md)) |
-| Docker Compose service discovery (`stackdoctor scan`) | Multiple LLM providers (M5) |
-| Secret redaction in the core engine, with equality labels for comparing secrets | Accuracy, latency and cost benchmarks (M6) |
-| Dependency mapping (declared and inferred) | GitHub Actions deployment validation (M7) |
-| Configuration validation with evidence-backed findings (`stackdoctor validate`) | |
-| PostgreSQL configuration checks, including credential mismatches | |
-| Read-only live checks (`validate --live`) and hardened network probes (`--probe`) | |
-| Structured, versioned evidence ([JSON Schema](docs/schema/validation-report.schema.json)) | |
-| Eight fault scenarios ([catalog](docs/fault-scenarios.md)), each confirmed at runtime in isolation | |
-| A real-world corpus of 39 awesome-compose projects ([review](docs/corpus-review.md)) | |
-| MCP server for external AI agents (`stackdoctor mcp`) | |
-| AI investigation agent with evidence-checked diagnoses (`stackdoctor diagnose`, Gemini) | |
-| CI on Linux and Windows, Python 3.12 and 3.13, plus live Docker and runtime tests | |
-| Strict typing, linting, tests, and secret scanning hooks | |
-
-## Usage
-
-`stackdoctor scan` discovers the services, ports, networks, dependencies,
-healthchecks and environment of a Docker Compose project. It needs the Docker
-CLI with the Compose plugin, but no running containers and no AI API key. It is
-read-only: it runs `docker compose config` and never starts or changes
-anything.
-
-The output ends with a dependency map. Declared dependencies come from
-`depends_on`, `links` and `network_mode: service:<name>`. Inferred ones come
-from environment variables that name another service: connection URLs such as
-`DATABASE_URL=postgres://…@db:5432/app`, and `*_HOST` / `*_ADDR` variables
-with an optional matching `*_PORT`. A host is matched against service names,
-network aliases and container names. In `--json` output, the map is the
-`dependencies` list.
+You need [uv](https://docs.astral.sh/uv/), Git, and the Docker CLI with the
+Compose plugin. uv installs the right Python version itself.
 
 ```bash
-stackdoctor scan                          # project in the current directory
-stackdoctor scan path/to/project          # project in another directory
-stackdoctor scan -f compose.yaml -f compose.prod.yaml   # explicit Compose files
-stackdoctor scan --json                   # machine-readable output
+git clone https://github.com/13husseinH/stackdoctor.git
+cd stackdoctor
+uv sync
 ```
 
-Secrets are redacted before anything is printed: values of sensitive variables
-(passwords, tokens, keys) become `[REDACTED]`, and passwords in connection URLs
-are removed while the host and port are kept. Healthcheck commands are not
-shown at all, because they can contain inline credentials. If the project
-cannot be discovered, `scan` prints a redacted error to stderr and exits with
-code 3.
-
-### Validating a project
-
-`stackdoctor validate` checks the same discovered configuration for
-integration problems that Compose itself accepts but that break at runtime. It
-is deterministic and read-only, and it needs no AI API key.
+Try it on one of the bundled fault scenarios, a connection URL with a typo in
+its hostname. The output is the [demo above](#why-stackdoctor):
 
 ```bash
-stackdoctor validate                      # project in the current directory
-stackdoctor validate path/to/project --json
-stackdoctor validate --fail-on warning    # also fail on warnings (for CI)
+uv run stackdoctor validate tests/fixtures/compose/faults/unknown-host
 ```
 
-Each finding has a rule ID, a severity (`error` or `warning`), a message, an
-optional hint, and **evidence**: the path into the collected data it is based
-on, with the redacted value found there. The report also includes the
-dependency map and the evidence items themselves, so every reference can be
-checked against the report alone. The `--json` output follows a versioned JSON
-Schema, [`docs/schema/validation-report.schema.json`](docs/schema/validation-report.schema.json).
+The password in the URL is already redacted, and the finding points at the
+exact value it is based on. Then point it at your own project:
+
+```bash
+uv run stackdoctor scan path/to/project       # services, networks, dependencies
+uv run stackdoctor validate path/to/project   # integration problems
+```
+
+To get a `stackdoctor` command outside the clone, install it as a uv tool
+from the clone (`[gemini]` adds the AI provider):
+
+```bash
+uv tool install ".[gemini]"
+```
+
+## What it finds
+
+Each rule targets a configuration that `docker compose config` accepts but
+that fails at runtime.
 
 | Rule | Finds | Severity |
 |---|---|---|
@@ -146,9 +114,69 @@ Schema, [`docs/schema/validation-report.schema.json`](docs/schema/validation-rep
 | SD107 | The `postgres` image without a superuser password (for example from an unset variable) | warning |
 | SD108 | A PostgreSQL client asking for a database the server does not create | warning |
 
-Every rule targets a configuration that `docker compose config` accepts but
-that fails at runtime. See [`docs/fault-scenarios.md`](docs/fault-scenarios.md)
-for each scenario, its runtime symptom, and the limits of its detection.
+With `--live`, ten more rules (SD201-SD210) check the running project:
+exited or unhealthy containers, missing networks, unreachable ports,
+PostgreSQL errors such as `password authentication failed`, and, with
+`--probe`, names and ports as seen from inside the service's networks.
+
+Each scenario is documented with its runtime symptom and the limits of its
+detection in [`docs/fault-scenarios.md`](docs/fault-scenarios.md), and each
+has been confirmed at runtime in an isolated environment. The rules were also
+run against a [corpus of 39 real-world Compose projects](docs/corpus-review.md).
+
+## Usage
+
+| Command | What it does | Needs |
+|---|---|---|
+| `stackdoctor scan` | Discovers services, ports, networks, dependencies and environment | Docker CLI |
+| `stackdoctor validate` | Checks the configuration for integration problems; `--live` also checks the running containers | Docker CLI (and a running project for `--live`) |
+| `stackdoctor diagnose` | Investigates with an AI agent and explains the root cause | Docker CLI, the `gemini` extra and `GEMINI_API_KEY` |
+| `stackdoctor mcp` | Serves the same tools to MCP clients such as Claude or HolmesGPT | Docker CLI |
+
+All of them are read-only and have `--help`. `scan`, `validate` and
+`diagnose` take the project directory as an optional argument (default: the
+current directory); `mcp` takes the allowed roots instead.
+
+### Scanning a project
+
+`stackdoctor scan` runs `docker compose config` and reports each service's
+image, ports, networks, dependencies, restart policy, healthcheck and
+environment. It needs no running containers and never starts or changes
+anything.
+
+```bash
+stackdoctor scan                          # project in the current directory
+stackdoctor scan path/to/project          # project in another directory
+stackdoctor scan -f compose.yaml -f compose.prod.yaml   # explicit Compose files
+stackdoctor scan --json                   # machine-readable output
+```
+
+The output ends with a dependency map. Declared dependencies come from
+`depends_on`, `links` and `network_mode: service:<name>`. Inferred ones come
+from environment variables that name another service: connection URLs such as
+`DATABASE_URL=postgres://…@db:5432/app`, and `*_HOST` / `*_ADDR` variables
+with an optional matching `*_PORT`. A host is matched against service names,
+network aliases and container names.
+
+Values of sensitive variables (passwords, tokens, keys) become `[REDACTED]`,
+and passwords in connection URLs are removed while the host and port are
+kept. Healthcheck commands are not shown at all, because they can contain
+inline credentials.
+
+### Validating a project
+
+`stackdoctor validate` checks the same configuration against the
+[rules above](#what-it-finds). It is deterministic and needs no AI API key.
+
+```bash
+stackdoctor validate                      # project in the current directory
+stackdoctor validate path/to/project --json
+stackdoctor validate --fail-on warning    # also fail on warnings (for CI)
+```
+
+Each finding has a rule ID, a severity, a message, an optional hint, and
+**evidence**: the path into the collected data it is based on, with the
+redacted value found there. For example:
 
 ```text
 error   SD103  api  db:5433 is a host port
@@ -158,60 +186,52 @@ error   SD103  api  db:5433 is a host port
   evidence: services.db.ports[0] = {"host_ip": null, "protocol": "tcp", "published": "5433", "target": 5432}
 ```
 
-| Exit code | Meaning |
-|---|---|
-| 0 | No findings at or above `--fail-on` (default: `error`) |
-| 1 | Findings at or above `--fail-on` |
-| 2 | Invalid command-line usage |
-| 3 | The project could not be discovered (`scan` uses the same code) |
-| 4 | `--live` only: the live checks could not run (for example, Docker is not running) |
+The report includes the evidence items themselves, so every reference can be
+checked against the report alone. The `--json` output follows a versioned
+[JSON Schema](docs/schema/validation-report.schema.json).
 
 #### Checking the running project
-
-`stackdoctor validate --live` also inspects the project's running containers,
-read-only: whether they exited, restart or are unhealthy, whether they are on
-the networks the configuration lists, whether published ports answer on the
-host, and which known errors PostgreSQL logged (for example
-`password authentication failed`). It never starts or changes the project's
-containers and never reads their environment.
-
-`--live --probe` also checks names, ports and PostgreSQL readiness from inside
-each service's networks, with short-lived, hardened probe containers (no
-credentials are sent). See [`docs/live-checks.md`](docs/live-checks.md) for
-what is collected, the limits, and the live rules (SD201-SD210).
 
 ```bash
 stackdoctor validate --live
 stackdoctor validate --live --probe --fail-on warning
 ```
 
+`--live` also inspects the project's running containers: whether they exited,
+restart or are unhealthy, whether they are on the networks the configuration
+lists, whether published ports answer on the host, and which known errors
+PostgreSQL logged. It never starts or changes the project's containers and
+never reads their environment.
+
+`--probe` also checks names, ports and PostgreSQL readiness from inside each
+service's networks, with short-lived, hardened probe containers that receive
+no credentials. See [`docs/live-checks.md`](docs/live-checks.md) for what is
+collected and the limits.
+
 ### Diagnosing with AI
 
-`stackdoctor diagnose` runs StackDoctor's own investigation agent. It is a
-small, hand-written loop that connects to StackDoctor's MCP server (below) as
-a client and uses the same read-only tools external agents get. The model
-decides which tools to call and then submits a diagnosis: a root cause,
-findings, and a suggested fix, each citing evidence the tools returned.
-
-StackDoctor checks every citation against the evidence it actually collected
-in that run, and records the cited value itself. Claims whose citations do not
-resolve are reported separately as unsupported. A resolvable citation shows
-that the cited data exists; it does not prove the diagnosis, so claims are
-"supported by" evidence, never "proven". Nothing is changed: the suggested
-fix is only text.
-
-Gemini is the first provider. It needs the optional `gemini` extra and an API
-key from [Google AI Studio](https://aistudio.google.com/apikey) in
-`GEMINI_API_KEY`. `scan`, `validate` and `mcp` need neither.
+`stackdoctor diagnose` runs StackDoctor's own investigation agent: a small,
+hand-written loop that uses the same read-only MCP tools external agents get.
+The model decides which tools to call, then submits a root cause, findings and
+a suggested fix, each citing the evidence the tools returned.
 
 ```bash
-pip install 'stackdoctor[gemini]'         # or: uv sync (the dev setup includes it)
+uv tool install ".[gemini]"               # from the clone (uv sync also includes it)
 export GEMINI_API_KEY=...                 # read from this variable only
 stackdoctor diagnose path/to/project      # gemini-3.8-flash, low thinking level
 stackdoctor diagnose --live               # also inspect the running containers
-stackdoctor diagnose --json               # the Diagnosis as JSON (docs/schema/)
-stackdoctor diagnose --model gemini-x --thinking-level high
+stackdoctor diagnose --json               # the diagnosis as JSON
 ```
+
+StackDoctor checks every citation against the evidence it actually collected
+in that run, and records the cited value. Claims whose citations do not
+resolve are reported separately as unsupported. A resolvable citation shows
+that the cited data exists; it does not prove the diagnosis, so claims are
+"supported by" evidence, never "proven". The suggested fix is only text:
+nothing is changed.
+
+Gemini is the first provider; get an API key from
+[Google AI Studio](https://aistudio.google.com/apikey).
 
 > [!IMPORTANT]
 > Data is redacted before it leaves StackDoctor (twice: in the engine, and
@@ -219,33 +239,43 @@ stackdoctor diagnose --model gemini-x --thinking-level high
 > redacted data is still sent to Google. On the Gemini API free tier, Google
 > may use what it receives to improve its products.
 
-Every run is bounded, and every bound is an option: at most 10 tool calls
-(`--max-tool-calls`), 120 seconds (`--max-time`), 150,000 tokens
-(`--max-tokens`), 3 retries for rate limits and server errors
-(`--max-retries`), and a $0.10 cost cap (`--max-cost`, from the model's
-published price; `--no-cost-cap` turns it off). The model can also be set with
-`STACKDOCTOR_MODEL`. The run summary reports tool calls, input, output and
-thinking tokens separately, the estimated cost, and why the run stopped.
+<details>
+<summary><strong>Limits, models and output</strong></summary>
 
-The inspection tool for running containers is offered to the model only with
-`--live`, matching `validate --live`; `--probe` also allows probe containers.
-Tool output is passed to the model as untrusted data, never as instructions.
+Every run is bounded, and every bound is an option:
 
-Exit codes: 0 a diagnosis (or no problem found), 2 invalid usage, 3 the
-project could not be discovered, 4 live checks could not run, 5 no supported
-diagnosis (a limit was reached, or the answer was invalid or unsupported), 6
-the provider is not installed or configured, or it failed.
+| Limit | Default | Option |
+|---|---|---|
+| Tool calls | 10 | `--max-tool-calls` |
+| Wall-clock time | 120 seconds | `--max-time` |
+| Tokens | 150,000 | `--max-tokens` |
+| Retries on rate limits and server errors | 3 | `--max-retries` |
+| Estimated cost, from the model's published price | $0.10 | `--max-cost` (`--no-cost-cap` turns it off) |
+
+The model is set with `--model` or `STACKDOCTOR_MODEL`, and the thinking
+level with `--thinking-level` (`low`, `medium` or `high`). The run summary
+reports tool calls, input, output and thinking tokens separately, the
+estimated cost, and why the run stopped.
+
+The runtime inspection tool is offered to the model only with `--live`,
+matching `validate --live`; `--probe` also allows probe containers. Tool
+output is passed to the model as untrusted data, never as instructions.
+
+`--json` output follows the
+[Diagnosis JSON Schema](docs/schema/diagnosis.schema.json).
+
+</details>
 
 ### Connecting an MCP client
 
 `stackdoctor mcp` runs an [MCP](https://modelcontextprotocol.io) server over
-stdio. It offers three read-only tools: `discover_compose_project`, which
-returns the same redacted result as `stackdoctor scan --json`;
-`validate_compose_project`, which returns the same report as
-`stackdoctor validate --json`; and `inspect_compose_runtime`, which adds the
-live checks of `stackdoctor validate --live`. Agents such as Claude or
-HolmesGPT can call them. `inspect_compose_runtime` runs probe containers only
-when the server is started with `--allow-probes`.
+stdio with three read-only tools:
+
+| Tool | Returns |
+|---|---|
+| `discover_compose_project` | The same redacted result as `stackdoctor scan --json` |
+| `validate_compose_project` | The same report as `stackdoctor validate --json` |
+| `inspect_compose_runtime` | The live checks of `stackdoctor validate --live`; probe containers only with `--allow-probes` |
 
 The tools only reach projects inside the allowed roots. Paths are resolved,
 including `..` and symlinks, before they are checked. Desktop clients start
@@ -267,6 +297,9 @@ explicitly. For example, in Claude Desktop's `claude_desktop_config.json`:
 }
 ```
 
+<details>
+<summary><strong>Server options and troubleshooting</strong></summary>
+
 `--root` can be repeated. `--timeout` (default 30 seconds) bounds each
 `docker compose config` call, and clients cannot change it. `--no-live-tools`
 hides `inspect_compose_runtime` entirely, and `--log-level` (default INFO) sets
@@ -279,16 +312,55 @@ that environment. On Windows, add `"env": {"ProgramFiles": "C:\\Program Files"}`
 to the server entry; Docker uses that variable to find
 `C:\Program Files\Docker\cli-plugins`.
 
-### Planned
+</details>
 
-> [!NOTE]
-> **Planned, not yet implemented.** The interface may change.
+### Exit codes
 
-```bash
-stackdoctor diagnose --provider openai   # more providers (M5)
+| Code | `scan` | `validate` | `diagnose` |
+|---|---|---|---|
+| 0 | Success | No findings at or above `--fail-on` (default: `error`) | A diagnosis, or no problem found |
+| 1 | | Findings at or above `--fail-on` | |
+| 2 | Invalid usage | Invalid usage | Invalid usage |
+| 3 | Project could not be discovered | Project could not be discovered | Project could not be discovered |
+| 4 | | `--live` checks could not run (for example, Docker is not running) | `--live` checks could not run |
+| 5 | | | No supported diagnosis (a limit was reached, or the answer was invalid or unsupported) |
+| 6 | | | The provider is not installed or configured, or it failed |
+
+Errors go to stderr.
+
+## How it works
+
+A deterministic engine does the real work. AI agents, whether StackDoctor's
+own or an external one, only reach it through the same MCP tools, and secrets
+are redacted before anything leaves the engine.
+
+```mermaid
+flowchart TB
+    agent["StackDoctor agent<br/>own loop, any LLM provider"]
+    external["External agents<br/>HolmesGPT, Claude, ..."]
+    mcp["MCP interface<br/>official Python SDK"]
+    cli["CLI<br/>Typer"]
+    engine["Deterministic validation engine<br/>discovery, dependency map, config checks,<br/>connectivity, evidence, secret redaction"]
+
+    agent -- "same MCP tools" --> mcp
+    external -- "same MCP tools" --> mcp
+    mcp --> engine
+    cli --> engine
 ```
 
-<!-- Demo GIF goes here once M1 works (for example recorded with charmbracelet/vhs). -->
+- **Deterministic first.** Discovery uses `docker compose config --format json`,
+  not a custom YAML parser, and every rule is plain code with tests. AI is
+  optional and sits on top.
+- **Read-only by default.** Nothing changes the user's project. Probe
+  containers run only when asked for, and are short-lived and hardened.
+- **Secrets never leave the engine.** Redaction happens in the core, before
+  the CLI, the MCP server, logs or an AI provider see the data. Secrets are
+  compared through equality labels, so a password mismatch is found without
+  revealing either password.
+- **Evidence, checked.** Every finding, deterministic or AI, points at
+  collected evidence, and the references are validated in code.
+
+Design details are in [docs/architecture.md](docs/architecture.md).
 
 ## Roadmap
 
@@ -297,8 +369,8 @@ stackdoctor diagnose --provider openai   # more providers (M5)
 - [x] **M2**: Dependency mapping, configuration validation, and first fault scenarios
 - [x] **M3**: Live connectivity, PostgreSQL diagnostics, and structured evidence
 - [x] **M4**: Independent agentic AI engine
-- [ ] **M5**: Multiple LLM providers and agent reliability improvements
-- [ ] **M6**: Accuracy, evidence quality, latency, and cost benchmarking, including a comparison against HolmesGPT
+- [ ] **M5**: Multiple LLM providers (such as `--provider openai`) and agent reliability improvements
+- [ ] **M6**: Accuracy, evidence quality, latency, and cost benchmarking, including a [comparison against HolmesGPT](docs/holmesgpt-comparison.md)
 - [ ] **M7**: GitHub Actions deployment validation, documentation, and v1.0 release
 
 The initial ecosystem is Docker Compose, PostgreSQL, REST APIs, and container
@@ -307,18 +379,13 @@ possible expansions after v1.0.
 
 ## Development
 
-Requires [uv](https://docs.astral.sh/uv/) and Git. uv installs the pinned
-Python version automatically.
+Set up the clone as in [Quickstart](#quickstart), then install the Git hooks:
 
 ```bash
-git clone https://github.com/13husseinH/stackdoctor.git
-cd stackdoctor
-uv sync
 uv run pre-commit install
-uv run stackdoctor --help
 ```
 
-Quality checks (CI runs the same):
+Quality checks (CI runs the same on Linux and Windows, Python 3.12 and 3.13):
 
 ```bash
 uv run ruff check .
@@ -335,6 +402,8 @@ need `--run-gemini` and `GEMINI_API_KEY`, and never run in CI.
 
 `scripts/compare_agents.py` runs StackDoctor's agent and HolmesGPT on the
 fault scenarios; see [docs/holmesgpt-comparison.md](docs/holmesgpt-comparison.md).
+`scripts/render_demo.py` regenerates the terminal demo at the top of this
+README from a real `validate` run.
 
 ## Contributing
 
