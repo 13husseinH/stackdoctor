@@ -37,6 +37,9 @@ stackdoctor = "stackdoctor.cli:app"
 gemini = [
     "google-genai>=3.6.1",
 ]
+openai = [
+    "openai>=3.60.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14.0"]
@@ -46,6 +49,7 @@ build-backend = "uv_build"
 dev = [
     "google-genai>=3.6.1",
     "mypy>=2.4.1",
+    "openai>=3.60.0",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
@@ -101,8 +105,12 @@ markers = [
     "docker: needs the Docker CLI with Compose v2; opt in with --run-docker",
     # Skipped unless `--run-runtime` is passed and a Docker daemon is running.
     "runtime: starts containers from broken fixtures in isolation; opt in with --run-runtime",
-    # Skipped unless `--run-gemini` is passed and GEMINI_API_KEY is set. Never run in CI.
+    # Live provider tests: skipped unless their option is passed and their key
+    # or server is available (tests/conftest.py). Never run in CI.
     "gemini: calls the real Gemini API; opt in with --run-gemini and GEMINI_API_KEY",
+    "groq: calls the real Groq API; opt in with --run-groq and GROQ_API_KEY",
+    "ollama: calls a local Ollama server; opt in with --run-ollama",
+    "openai_compatible: calls STACKDOCTOR_LIVE_BASE_URL; opt in with --run-openai-compatible",
 ]
 
 [tool.coverage.run]

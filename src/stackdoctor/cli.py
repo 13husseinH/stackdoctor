@@ -238,6 +238,9 @@ def validate(
 
 class ProviderName(StrEnum):
     GEMINI = "gemini"
+    GROQ = "groq"
+    OLLAMA = "ollama"
+    OPENAI_COMPATIBLE = "openai-compatible"
 
 
 class ThinkingLevel(StrEnum):
@@ -258,7 +261,33 @@ def diagnose(
         typer.Option(
             "--model",
             envvar="STACKDOCTOR_MODEL",
-            help="Model ID. Defaults to gemini-3.8-flash.",
+            help=(
+                "Model ID. Defaults: gemini-3.8-flash (gemini), openai/gpt-oss-120b (groq). "
+                "Required for ollama and openai-compatible."
+            ),
+            show_default=False,
+        ),
+    ] = None,
+    base_url: Annotated[
+        str | None,
+        typer.Option(
+            "--base-url",
+            help=(
+                "Endpoint of an OpenAI-compatible API (required for openai-compatible; "
+                "overrides the ollama and groq address). https, or http on this machine only."
+            ),
+            show_default=False,
+        ),
+    ] = None,
+    api_key_env: Annotated[
+        str | None,
+        typer.Option(
+            "--api-key-env",
+            metavar="NAME",
+            help=(
+                "With openai-compatible: the environment variable holding the API key. "
+                "The key itself is never given on the command line."
+            ),
             show_default=False,
         ),
     ] = None,
@@ -291,7 +320,10 @@ def diagnose(
         float | None,
         typer.Option(
             min=1.0,
-            help="Wall-clock seconds for the whole investigation. Defaults to 120.",
+            help=(
+                "Wall-clock seconds for the whole investigation. Defaults to 120, "
+                "or 600 for groq (slow on the free tier) and ollama."
+            ),
             show_default=False,
         ),
     ] = None,
@@ -323,11 +355,15 @@ def diagnose(
     is checked against the collected evidence: claims are supported by
     evidence, not proven. Nothing is changed; a suggested fix is only text.
 
-    Needs GEMINI_API_KEY and the gemini extra. StackDoctor is not on PyPI;
-    in a clone, run: uv sync --extra gemini, or uv tool install ".\[gemini]"
-    for the stackdoctor command. Data is redacted before it is sent, but it
-    is sent to Google. On the Gemini API free tier, Google may use what it
-    receives to improve its products.
+    Providers: gemini (GEMINI_API_KEY, gemini extra), groq (GROQ_API_KEY,
+    openai extra), ollama (a local server, openai extra) and
+    openai-compatible (--base-url, optional --api-key-env, openai extra).
+    StackDoctor is not on PyPI; in a clone, run: uv sync --extra gemini, or
+    uv tool install ".\[gemini]" for the stackdoctor command (likewise for
+    openai). Data is redacted before it is sent, but it is sent to the
+    provider (Google, Groq, or the server at --base-url); with ollama it
+    stays on this machine. On the Gemini API free tier, Google may use what
+    it receives to improve its products.
 
     Exit codes: 0 a diagnosis (or no problem found), 2 invalid usage, 3 the
     project could not be discovered, 4 live checks could not run, 5 no
@@ -336,6 +372,14 @@ def diagnose(
     """
     if probe and not live:
         raise typer.BadParameter("--probe requires --live.", param_hint="--probe")
+    if api_key_env is not None and provider is not ProviderName.OPENAI_COMPATIBLE:
+        raise typer.BadParameter(
+            "--api-key-env is only for --provider openai-compatible.", param_hint="--api-key-env"
+        )
+    if base_url is not None and provider is ProviderName.GEMINI:
+        raise typer.BadParameter(
+            "--base-url is only for OpenAI-compatible providers.", param_hint="--base-url"
+        )
     if (price_input is None) != (price_output is None):
         raise typer.BadParameter(
             "Give both --price-input and --price-output.", param_hint="--price-input"
@@ -373,7 +417,12 @@ def diagnose(
         price = Price(input_per_million=price_input, output_per_million=price_output)
     try:
         llm = providers.create_provider(
-            provider.value, model=model, thinking_level=thinking_level.value, price=price
+            provider.value,
+            model=model,
+            thinking_level=thinking_level.value,
+            price=price,
+            base_url=base_url,
+            api_key_variable=api_key_env,
         )
     except ProviderUnavailableError as error:
         typer.echo(f"Error: {_printable(str(error))}", err=True)
@@ -384,9 +433,16 @@ def diagnose(
         diagnosis = asyncio.run(
             loop.run_agent(
                 llm,
-                loop.server_parameters(directory, live=live, probe=probe, timeout=timeout),
+                loop.server_parameters(
+                    directory,
+                    live=live,
+                    probe=probe,
+                    timeout=timeout,
+                    key_variables=[api_key_env] if api_key_env else [],
+                ),
                 project_dir=str(directory),
                 compose_files=[str(file) for file in compose_files],
+                secret_variables=[api_key_env] if api_key_env else [],
                 live=live,
                 limits=limits,
             )

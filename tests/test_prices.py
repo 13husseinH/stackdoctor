@@ -9,7 +9,7 @@ from stackdoctor.agent.providers.base import Price, Usage
 from stackdoctor.agent.providers.prices import PRICES, price_entry, price_for
 
 # Models StackDoctor documents beyond the defaults.
-DOCUMENTED = [("gemini", "gemini-3.5-flash-lite")]
+DOCUMENTED = [("gemini", "gemini-3.5-flash-lite"), ("groq", "qwen/qwen3.8-27b")]
 
 
 def default_models() -> list[tuple[str, str]]:

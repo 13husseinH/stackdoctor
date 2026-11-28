@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
@@ -48,15 +49,45 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "fixtures, isolated under unique project names on internal networks."
         ),
     )
-    parser.addoption(
-        "--run-gemini",
-        action="store_true",
-        default=False,
-        help=(
-            "Run tests marked `gemini`. They call the real Gemini API with the key in "
-            "GEMINI_API_KEY (redacted fixture data only) and may use quota."
-        ),
-    )
+    for marker, (option, needs, _) in LIVE_PROVIDERS.items():
+        parser.addoption(
+            option,
+            action="store_true",
+            default=False,
+            help=(
+                f"Run tests marked `{marker}`. They call a real model ({needs}) with "
+                "redacted fixture data only, and may use quota."
+            ),
+        )
+
+
+OLLAMA_MODELS_URL = "http://localhost:11434/v1/models"
+
+
+def _ollama_running() -> bool:
+    try:
+        with urllib.request.urlopen(OLLAMA_MODELS_URL, timeout=3):
+            return True
+    except OSError:
+        return False
+
+
+def _environment_has(*names: str) -> Callable[[], bool]:
+    return lambda: all(os.environ.get(name) for name in names)
+
+
+# Opt-in tests against real providers: marker -> (option, what it needs, check).
+# Never run in CI.
+LIVE_PROVIDERS: dict[str, tuple[str, str, Callable[[], bool]]] = {
+    "gemini": ("--run-gemini", "GEMINI_API_KEY", _environment_has("GEMINI_API_KEY")),
+    "groq": ("--run-groq", "GROQ_API_KEY", _environment_has("GROQ_API_KEY")),
+    "ollama": ("--run-ollama", f"an Ollama server at {OLLAMA_MODELS_URL}", _ollama_running),
+    "openai_compatible": (
+        "--run-openai-compatible",
+        "STACKDOCTOR_LIVE_BASE_URL and STACKDOCTOR_LIVE_MODEL",
+        _environment_has("STACKDOCTOR_LIVE_BASE_URL", "STACKDOCTOR_LIVE_MODEL"),
+    ),
+}
 
 
 def _docker_compose_available() -> bool:
@@ -96,9 +127,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     # containers and need a running daemon.
     _skip_unless(config, items, "docker", "--run-docker", _docker_compose_available)
     _skip_unless(config, items, "runtime", "--run-runtime", _docker_daemon_available)
-    _skip_unless(
-        config, items, "gemini", "--run-gemini", lambda: bool(os.environ.get("GEMINI_API_KEY"))
-    )
+    for marker, (option, needs, available) in LIVE_PROVIDERS.items():
+        _skip_unless(config, items, marker, option, available, needs)
 
 
 def _skip_unless(
@@ -107,6 +137,7 @@ def _skip_unless(
     marker: str,
     option: str,
     available: Callable[[], bool],
+    needs: str = "",
 ) -> None:
     marked = [item for item in items if item.get_closest_marker(marker)]
     if not marked:
@@ -114,11 +145,7 @@ def _skip_unless(
     if not config.getoption(option):
         reason = f"needs {option}"
     elif not available():
-        reason = (
-            "GEMINI_API_KEY is not set"
-            if marker == "gemini"
-            else f"Docker is not available for `{marker}` tests"
-        )
+        reason = f"needs {needs}" if needs else f"Docker is not available for `{marker}` tests"
     else:
         return
     for item in marked:

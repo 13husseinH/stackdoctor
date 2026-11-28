@@ -21,7 +21,7 @@ from agent_fakes import FAULTS_DIR, FIXTURES_DIR, fixture_server
 from stackdoctor.agent import providers
 from stackdoctor.agent.diagnosis import SUBMIT_TOOL
 from stackdoctor.agent.loop import DISCOVER_TOOL, VALIDATE_TOOL, Limits, run_agent
-from stackdoctor.agent.providers.base import LLMProvider
+from stackdoctor.agent.providers.base import LLMProvider, Price
 
 SENTINEL = re.compile(r"SD_FAKE_SENTINEL_[A-Z0-9_]+")
 FAKE_KEY = "SD_FAKE_SENTINEL_PROVIDER_API_KEY_1101"
@@ -60,7 +60,42 @@ def gemini_case() -> Case:
     return Case(GeminiProvider(client=client), recorded)
 
 
-CASES: dict[str, Callable[[], Case]] = {"gemini": gemini_case}
+def openai_compatible_case(name: str) -> Callable[[], Case]:
+    def build() -> Case:
+        from stackdoctor.agent.providers import PROVIDER_SPECS
+        from stackdoctor.agent.providers.openai_compat import create_openai_compatible
+        from test_openai_compat_provider import FakeClient, completion, function_call
+
+        client = FakeClient(
+            completion(
+                None,
+                function_call(DISCOVER_TOOL, "{}", id="c1"),
+                function_call(VALIDATE_TOOL, "{}", id="c2"),
+            ),
+            completion(None, function_call(SUBMIT_TOOL, json.dumps(NO_PROBLEM), id="c3")),
+        )
+        provider = create_openai_compatible(
+            PROVIDER_SPECS[name],
+            model="test-model",
+            thinking_level="low",
+            price=Price(1.0, 2.0),
+            base_url="https://llm.example.com/v1" if name == "openai-compatible" else None,
+            api_key_variable="STACKDOCTOR_TEST_GATEWAY_KEY"
+            if name == "openai-compatible"
+            else None,
+            client=client,
+        )
+        return Case(provider, lambda: json.dumps(client.completions.calls, default=str))
+
+    return build
+
+
+CASES: dict[str, Callable[[], Case]] = {
+    "gemini": gemini_case,
+    "groq": openai_compatible_case("groq"),
+    "ollama": openai_compatible_case("ollama"),
+    "openai-compatible": openai_compatible_case("openai-compatible"),
+}
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
@@ -68,7 +103,7 @@ CASES: dict[str, Callable[[], Case]] = {"gemini": gemini_case}
 def test_no_fixture_secret_reaches_the_sdk_request(
     name: str, compose_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for variable in providers.key_variables():
+    for variable in (*providers.key_variables(), "STACKDOCTOR_TEST_GATEWAY_KEY"):
         monkeypatch.setenv(variable, FAKE_KEY)
     secrets = set(SENTINEL.findall((compose_dir / "config.json").read_text("utf-8")))
     assert secrets, f"{compose_dir.name} has no sentinel secrets to test with"
@@ -80,6 +115,8 @@ def test_no_fixture_secret_reaches_the_sdk_request(
             fixture_server(compose_dir),
             project_dir=str(compose_dir),
             limits=Limits(),
+            # As the CLI passes the variable named by --api-key-env.
+            secret_variables=["STACKDOCTOR_TEST_GATEWAY_KEY"],
         )
     )
 

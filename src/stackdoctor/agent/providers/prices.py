@@ -40,6 +40,23 @@ PRICES: dict[tuple[str, str], tuple[PriceEntry, ...]] = {
     ("gemini", "gemini-3.5-flash-lite"): (
         PriceEntry(date.min, Price(0.30, 2.50), GEMINI_PRICING_URL, _GEMINI_CHECKED),
     ),
+    # Groq lists each price on the model's own page.
+    ("groq", "openai/gpt-oss-120b"): (
+        PriceEntry(
+            date.min,
+            Price(0.15, 0.60),
+            "https://console.groq.com/docs/model/openai/gpt-oss-120b",
+            date(2026, 11, 28),
+        ),
+    ),
+    ("groq", "qwen/qwen3.8-27b"): (
+        PriceEntry(
+            date.min,
+            Price(0.80, 4.00),
+            "https://console.groq.com/docs/model/qwen/qwen3.8-27b",
+            date(2026, 11, 28),
+        ),
+    ),
 }
 
 
