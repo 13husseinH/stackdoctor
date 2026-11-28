@@ -5,7 +5,7 @@ so StackDoctor works without any provider SDK installed. Gemini needs the
 optional extra: ``stackdoctor[gemini]``.
 """
 
-from stackdoctor.agent.providers.base import LLMProvider, ProviderUnavailableError
+from stackdoctor.agent.providers.base import LLMProvider, Price, ProviderUnavailableError
 
 PROVIDERS = ("gemini",)
 DEFAULT_PROVIDER = "gemini"
@@ -28,8 +28,12 @@ def create_provider(
     *,
     model: str | None = None,
     thinking_level: str = DEFAULT_THINKING_LEVEL,
+    price: Price | None = None,
 ) -> LLMProvider:
     """Create a provider by name.
+
+    ``price`` overrides the provider's published price (for a model it does
+    not know).
 
     Raises:
         ProviderUnavailableError: if the name is unknown, the provider's SDK is
@@ -43,4 +47,6 @@ def create_provider(
         from stackdoctor.agent.providers.gemini import GeminiProvider
     except ImportError:
         raise ProviderUnavailableError(INSTALL_HINT) from None
-    return GeminiProvider(model=model or GEMINI_DEFAULT_MODEL, thinking_level=thinking_level)
+    return GeminiProvider(
+        model=model or GEMINI_DEFAULT_MODEL, thinking_level=thinking_level, price=price
+    )

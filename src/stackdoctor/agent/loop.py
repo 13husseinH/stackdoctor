@@ -142,7 +142,8 @@ def server_parameters(
     """
     if probe and not live:
         raise AgentConfigError("probe requires live")
-    args = ["-m", "stackdoctor", "mcp", "--root", str(project_dir)]
+    # WARNING: the server's routine INFO logs would clutter the user's terminal.
+    args = ["-m", "stackdoctor", "mcp", "--root", str(project_dir), "--log-level", "WARNING"]
     if timeout is not None:
         args += ["--timeout", str(timeout)]
     if not live:

@@ -23,6 +23,7 @@ definition and are not policed here.
 
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -44,6 +45,9 @@ OUTSIDE_ROOTS = "Project directory is outside the allowed roots."
 COMPOSE_FILE_OUTSIDE_ROOTS = "Compose file is outside the allowed roots."
 INVALID_PATH = "Invalid path."
 NOT_FOUND = "Project directory not found inside the allowed roots."
+
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+LOG_LEVELS: tuple[LogLevel, ...] = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
 SERVER_INSTRUCTIONS = (
     "StackDoctor discovers, validates and inspects Docker Compose projects read-only. "
@@ -87,6 +91,7 @@ def create_server(
     live_budget: float = DEFAULT_BUDGET_SECONDS,
     allow_probes: bool = False,
     live_tools: bool = True,
+    log_level: LogLevel = "INFO",
 ) -> MCPServer:
     """Create the StackDoctor MCP server.
 
@@ -103,6 +108,8 @@ def create_server(
         live_tools: Whether to register `inspect_compose_runtime` at all. When
             False, clients can only work from the configuration. StackDoctor's
             own agent turns it off unless `diagnose --live` was given.
+        log_level: The server's log level (logs go to stderr). Log messages
+            carry only the same redacted text as tool errors.
 
     Raises:
         ValueError: if no roots are given.
@@ -116,6 +123,7 @@ def create_server(
         name="stackdoctor",
         version=__version__,
         instructions=SERVER_INSTRUCTIONS,
+        log_level=log_level,
     )
     read_only = ToolAnnotations(
         read_only_hint=True,

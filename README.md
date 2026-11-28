@@ -71,7 +71,7 @@ Design details are in [docs/architecture.md](docs/architecture.md).
 
 | Implemented | Planned |
 |---|---|
-| CLI: `--help`, `--version`, `python -m stackdoctor` | Independent, model-agnostic AI investigation agent (M4) |
+| CLI: `--help`, `--version`, `python -m stackdoctor` | HolmesGPT comparison results (M4, in progress) |
 | Docker Compose service discovery (`stackdoctor scan`) | Multiple LLM providers (M5) |
 | Secret redaction in the core engine, with equality labels for comparing secrets | Accuracy, latency and cost benchmarks (M6) |
 | Dependency mapping (declared and inferred) | GitHub Actions deployment validation (M7) |
@@ -82,6 +82,7 @@ Design details are in [docs/architecture.md](docs/architecture.md).
 | Eight fault scenarios ([catalog](docs/fault-scenarios.md)), each confirmed at runtime in isolation | |
 | A real-world corpus of 39 awesome-compose projects ([review](docs/corpus-review.md)) | |
 | MCP server for external AI agents (`stackdoctor mcp`) | |
+| AI investigation agent with evidence-checked diagnoses (`stackdoctor diagnose`, Gemini) | |
 | CI on Linux and Windows, Python 3.12 and 3.13, plus live Docker and runtime tests | |
 | Strict typing, linting, tests, and secret scanning hooks | |
 
@@ -184,6 +185,57 @@ stackdoctor validate --live
 stackdoctor validate --live --probe --fail-on warning
 ```
 
+### Diagnosing with AI
+
+`stackdoctor diagnose` runs StackDoctor's own investigation agent. It is a
+small, hand-written loop that connects to StackDoctor's MCP server (below) as
+a client and uses the same read-only tools external agents get. The model
+decides which tools to call and then submits a diagnosis: a root cause,
+findings, and a suggested fix, each citing evidence the tools returned.
+
+StackDoctor checks every citation against the evidence it actually collected
+in that run, and records the cited value itself. Claims whose citations do not
+resolve are reported separately as unsupported. A resolvable citation shows
+that the cited data exists; it does not prove the diagnosis, so claims are
+"supported by" evidence, never "proven". Nothing is changed: the suggested
+fix is only text.
+
+Gemini is the first provider. It needs the optional `gemini` extra and an API
+key from [Google AI Studio](https://aistudio.google.com/apikey) in
+`GEMINI_API_KEY`. `scan`, `validate` and `mcp` need neither.
+
+```bash
+pip install 'stackdoctor[gemini]'         # or: uv sync (the dev setup includes it)
+export GEMINI_API_KEY=...                 # read from this variable only
+stackdoctor diagnose path/to/project      # gemini-3.8-flash, low thinking level
+stackdoctor diagnose --live               # also inspect the running containers
+stackdoctor diagnose --json               # the Diagnosis as JSON (docs/schema/)
+stackdoctor diagnose --model gemini-x --thinking-level high
+```
+
+> [!IMPORTANT]
+> Data is redacted before it leaves StackDoctor (twice: in the engine, and
+> again before the provider), and the API key is never logged or stored. The
+> redacted data is still sent to Google. On the Gemini API free tier, Google
+> may use what it receives to improve its products.
+
+Every run is bounded, and every bound is an option: at most 10 tool calls
+(`--max-tool-calls`), 120 seconds (`--max-time`), 150,000 tokens
+(`--max-tokens`), 3 retries for rate limits and server errors
+(`--max-retries`), and a $0.10 cost cap (`--max-cost`, from the model's
+published price; `--no-cost-cap` turns it off). The model can also be set with
+`STACKDOCTOR_MODEL`. The run summary reports tool calls, input, output and
+thinking tokens separately, the estimated cost, and why the run stopped.
+
+The inspection tool for running containers is offered to the model only with
+`--live`, matching `validate --live`; `--probe` also allows probe containers.
+Tool output is passed to the model as untrusted data, never as instructions.
+
+Exit codes: 0 a diagnosis (or no problem found), 2 invalid usage, 3 the
+project could not be discovered, 4 live checks could not run, 5 no supported
+diagnosis (a limit was reached, or the answer was invalid or unsupported), 6
+the provider is not installed or configured, or it failed.
+
 ### Connecting an MCP client
 
 `stackdoctor mcp` runs an [MCP](https://modelcontextprotocol.io) server over
@@ -216,8 +268,10 @@ explicitly. For example, in Claude Desktop's `claude_desktop_config.json`:
 ```
 
 `--root` can be repeated. `--timeout` (default 30 seconds) bounds each
-`docker compose config` call, and clients cannot change it. If the client
-cannot find `uv`, use its absolute path as `command`.
+`docker compose config` call, and clients cannot change it. `--no-live-tools`
+hides `inspect_compose_runtime` entirely, and `--log-level` (default INFO) sets
+the server's stderr logging. If the client cannot find `uv`, use its absolute
+path as `command`.
 
 MCP clients usually start servers with only a few environment variables. If the
 tool reports `unknown flag: --format`, Docker cannot find its Compose plugin in
@@ -231,7 +285,7 @@ to the server entry; Docker uses that variable to find
 > **Planned, not yet implemented.** The interface may change.
 
 ```bash
-stackdoctor diagnose --provider openai   # AI-assisted root cause analysis
+stackdoctor diagnose --provider openai   # more providers (M5)
 ```
 
 <!-- Demo GIF goes here once M1 works (for example recorded with charmbracelet/vhs). -->

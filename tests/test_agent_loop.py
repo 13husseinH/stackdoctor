@@ -509,6 +509,8 @@ def test_server_parameters(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
         "mcp",
         "--root",
         str(tmp_path),
+        "--log-level",
+        "WARNING",
         "--timeout",
         "30",
         "--no-live-tools",

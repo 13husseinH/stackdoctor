@@ -1,0 +1,378 @@
+"""Tests for `stackdoctor diagnose`, with a scripted fake provider and no network."""
+
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+from mcp.server.mcpserver import MCPServer
+from pydantic import JsonValue
+from typer.testing import CliRunner
+
+from agent_fakes import (
+    FAULTS_DIR,
+    UNKNOWN_HOST,
+    ScriptedProvider,
+    call,
+    cite,
+    fixture_server,
+    submission,
+    submit,
+    text,
+    tools,
+)
+from stackdoctor import cli
+from stackdoctor.agent import loop, providers
+from stackdoctor.agent.diagnosis import Diagnosis
+from stackdoctor.agent.loop import VALIDATE_TOOL
+from stackdoctor.agent.providers.base import (
+    LLMProvider,
+    Price,
+    ProviderError,
+    ProviderUnavailableError,
+)
+from stackdoctor.discovery import RunResult, discover
+from stackdoctor.live import LiveUnavailableError
+from stackdoctor.models import ComposeProject
+
+runner = CliRunner(env={"TERM": "dumb", "NO_COLOR": "1", "COLUMNS": "200", "LINES": "50"})
+SENTINEL = re.compile(r"SD_FAKE_SENTINEL_[A-Z0-9_]+")
+NO_PROBLEM: dict[str, JsonValue] = {"status": "no_problem_found", "findings": []}
+# Kept before any test replaces them.
+REAL_CREATE_PROVIDER = providers.create_provider
+
+
+class Setup:
+    """Replaces discovery, the provider and the MCP server with test doubles."""
+
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        provider: ScriptedProvider | Exception,
+        compose_dir: Path = UNKNOWN_HOST,
+    ) -> None:
+        self.provider_args: list[dict[str, Any]] = []
+        self.server_args: list[dict[str, Any]] = []
+        self.compose_dir = compose_dir
+        stdout = (compose_dir / "config.json").read_text(encoding="utf-8")
+
+        def fake_runner(args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+            return RunResult(0, stdout, "")
+
+        def fake_discover(
+            project_dir: Path, compose_files: Sequence[Path] = (), *, timeout: float = 30
+        ) -> ComposeProject:
+            return discover(project_dir, compose_files, runner=fake_runner, timeout=timeout)
+
+        def fake_create_provider(name: str, **kwargs: Any) -> LLMProvider:
+            self.provider_args.append({"name": name, **kwargs})
+            if isinstance(provider, Exception):
+                raise provider
+            return provider
+
+        def fake_server_parameters(
+            project_dir: Path, *, live: bool, probe: bool = False, timeout: float | None = None
+        ) -> MCPServer:
+            self.server_args.append({"live": live, "probe": probe, "timeout": timeout})
+            return fixture_server(compose_dir, live_tools=live)
+
+        monkeypatch.setattr(cli, "discover", fake_discover)
+        monkeypatch.setattr(providers, "create_provider", fake_create_provider)
+        monkeypatch.setattr(loop, "server_parameters", fake_server_parameters)
+
+    def invoke(self, *args: str) -> Any:
+        return runner.invoke(cli.app, ["diagnose", str(self.compose_dir), *args])
+
+
+def diagnosed() -> ScriptedProvider:
+    return ScriptedProvider([tools(call(VALIDATE_TOOL)), submit()])
+
+
+# --- Output and exit codes ------------------------------------------------------
+
+
+def test_diagnosis_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+
+    result = setup.invoke()
+
+    assert result.exit_code == 0, result.stderr
+    out = result.stdout
+    assert "Project: stackdoctor-fault-unknown-host" in out
+    assert "Diagnosis: root cause found (supported by the cited evidence, not proven)" in out
+    assert "DATABASE_URL names host postgress" in out
+    assert (
+        "evidence: services.api.environment.DATABASE_URL = "
+        "postgres://app:[REDACTED]@postgress:5432/app"
+    ) in out
+    assert "Suggested fix (not applied)" in out
+    assert "Run: fake fake-model (thinking_level low)" in out
+    assert "1 tool call, 2 model calls, 0 retries" in out
+    assert "tokens: 200 input, 40 output, 14 thinking; estimated cost $0.0004" in out
+    assert "stopped: submitted" in out
+
+
+def test_diagnosis_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+
+    result = setup.invoke("--json")
+
+    assert result.exit_code == 0, result.stderr
+    diagnosis = Diagnosis.model_validate_json(result.stdout)
+    assert diagnosis.status == "diagnosed"
+    assert diagnosis.run.thinking_tokens == 14
+
+
+def test_no_problem_found_exits_0(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, ScriptedProvider([submit(NO_PROBLEM)]))
+
+    result = setup.invoke()
+
+    assert result.exit_code == 0, result.stderr
+    assert "Diagnosis: the agent found no problem" in result.stdout
+
+
+def test_unsupported_diagnosis_exits_5(monkeypatch: pytest.MonkeyPatch) -> None:
+    bad = submission(root=[cite("inspect:db", ["state"])])
+    setup = Setup(
+        monkeypatch, ScriptedProvider([tools(call(VALIDATE_TOOL)), submit(bad), submit(bad)])
+    )
+
+    result = setup.invoke()
+
+    assert result.exit_code == cli.EXIT_NO_DIAGNOSIS
+    assert "Unsupported claims (their citations did not resolve)" in result.stdout
+    assert "problem: evidence item 'inspect:db' was not returned" in result.stdout
+
+
+def test_incomplete_run_exits_5(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, ScriptedProvider([text("hmm"), text("still thinking")]))
+
+    result = setup.invoke()
+
+    assert result.exit_code == cli.EXIT_NO_DIAGNOSIS
+    assert "Diagnosis: stopped before an answer" in result.stdout
+    assert "stopped: invalid_output (the model answered in text" in result.stdout
+
+
+def test_provider_failure_exits_6(monkeypatch: pytest.MonkeyPatch) -> None:
+    failure = ProviderError("Gemini API error 403 PERMISSION_DENIED: denied", retryable=False)
+    setup = Setup(monkeypatch, ScriptedProvider([failure]))
+
+    result = setup.invoke()
+
+    assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE
+    assert "stopped: provider_error (Gemini API error 403" in result.stdout
+
+
+def test_unavailable_provider_exits_6(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, ProviderUnavailableError("Set GEMINI_API_KEY to use it."))
+
+    result = setup.invoke()
+
+    assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE
+    assert result.stderr == "Error: Set GEMINI_API_KEY to use it.\n"
+    assert result.stdout == ""
+
+
+def test_missing_api_key_with_the_real_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+    monkeypatch.setattr(providers, "create_provider", REAL_CREATE_PROVIDER)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    result = setup.invoke()
+
+    assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE
+    assert "Set GEMINI_API_KEY" in result.stderr
+
+
+def test_missing_sdk_with_the_real_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+    monkeypatch.setattr(providers, "create_provider", REAL_CREATE_PROVIDER)
+    monkeypatch.setitem(sys.modules, "stackdoctor.agent.providers.gemini", None)
+
+    result = setup.invoke()
+
+    assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE
+    assert "pip install 'stackdoctor[gemini]'" in result.stderr
+
+
+def test_discovery_failure_exits_3_without_calling_the_provider(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+    monkeypatch.setattr(cli, "discover", discover)
+
+    result = runner.invoke(cli.app, ["diagnose", str(tmp_path / "missing")])
+
+    assert result.exit_code == cli.EXIT_DISCOVERY_FAILED
+    assert setup.provider_args == []
+
+
+# --- Options ----------------------------------------------------------------------
+
+
+def test_options_reach_the_provider_and_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = ScriptedProvider([submit(NO_PROBLEM)], price_value=None)
+    setup = Setup(monkeypatch, provider)
+    monkeypatch.setenv("STACKDOCTOR_MODEL", "gemini-from-env")
+
+    result = setup.invoke(
+        "--thinking-level",
+        "HIGH",
+        "--price-input",
+        "1",
+        "--price-output",
+        "2",
+        "--timeout",
+        "9",
+    )
+
+    assert result.exit_code == 2  # the fake provider ignores --price-*, so the cap refuses
+    assert setup.provider_args == [
+        {
+            "name": "gemini",
+            "model": "gemini-from-env",
+            "thinking_level": "high",
+            "price": Price(1.0, 2.0),
+        }
+    ]
+    assert "--no-cost-cap" in result.stderr
+
+
+def test_model_option_and_no_cost_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = ScriptedProvider([submit(NO_PROBLEM)], price_value=None)
+    setup = Setup(monkeypatch, provider)
+
+    result = setup.invoke("--model", "gemini-x", "--no-cost-cap", "--json")
+
+    assert result.exit_code == 0, result.stderr
+    assert setup.provider_args[0]["model"] == "gemini-x"
+    assert json.loads(result.stdout)["run"]["estimated_cost_usd"] is None
+
+
+def test_limits_are_applied(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = ScriptedProvider([tools(call(VALIDATE_TOOL)), tools(call(VALIDATE_TOOL))])
+    setup = Setup(monkeypatch, script)
+
+    result = setup.invoke("--max-tool-calls", "1", "--json")
+
+    assert result.exit_code == cli.EXIT_NO_DIAGNOSIS
+    assert json.loads(result.stdout)["run"]["stop_reason"] == "tool_call_limit"
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--probe"], "--probe requires --live"),
+        (["--price-input", "1"], "Give both --price-input and --price-output"),
+        (["--max-cost", "0"], "max_cost_usd must be positive"),
+        (["--thinking-level", "minimal"], "minimal"),
+        (["--provider", "openai"], "openai"),
+    ],
+)
+def test_invalid_usage_exits_2(
+    monkeypatch: pytest.MonkeyPatch, args: list[str], message: str
+) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+
+    result = setup.invoke(*args)
+
+    assert result.exit_code == 2
+    assert message in result.stderr
+    assert setup.provider_args == []
+
+
+def test_live_checks_docker_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, ScriptedProvider([submit(NO_PROBLEM)]))
+    checked: list[str] = []
+    monkeypatch.setattr(cli, "check_docker", lambda project, timeout: checked.append(project.name))
+
+    result = setup.invoke("--live", "--probe")
+
+    assert result.exit_code == 0, result.stderr
+    assert checked == ["stackdoctor-fault-unknown-host"]
+    assert setup.server_args == [{"live": True, "probe": True, "timeout": 30.0}]
+
+
+def test_live_without_docker_exits_4(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+
+    def unavailable(project: ComposeProject, timeout: float) -> None:
+        raise LiveUnavailableError("docker ps failed with exit code 1.")
+
+    monkeypatch.setattr(cli, "check_docker", unavailable)
+
+    result = setup.invoke("--live")
+
+    assert result.exit_code == cli.EXIT_LIVE_UNAVAILABLE
+    assert "live checks could not run: docker ps failed" in result.stderr
+    assert setup.provider_args == []
+
+
+def test_static_run_does_not_offer_live_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, ScriptedProvider([submit(NO_PROBLEM)]))
+
+    setup.invoke()
+
+    assert setup.server_args == [{"live": False, "probe": False, "timeout": 30.0}]
+
+
+def test_help_warns_about_data_sent_to_google() -> None:
+    result = runner.invoke(cli.app, ["diagnose", "--help"])
+
+    assert result.exit_code == 0
+    assert "free tier, Google may use what it receives" in result.stdout
+    assert "pip install 'stackdoctor[gemini]'" in result.stdout
+
+
+# --- Secrets ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "compose_dir", sorted(p for p in FAULTS_DIR.iterdir() if p.is_dir()), ids=lambda p: p.name
+)
+@pytest.mark.parametrize("json_flag", [[], ["--json"]], ids=["text", "json"])
+def test_output_never_contains_fixture_secrets(
+    monkeypatch: pytest.MonkeyPatch, compose_dir: Path, json_flag: list[str]
+) -> None:
+    config = json.loads((compose_dir / "config.json").read_text(encoding="utf-8"))
+    citations = [
+        cite("config", ["services", name, "environment", key])
+        for name, service in config["services"].items()
+        for key in service.get("environment") or {}
+    ]
+    answer = submission(root=citations[:1], findings=[[ref] for ref in citations])
+    setup = Setup(
+        monkeypatch, ScriptedProvider([tools(call(VALIDATE_TOOL)), submit(answer)]), compose_dir
+    )
+
+    result = setup.invoke(*json_flag)
+
+    assert result.exit_code == 0, result.stderr
+    secrets = set(SENTINEL.findall((compose_dir / "config.json").read_text(encoding="utf-8")))
+    for secret in secrets:
+        assert secret not in result.stdout
+        assert secret not in result.stderr
+
+
+# --- Other commands stay free of the agent ---------------------------------------
+
+
+def test_cli_import_does_not_load_the_agent_or_any_sdk() -> None:
+    code = (
+        "import sys, stackdoctor.cli; "
+        "prefixes = ('stackdoctor.agent', 'google', 'mcp'); "
+        "loaded = [m for m in sys.modules if m.startswith(prefixes)]; "
+        "print(loaded)"
+    )
+
+    completed = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60
+    )
+
+    assert completed.stdout.strip() == "[]"
