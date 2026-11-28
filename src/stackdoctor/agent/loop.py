@@ -35,6 +35,7 @@ project, the loop does.
 
 import asyncio
 import inspect
+import json
 import os
 import random
 import sys
@@ -49,12 +50,13 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent, Tool
 from pydantic import JsonValue, ValidationError
 
-from stackdoctor.agent import providers
+from stackdoctor.agent import compaction, providers
 from stackdoctor.agent.diagnosis import (
     SUBMIT_DESCRIPTION,
     SUBMIT_PARAMETERS,
     SUBMIT_TOOL,
     AIFinding,
+    Attempt,
     Diagnosis,
     RootCause,
     RunStats,
@@ -71,9 +73,11 @@ from stackdoctor.agent.prompts import (
     LIMIT_REACHED,
     SYSTEM_PROMPT,
     TEXT_ONLY,
+    handover_message,
     repair_message,
 )
 from stackdoctor.agent.providers.base import (
+    ErrorKind,
     LLMProvider,
     ProviderError,
     Session,
@@ -97,6 +101,12 @@ MAX_REPAIRS = 1
 # Turns beyond the tool-call limit: the first message, the forced submission
 # after the limit, and a repair. A safety net; the other limits stop first.
 EXTRA_TURNS = 4
+
+# Provider failures after which the next model in the chain is tried: overload,
+# server errors and rate limits that retries did not clear, quotas, and
+# requests too large for the provider. Invalid output (malformed_output) and
+# fatal errors (a bad key, an unknown model, a refusal) never move on.
+FALLBACK_KINDS: frozenset[ErrorKind] = frozenset({"transient", "exhausted", "too_large"})
 
 ServerTarget = MCPServer | StdioServerParameters
 Sleep = Callable[[float], Awaitable[None]]
@@ -163,6 +173,7 @@ async def run_agent(
     provider: LLMProvider,
     server: ServerTarget,
     *,
+    fallbacks: Sequence[LLMProvider] = (),
     project_dir: str,
     compose_files: Sequence[str] = (),
     live: bool = False,
@@ -176,6 +187,9 @@ async def run_agent(
 
     Args:
         provider: The model to use.
+        fallbacks: Models to try next, in order, if a model fails with a
+            provider error in `FALLBACK_KINDS`. Every limit applies to the
+            whole run, not to each model.
         server: StackDoctor's MCP server: `server_parameters(...)` to run it as
             a subprocess, or an `MCPServer` instance (tests).
         project_dir: The project directory as the server should see it.
@@ -194,20 +208,23 @@ async def run_agent(
         sleep, clock: Replaceable in tests.
 
     Raises:
-        AgentConfigError: if a cost cap is set but the model's price is unknown.
+        AgentConfigError: if a cost cap is set but the price of a model in
+            the chain is unknown.
     """
     limits = limits or Limits()
-    if limits.max_cost_usd is not None and provider.price() is None:
-        raise AgentConfigError(
-            f"The price of model {provider.model!r} is not known, so the cost cap cannot be "
-            "enforced. Give its price or disable the cost cap."
-        )
+    chain = (provider, *fallbacks)
+    for model in chain:
+        if limits.max_cost_usd is not None and model.price() is None:
+            raise AgentConfigError(
+                f"The price of model {model.model!r} is not known, so the cost cap cannot be "
+                "enforced. Give its price or disable the cost cap."
+            )
     secrets = sensitive_environment_values() if known_secrets is None else list(known_secrets)
     for variable in (*providers.key_variables(), *secret_variables):
         if value := os.environ.get(variable):
             secrets.append(value)
     run = _Run(
-        provider=provider,
+        chain=chain,
         server=server,
         project_dir=project_dir,
         compose_files=tuple(compose_files),
@@ -269,8 +286,23 @@ class _Stopped:
 
 
 @dataclass
-class _Run:
+class _Attempt:
+    """One model's share of the run."""
+
     provider: LLMProvider
+    model_calls: int = 0
+    retries: int = 0
+    usage: Usage = field(default_factory=Usage)
+    stopped: "_Stopped | None" = None
+
+    def cost(self) -> float | None:
+        price = self.provider.price()
+        return price.cost(self.usage) if price is not None else None
+
+
+@dataclass
+class _Run:
+    chain: tuple[LLMProvider, ...]
     server: ServerTarget
     project_dir: str
     compose_files: tuple[str, ...]
@@ -279,12 +311,28 @@ class _Run:
     secrets: list[str]
     sleep: Sleep
     tool_calls: int = 0
-    model_calls: int = 0
-    retries: int = 0
     repairs: int = 0
-    usage: Usage = field(default_factory=Usage)
     project: str | None = None
     evidence: dict[str, EvidenceItem] = field(default_factory=dict)
+    attempts: list[_Attempt] = field(default_factory=list)
+    # Every tool result so far, as (tool name, wrapped output): handed to a
+    # fallback model so it does not start from nothing.
+    collected: list[tuple[str, dict[str, JsonValue]]] = field(default_factory=list)
+    # Estimated tokens in the current conversation, for providers with a
+    # request-size limit.
+    context_tokens: int = 0
+
+    @property
+    def attempt(self) -> _Attempt:
+        return self.attempts[-1]
+
+    @property
+    def usage(self) -> Usage:
+        return Usage(
+            input_tokens=sum(a.usage.input_tokens for a in self.attempts),
+            output_tokens=sum(a.usage.output_tokens for a in self.attempts),
+            thinking_tokens=sum(a.usage.thinking_tokens for a in self.attempts),
+        )
 
     # --- The loop ---------------------------------------------------------------
 
@@ -307,8 +355,32 @@ class _Run:
             *(ToolSpec(tool.name, _summary(tool.description)) for tool in offered.values()),
             ToolSpec(SUBMIT_TOOL, SUBMIT_DESCRIPTION, SUBMIT_PARAMETERS),
         ]
-        session = self.provider.start(SYSTEM_PROMPT, specs)
-        message: str | list[ToolResult] = INITIAL_MESSAGE
+        for index, provider in enumerate(self.chain):
+            self.attempts.append(_Attempt(provider))
+            try:
+                return await self._converse_with(client, provider, offered, specs)
+            except ProviderError as error:
+                if error.kind not in FALLBACK_KINDS or index + 1 == len(self.chain):
+                    raise
+                # The message is already redacted (see _send).
+                self.attempt.stopped = _Stopped("provider_error", str(error))
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    async def _converse_with(
+        self,
+        client: Client,
+        provider: LLMProvider,
+        offered: Mapping[str, Tool],
+        specs: Sequence[ToolSpec],
+    ) -> "_Answer | _Stopped":
+        """One model's conversation; a fallback model starts with what was collected."""
+        session = provider.start(SYSTEM_PROMPT, specs)
+        self.context_tokens = compaction.estimate_tokens(
+            [SYSTEM_PROMPT, *(vars(spec) for spec in specs)]
+        )
+        message: str | list[ToolResult] = (
+            self._handover(provider) if self.collected else INITIAL_MESSAGE
+        )
         force: str | None = None
 
         for _ in range(self.limits.max_tool_calls + EXTRA_TURNS):
@@ -358,7 +430,8 @@ class _Run:
                     )
                 return _Stopped("invalid_output", "the model did not submit when asked")
 
-            message = [await self._execute(client, call, offered) for call in turn.tool_calls]
+            executed = [await self._execute(client, call, offered) for call in turn.tool_calls]
+            message = self._fit(provider, executed)
             if self.tool_calls >= self.limits.max_tool_calls:
                 force = SUBMIT_TOOL
 
@@ -396,17 +469,29 @@ class _Run:
                     kind = "exhausted"
                 if kind != "transient" or attempt >= self.limits.max_retries:
                     raise ProviderError(detail, kind=kind, status=error.status) from None
-                self.retries += 1
+                self.attempt.retries += 1
                 await self.sleep(self._backoff(attempt, error.retry_after))
                 attempt += 1
                 continue
-            self.model_calls += 1
-            self.usage = Usage(
-                input_tokens=self.usage.input_tokens + turn.usage.input_tokens,
-                output_tokens=self.usage.output_tokens + turn.usage.output_tokens,
-                thinking_tokens=self.usage.thinking_tokens + turn.usage.thinking_tokens,
+            used = self.attempt.usage
+            self.attempt.model_calls += 1
+            self.attempt.usage = Usage(
+                input_tokens=used.input_tokens + turn.usage.input_tokens,
+                output_tokens=used.output_tokens + turn.usage.output_tokens,
+                thinking_tokens=used.thinking_tokens + turn.usage.thinking_tokens,
             )
+            self._track_context(message, turn)
             return turn
+
+    def _track_context(self, message: str | list[ToolResult], turn: Turn) -> None:
+        """Update the conversation's size: the provider's count when it reports one."""
+        if turn.usage.input_tokens:
+            # The model's reasoning is not sent back; its text and calls are.
+            self.context_tokens = turn.usage.input_tokens + turn.usage.output_tokens
+            return
+        sent = message if isinstance(message, str) else [dict(r.content) for r in message]
+        reply = [turn.text, *(dict(call.arguments) for call in turn.tool_calls)]
+        self.context_tokens += compaction.estimate_tokens(sent) + compaction.estimate_tokens(reply)
 
     def _backoff(self, attempt: int, retry_after: float | None) -> float:
         cap = self.limits.max_backoff_seconds
@@ -428,8 +513,72 @@ class _Run:
         return None
 
     def _cost(self) -> float | None:
-        price = self.provider.price()
-        return price.cost(self.usage) if price is not None else None
+        """The run's estimated cost, each model at its own price; None if any is unknown."""
+        costs = [attempt.cost() for attempt in self.attempts]
+        if any(cost is None for cost in costs):
+            return None
+        return sum(cost for cost in costs if cost is not None)
+
+    # --- Request size ---------------------------------------------------------------
+
+    def _budget(self, provider: LLMProvider) -> int | None:
+        limit = provider.max_request_tokens
+        return None if limit is None else limit - self.context_tokens
+
+    def _fit(self, provider: LLMProvider, results: list[ToolResult]) -> list[ToolResult]:
+        """Tool results, compacted if needed to fit the provider's request limit.
+
+        Raises:
+            ProviderError: ``too_large``, if they do not fit even compacted.
+        """
+        budget = self._budget(provider)
+        if budget is None:
+            return results
+        contents: list[JsonValue] = [dict(result.content) for result in results]
+        fitted = compaction.fit(contents, budget)
+        if fitted is None:
+            raise ProviderError(
+                f"the tool results do not fit the {provider.name} request limit of "
+                f"{provider.max_request_tokens} tokens, even shortened",
+                kind="too_large",
+            )
+        if fitted == contents:
+            return results
+        return [
+            ToolResult(
+                result.call, {**cast(dict[str, JsonValue], content), "note": compaction.NOTE}
+            )
+            for result, content in zip(results, fitted, strict=True)
+        ]
+
+    def _handover(self, provider: LLMProvider) -> str:
+        """The first message for a fallback model: the task and the results so far.
+
+        Each result keeps its ``untrusted_tool_output`` wrapper and is
+        redacted again. It is compacted, as tool results are, if the
+        provider has a request limit.
+
+        Raises:
+            ProviderError: ``too_large``, if the results do not fit even
+                compacted.
+        """
+        collected: list[JsonValue] = [
+            {"tool": name, **cast(dict[str, JsonValue], self._redact_json(content))}
+            for name, content in self.collected
+        ]
+        budget = self._budget(provider)
+        if budget is not None:
+            budget -= compaction.estimate_tokens(handover_message(""))
+            fitted = compaction.fit(collected, budget)
+            if fitted is None:
+                raise ProviderError(
+                    f"the collected tool results do not fit the {provider.name} request "
+                    f"limit of {provider.max_request_tokens} tokens, even shortened",
+                    kind="too_large",
+                )
+            if fitted != collected:
+                collected = [*fitted, {"note": compaction.NOTE}]
+        return handover_message(json.dumps(collected, ensure_ascii=False))
 
     # --- Tools --------------------------------------------------------------------
 
@@ -459,7 +608,9 @@ class _Run:
         if self.compose_files:
             arguments["compose_files"] = list(self.compose_files)
         result = await client.call_tool(call.name, arguments)
-        return ToolResult(call, self._wrap(result))
+        wrapped = self._wrap(result)
+        self.collected.append((call.name, wrapped))
+        return ToolResult(call, wrapped)
 
     def _wrap(self, result: CallToolResult) -> dict[str, JsonValue]:
         if result.is_error or result.structured_content is None:
@@ -571,14 +722,18 @@ class _Run:
         return diagnosis
 
     def _stats(self, duration: float, reason: StopReason, detail: str | None) -> RunStats:
+        if self.attempts and self.attempt.stopped is None:
+            self.attempt.stopped = _Stopped(reason, detail or "")
+        # The model that answered, or the last one tried.
+        last = self.attempt.provider if self.attempts else self.chain[0]
         return RunStats(
-            provider=self.provider.name,
-            model=self.provider.model,
-            settings=dict(self.provider.settings),
+            provider=last.name,
+            model=last.model,
+            settings=dict(last.settings),
             live=self.live,
             tool_calls=self.tool_calls,
-            model_calls=self.model_calls,
-            retries=self.retries,
+            model_calls=sum(attempt.model_calls for attempt in self.attempts),
+            retries=sum(attempt.retries for attempt in self.attempts),
             repairs=self.repairs,
             duration_seconds=round(duration, 3),
             input_tokens=self.usage.input_tokens,
@@ -587,6 +742,7 @@ class _Run:
             estimated_cost_usd=self._cost(),
             stop_reason=reason,
             stop_detail=detail,
+            attempts=tuple(_report(attempt) for attempt in self.attempts),
         )
 
     # --- Redaction ----------------------------------------------------------------
@@ -597,6 +753,24 @@ class _Run:
     def _redact_json(self, value: JsonValue) -> JsonValue:
         redacted: JsonValue = redact_json(value, self.secrets)
         return redacted
+
+
+def _report(attempt: _Attempt) -> Attempt:
+    stopped = attempt.stopped
+    assert stopped is not None  # set when the attempt ended
+    return Attempt(
+        provider=attempt.provider.name,
+        model=attempt.provider.model,
+        settings=dict(attempt.provider.settings),
+        model_calls=attempt.model_calls,
+        retries=attempt.retries,
+        input_tokens=attempt.usage.input_tokens,
+        output_tokens=attempt.usage.output_tokens,
+        thinking_tokens=attempt.usage.thinking_tokens,
+        estimated_cost_usd=attempt.cost(),
+        stop_reason=stopped.reason,
+        stop_detail=stopped.detail or None,
+    )
 
 
 def _summary(description: str | None) -> str:

@@ -117,6 +117,23 @@ Timeout = Annotated[
 ]
 
 
+# Providers a --fallback may name. openai-compatible needs its own --base-url.
+FALLBACK_PROVIDERS = ("gemini", "groq", "anthropic", "ollama")
+
+
+def _parse_fallback(value: str) -> tuple[str, str]:
+    """``provider:model``, split at the first colon (Ollama model names contain colons)."""
+    name, _, model = value.partition(":")
+    name = name.strip().lower()
+    if name not in FALLBACK_PROVIDERS or not model.strip():
+        raise typer.BadParameter(
+            f"{_printable(value)!r} is not PROVIDER:MODEL with a provider from "
+            f"{', '.join(FALLBACK_PROVIDERS)}.",
+            param_hint="--fallback",
+        )
+    return name, model.strip()
+
+
 def _files_inside(path: Path, files: list[Path] | None) -> list[Path]:
     """The Compose files, resolved, after checking each is inside the project directory.
 
@@ -293,6 +310,33 @@ def diagnose(
             show_default=False,
         ),
     ] = None,
+    fallback: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--fallback",
+            metavar="PROVIDER:MODEL",
+            help=(
+                "A model to try next if the current one fails with overload, server "
+                "errors, rate limits after retries, an exhausted quota or a request too "
+                "large (repeatable, tried in order; never for invalid output). Providers: "
+                "gemini, groq, anthropic, ollama. Every limit covers the whole run."
+            ),
+            show_default=False,
+        ),
+    ] = None,
+    max_request_tokens: Annotated[
+        int | None,
+        typer.Option(
+            "--max-request-tokens",
+            min=1000,
+            help=(
+                "With an OpenAI-compatible provider: the largest request it accepts, in "
+                "tokens. Tool results are shortened to fit; every evidence ID and path "
+                "stays. Defaults to 6000 for groq, no limit otherwise."
+            ),
+            show_default=False,
+        ),
+    ] = None,
     thinking_level: Annotated[
         ThinkingLevel,
         typer.Option(
@@ -379,10 +423,19 @@ def diagnose(
         raise typer.BadParameter(
             "--api-key-env is only for --provider openai-compatible.", param_hint="--api-key-env"
         )
-    if base_url is not None and provider is ProviderName.GEMINI:
+    if base_url is not None and provider in (ProviderName.GEMINI, ProviderName.ANTHROPIC):
         raise typer.BadParameter(
             "--base-url is only for OpenAI-compatible providers.", param_hint="--base-url"
         )
+    if max_request_tokens is not None and provider in (
+        ProviderName.GEMINI,
+        ProviderName.ANTHROPIC,
+    ):
+        raise typer.BadParameter(
+            "--max-request-tokens is only for OpenAI-compatible providers.",
+            param_hint="--max-request-tokens",
+        )
+    chain = [_parse_fallback(value) for value in fallback or ()]
     if (price_input is None) != (price_output is None):
         raise typer.BadParameter(
             "Give both --price-input and --price-output.", param_hint="--price-input"
@@ -392,15 +445,18 @@ def diagnose(
     from stackdoctor.agent import loop, providers
     from stackdoctor.agent.providers.base import Price, ProviderUnavailableError
 
-    spec = providers.provider_spec(provider.value)
+    # The run's time and backoff defaults suit the slowest provider in the chain.
+    specs = [providers.provider_spec(name) for name in (provider.value, *(n for n, _ in chain))]
     try:
         limits = loop.Limits(
             max_tool_calls=max_tool_calls,
-            timeout_seconds=spec.max_time_seconds if max_time is None else max_time,
+            timeout_seconds=(
+                max(spec.max_time_seconds for spec in specs) if max_time is None else max_time
+            ),
             max_tokens=max_tokens,
             max_retries=max_retries,
             max_cost_usd=None if no_cost_cap else max_cost,
-            max_backoff_seconds=spec.max_backoff_seconds,
+            max_backoff_seconds=max(spec.max_backoff_seconds for spec in specs),
         )
     except loop.AgentConfigError as error:
         raise typer.BadParameter(str(error)) from None
@@ -426,7 +482,14 @@ def diagnose(
             price=price,
             base_url=base_url,
             api_key_variable=api_key_env,
+            max_request_tokens=max_request_tokens,
         )
+        # Every fallback is created now, so a missing key or SDK shows up
+        # before any tokens are spent, not when the first model fails.
+        fallbacks = [
+            providers.create_provider(name, model=chosen, thinking_level=thinking_level.value)
+            for name, chosen in chain
+        ]
     except ProviderUnavailableError as error:
         typer.echo(f"Error: {_printable(str(error))}", err=True)
         raise typer.Exit(code=EXIT_PROVIDER_UNAVAILABLE) from None
@@ -443,6 +506,7 @@ def diagnose(
                     timeout=timeout,
                     key_variables=[api_key_env] if api_key_env else [],
                 ),
+                fallbacks=fallbacks,
                 project_dir=str(directory),
                 compose_files=[str(file) for file in compose_files],
                 secret_variables=[api_key_env] if api_key_env else [],
@@ -628,7 +692,23 @@ def _format_run(diagnosis: "Diagnosis") -> list[str]:
         f"  tokens: {run.input_tokens} input, {run.output_tokens} output, "
         f"{run.thinking_tokens} thinking; estimated cost {cost}",
         f"  stopped: {stopped}",
+        *_format_attempts(diagnosis),
     ]
+
+
+def _format_attempts(diagnosis: "Diagnosis") -> list[str]:
+    """Every model tried, when more than one was: which one answered, and why others stopped."""
+    attempts = diagnosis.run.attempts
+    if len(attempts) < 2:
+        return []
+    lines = ["  models tried, in order:"]
+    for attempt in attempts:
+        stopped = attempt.stop_reason + (f" ({attempt.stop_detail})" if attempt.stop_detail else "")
+        lines.append(
+            f"    {attempt.provider} {attempt.model}: "
+            f"{_count(attempt.model_calls, 'model call')}, stopped: {stopped}"
+        )
+    return lines
 
 
 def _count(number: int, singular: str, plural: str | None = None) -> str:

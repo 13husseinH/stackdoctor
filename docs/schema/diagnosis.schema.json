@@ -41,6 +41,98 @@
       "title": "AIFinding",
       "type": "object"
     },
+    "Attempt": {
+      "additionalProperties": false,
+      "description": "One model's part of a run. A run tries the next model only after a provider failure.",
+      "properties": {
+        "estimated_cost_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Estimated Cost Usd"
+        },
+        "input_tokens": {
+          "default": 0,
+          "title": "Input Tokens",
+          "type": "integer"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "model_calls": {
+          "default": 0,
+          "title": "Model Calls",
+          "type": "integer"
+        },
+        "output_tokens": {
+          "default": 0,
+          "title": "Output Tokens",
+          "type": "integer"
+        },
+        "provider": {
+          "title": "Provider",
+          "type": "string"
+        },
+        "retries": {
+          "default": 0,
+          "title": "Retries",
+          "type": "integer"
+        },
+        "settings": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Settings",
+          "type": "object"
+        },
+        "stop_detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stop Detail"
+        },
+        "stop_reason": {
+          "enum": [
+            "submitted",
+            "tool_call_limit",
+            "timeout",
+            "token_budget",
+            "cost_cap",
+            "invalid_output",
+            "provider_error",
+            "turn_limit",
+            "server_error"
+          ],
+          "title": "Stop Reason",
+          "type": "string"
+        },
+        "thinking_tokens": {
+          "default": 0,
+          "title": "Thinking Tokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "provider",
+        "model",
+        "stop_reason"
+      ],
+      "title": "Attempt",
+      "type": "object"
+    },
     "EvidenceItem": {
       "additionalProperties": false,
       "description": "One piece of collected data that findings can cite.\n\n``data`` holds only allowlisted, already-redacted fields. Every string in it\nis passed through `redact_text` again on validation, as a last line of\ndefense. ``description`` says how the data was collected, in a fixed form\nthat never includes values (for example ``docker inspect api (state)``).\n``collected_at`` is ``None`` for data that does not depend on time, such as\nthe Compose configuration.",
@@ -169,8 +261,16 @@
     },
     "RunStats": {
       "additionalProperties": false,
-      "description": "How the run went: model, limits used, and why it stopped.",
+      "description": "How the run went: model, limits used, and why it stopped.\n\n``provider`` and ``model`` name the model that produced the answer (or\nthe last one tried). The counters are totals over the whole run;\n``attempts`` lists every model tried, in order, with its own share and\nwhy it stopped.",
       "properties": {
+        "attempts": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Attempt"
+          },
+          "title": "Attempts",
+          "type": "array"
+        },
         "duration_seconds": {
           "default": 0.0,
           "title": "Duration Seconds",

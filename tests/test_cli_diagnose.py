@@ -54,6 +54,7 @@ class Setup:
         monkeypatch: pytest.MonkeyPatch,
         provider: ScriptedProvider | Exception,
         compose_dir: Path = UNKNOWN_HOST,
+        fallbacks: Sequence[ScriptedProvider | Exception] = (),
     ) -> None:
         self.provider_args: list[dict[str, Any]] = []
         self.server_args: list[dict[str, Any]] = []
@@ -71,11 +72,14 @@ class Setup:
             self.discovered_files.append(list(compose_files))
             return discover(project_dir, compose_files, runner=fake_runner, timeout=timeout)
 
+        made = [provider, *fallbacks]
+
         def fake_create_provider(name: str, **kwargs: Any) -> LLMProvider:
             self.provider_args.append({"name": name, **kwargs})
-            if isinstance(provider, Exception):
-                raise provider
-            return provider
+            chosen = made.pop(0) if len(made) > 1 else made[0]
+            if isinstance(chosen, Exception):
+                raise chosen
+            return chosen
 
         def fake_server_parameters(
             project_dir: Path,
@@ -264,6 +268,7 @@ def test_options_reach_the_provider_and_the_loop(monkeypatch: pytest.MonkeyPatch
             "price": Price(1.0, 2.0),
             "base_url": None,
             "api_key_variable": None,
+            "max_request_tokens": None,
         }
     ]
     assert "--no-cost-cap" in result.stderr
@@ -354,6 +359,76 @@ def test_openai_compatible_options_reach_the_provider_and_server(
     assert setup.agent_args[0]["secret_variables"] == ["MY_GATEWAY_TOKEN"]
 
 
+def test_fallbacks_are_created_first_and_reach_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    second = ScriptedProvider([], name="groq", model="openai/gpt-oss-120b")
+    third = ScriptedProvider([], name="ollama", model="qwen3:8b", price_value=Price(0, 0))
+    setup = Setup(monkeypatch, diagnosed(), fallbacks=[second, third])
+
+    result = setup.invoke("--fallback", "groq:openai/gpt-oss-120b", "--fallback", "OLLAMA:qwen3:8b")
+
+    assert result.exit_code == 0, result.stderr
+    assert [(a["name"], a.get("model")) for a in setup.provider_args] == [
+        ("gemini", None),
+        ("groq", "openai/gpt-oss-120b"),
+        ("ollama", "qwen3:8b"),  # split at the first colon only
+    ]
+    assert setup.provider_args[1]["thinking_level"] == "low"
+    assert setup.agent_args[0]["fallbacks"] == [second, third]
+    # The run's defaults suit the slowest provider in the chain.
+    limits = setup.agent_args[0]["limits"]
+    assert (limits.timeout_seconds, limits.max_backoff_seconds) == (600.0, 65.0)
+
+
+def test_an_unavailable_fallback_exits_6_before_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    missing = ProviderUnavailableError("Set GROQ_API_KEY to use the Groq provider.")
+    setup = Setup(monkeypatch, diagnosed(), fallbacks=[missing])
+
+    result = setup.invoke("--fallback", "groq:openai/gpt-oss-120b")
+
+    assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE
+    assert "Set GROQ_API_KEY" in result.stderr
+    assert setup.agent_args == []
+
+
+@pytest.mark.parametrize(
+    "value", ["groq", "groq:", ":model", "openai-compatible:m", "openai:gpt-6-luna"]
+)
+def test_invalid_fallbacks_exit_2(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+
+    result = setup.invoke("--fallback", value)
+
+    assert result.exit_code == 2
+    assert "is not PROVIDER:MODEL" in result.stderr
+    assert setup.provider_args == []
+
+
+def test_models_tried_are_listed_in_the_text_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    failing = ScriptedProvider([ProviderError("Gemini API error 503: busy", kind="exhausted")])
+    answering = ScriptedProvider([submit(NO_PROBLEM)], name="groq", model="openai/gpt-oss-120b")
+    setup = Setup(monkeypatch, failing, fallbacks=[answering])
+
+    result = setup.invoke("--fallback", "groq:openai/gpt-oss-120b")
+
+    assert result.exit_code == 0, result.stderr
+    assert "Run: groq openai/gpt-oss-120b" in result.stdout
+    assert "models tried, in order:" in result.stdout
+    assert (
+        "fake fake-model: 0 model calls, stopped: provider_error (Gemini API error 503: busy)"
+        in result.stdout
+    )
+    assert "groq openai/gpt-oss-120b: 1 model call, stopped: submitted" in result.stdout
+
+
+def test_max_request_tokens_reaches_the_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+
+    result = setup.invoke("--provider", "groq", "--max-request-tokens", "4000")
+
+    assert result.exit_code == 0, result.stderr
+    assert setup.provider_args[0]["max_request_tokens"] == 4000
+
+
 def test_groq_has_longer_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     setup = Setup(monkeypatch, diagnosed())
 
@@ -395,6 +470,8 @@ def test_unavailable_openai_compatible_provider_exits_6(monkeypatch: pytest.Monk
         (["--provider", "openai"], "openai"),
         (["--api-key-env", "X"], "--api-key-env is only for --provider openai-compatible"),
         (["--base-url", "https://x.example/v1"], "--base-url is only for OpenAI-compatible"),
+        (["--max-request-tokens", "4000"], "--max-request-tokens is only for OpenAI-compatible"),
+        (["--provider", "anthropic", "--base-url", "https://x.example"], "--base-url is only"),
     ],
 )
 def test_invalid_usage_exits_2(

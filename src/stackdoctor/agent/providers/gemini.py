@@ -63,6 +63,7 @@ class GeminiProvider:
 
     name = "gemini"
     can_force_tool = True
+    max_request_tokens = None
 
     def __init__(
         self,

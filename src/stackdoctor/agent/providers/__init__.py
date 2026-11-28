@@ -49,6 +49,9 @@ class ProviderSpec:
     sends_reasoning_effort: bool = False
     # A model running on this machine: its price is zero.
     local: bool = False
+    # The largest request the provider accepts, in tokens; None for no
+    # limit. Tool results are compacted to stay under it.
+    max_request_tokens: int | None = None
     max_time_seconds: float = DEFAULT_MAX_TIME_SECONDS
     max_backoff_seconds: float = DEFAULT_MAX_BACKOFF_SECONDS
 
@@ -82,6 +85,8 @@ GROQ = ProviderSpec(
     # (Retry-After up to a minute) several times.
     max_time_seconds=600.0,
     max_backoff_seconds=65.0,
+    # Leaves room for the reply within the free tier's 8K tokens per minute.
+    max_request_tokens=6000,
 )
 
 ANTHROPIC = ProviderSpec(
@@ -188,6 +193,7 @@ def create_provider(
     price: Price | None = None,
     base_url: str | None = None,
     api_key_variable: str | None = None,
+    max_request_tokens: int | None = None,
 ) -> LLMProvider:
     """Create a provider by name.
 
@@ -201,6 +207,8 @@ def create_provider(
             the preset's. Required for ``openai-compatible``.
         api_key_variable: For ``openai-compatible``: the environment
             variable holding the API key, if the server needs one.
+        max_request_tokens: For OpenAI-compatible providers: the request
+            limit, instead of the preset's.
 
     Raises:
         ProviderUnavailableError: if the name is unknown, the provider's SDK
@@ -234,4 +242,5 @@ def create_provider(
         price=price,
         base_url=base_url,
         api_key_variable=api_key_variable,
+        max_request_tokens=max_request_tokens,
     )

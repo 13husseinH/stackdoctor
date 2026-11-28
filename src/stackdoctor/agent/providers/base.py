@@ -192,6 +192,15 @@ class LLMProvider(Protocol):
         """Whether `Session.send` can require one specific tool call."""
         ...
 
+    @property
+    def max_request_tokens(self) -> int | None:
+        """The largest request the provider accepts, in tokens, or None for no limit.
+
+        The loop compacts tool results to stay under it (see
+        `stackdoctor.agent.compaction`).
+        """
+        ...
+
     def price(self) -> Price | None:
         """The model's price, or None when it is not known."""
         ...
