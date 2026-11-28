@@ -18,8 +18,9 @@ As of M4 (complete), the following exist:
 - **A real-world corpus** of 39 awesome-compose projects and **runtime
   confirmation** of every fault scenario, in isolation.
 - **StackDoctor's own agent** (`stackdoctor diagnose`, sections 4, 5 and 7):
-  a bounded, hand-written loop over the same MCP tools, with Gemini as the
-  first provider and every citation resolved by the engine. A
+  a bounded, hand-written loop over the same MCP tools, with Gemini, Groq,
+  Anthropic, Ollama and any OpenAI-compatible API as providers, a fallback
+  chain, and every citation resolved by the engine. A
   [comparison with HolmesGPT](holmesgpt-comparison.md) is planned for M6
   benchmarking; its tooling is ready.
 
@@ -179,6 +180,34 @@ and network errors, honoring Retry-After. One repair turn is allowed for a
 malformed or badly cited answer, or a text answer instead of a submission.
 Every path through the loop ends, and a run that stops early still returns a
 `Diagnosis` (status `incomplete`, with the stop reason and what was used).
+Providers that cannot force a tool call (Claude, Ollama) get the same
+instruction in text, and the loop checks what the model did.
+
+**Malformed tool calls** look the same from every provider: a `ToolCall` with
+`error` set (arguments that are not a JSON object), or a `ProviderError` of
+kind `malformed_output` (a call the provider itself rejected). A malformed
+submission uses the repair turn, another malformed call gets an error result,
+and rejected output is sent again once. None of them is retried with backoff
+or moved to a fallback model.
+
+**Fallback chain.** `--fallback PROVIDER:MODEL` adds models to try in order.
+Every `ProviderError` has a kind: `transient` (retried with backoff),
+`exhausted` (a quota, or a Retry-After longer than the backoff cap),
+`too_large`, `malformed_output` or `fatal`. Only `transient` after the
+retries, `exhausted` and `too_large` move on to the next model. Provider
+histories cannot be transplanted, so the next model starts a new conversation
+whose first message carries every tool result collected so far, still wrapped
+as untrusted output and redacted again; the evidence store, and so every
+citation, carries over. All limits cover the whole run. `run.attempts`
+reports each model's share and why it stopped; `run.provider` and
+`run.model` name the model that answered.
+
+**Request limits.** A provider can declare `max_request_tokens` (Groq's free
+tier allows 8K tokens per minute, so 6,000 by default). The loop tracks the
+conversation's size, from the provider's own token counts when reported, and
+shortens new tool results (`stackdoctor.agent.compaction`) to fit: only long
+string values are cut, every key, list item and evidence ID stays, and
+citations resolve against the full local evidence.
 
 **History.** Each provider session keeps the provider's own message history
 and sends the model's turns back exactly as received. Gemini 3 requires this:
@@ -191,8 +220,19 @@ LLM access goes through a small interface of StackDoctor's own
 (`stackdoctor.agent.providers.base`): a provider starts a session with a
 system instruction and tool specs, and a session sends a message or tool
 results and returns a turn (text, tool calls, token usage). Errors become one
-`ProviderError` type that says whether a retry makes sense. The loop sees only
-these neutral types, so no SDK type leaks into it.
+`ProviderError` type whose kind tells the loop whether to retry, move on to a
+fallback model, or stop. The loop sees only these neutral types, so no SDK
+type leaks into it. `stackdoctor.agent.providers` holds the registry
+(`ProviderSpec`: key variable, default model, extra, run defaults) and
+`prices.py` the published prices, each with its source and check date.
+
+Every adapter is hand-written against the provider's official SDK (no
+LiteLLM, no agent framework). Each SDK is an optional extra, imported only
+when its provider is chosen, and each SDK's own retries are disabled so the
+loop owns every retry. Every key is read from its own variable only, passed
+explicitly, removed from the MCP server's environment, and redacted from
+everything sent to any provider. Details per provider are in
+[providers.md](providers.md).
 
 **Gemini** is the first provider, through Google's official `google-genai`
 SDK (`generate_content`), selected with `--provider gemini`. Its SDK is an
@@ -208,8 +248,23 @@ chosen, so `scan`, `validate` and `mcp` need neither the SDK nor a key.
 - Automatic function calling and the SDK's own retries are disabled; the loop
   runs every tool and owns every retry.
 
-More providers (OpenAI, Anthropic) are M5 work. No provider is hard-coded into
-the engine or the loop.
+**OpenAI-compatible** (`openai` extra, Chat Completions with function
+calling): the `groq` and `ollama` presets and `openai-compatible
+--base-url ...` for any other endpoint, OpenAI included. The base URL is
+always passed explicitly (`OPENAI_BASE_URL` is ignored), must use https except
+on loopback, and must not contain credentials or a query string; the SDK's
+`OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` headers are removed. Reasoning tokens
+are split out of `completion_tokens`.
+
+**Anthropic** (`anthropic` extra, Messages API): `ANTHROPIC_API_KEY` and an
+explicit base URL, so `ANTHROPIC_BASE_URL`, an auth token or a stored profile
+cannot redirect requests or switch credentials. Content blocks, thinking
+included, go back unchanged; thinking is adaptive, with `--thinking-level` as
+the effort. Current Claude models reject a forced tool call, so none is sent.
+A refusal ends the run, and Anthropic's server-side fallbacks stay off so the
+report always names the model that answered.
+
+No provider is hard-coded into the engine or the loop.
 
 ## 6. Secret redaction
 
@@ -306,10 +361,12 @@ cause, findings and a suggested fix, each citing `EvidenceRef`s:
   says it is data, never instructions. Text the model writes is redacted too,
   and nothing it suggests is executed. The MCP subprocess does not receive
   provider API keys. A test captures the exact requests sent to the provider
-  and checks that no fixture secret appears in them.
-- Redacted data is still sent to the provider. On the Gemini API free tier,
-  Google may use what it receives to improve its products; `diagnose --help`
-  and the README say so.
+  and checks that no fixture secret appears in them; it runs every
+  registered provider's real adapter with a fake SDK client, and fails if a
+  provider has no case.
+- Redacted data is still sent to the provider (with Ollama it stays on the
+  machine). On the Gemini API free tier, Google may use what it receives to
+  improve its products; `diagnose --help` and the README say so.
 - Live checks are opt-in (`--live`) and read-only. The only live check that
   creates anything is `--probe`: probe containers that are removed when they
   finish, hardened (read-only, no capabilities, unprivileged, resource
