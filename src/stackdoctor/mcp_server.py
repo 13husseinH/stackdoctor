@@ -86,6 +86,7 @@ def create_server(
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     live_budget: float = DEFAULT_BUDGET_SECONDS,
     allow_probes: bool = False,
+    live_tools: bool = True,
 ) -> MCPServer:
     """Create the StackDoctor MCP server.
 
@@ -99,6 +100,9 @@ def create_server(
             `inspect_compose_runtime` call; also fixed here.
         allow_probes: Whether `inspect_compose_runtime` also runs probe
             containers. Decided by whoever starts the server, never by a client.
+        live_tools: Whether to register `inspect_compose_runtime` at all. When
+            False, clients can only work from the configuration. StackDoctor's
+            own agent turns it off unless `diagnose --live` was given.
 
     Raises:
         ValueError: if no roots are given.
@@ -183,6 +187,9 @@ def create_server(
                 project_dir. Each must be inside an allowed root.
         """
         return validate_project(discover_within_roots(project_dir, compose_files))
+
+    if not live_tools:
+        return server
 
     @server.tool(annotations=read_only)
     def inspect_compose_runtime(

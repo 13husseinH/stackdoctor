@@ -9,6 +9,7 @@ from stackdoctor.redaction import (
     redact_json,
     redact_text,
     redact_url_credentials,
+    sensitive_environment_values,
 )
 
 # Obviously fake sentinel values. Tests assert that these never survive redaction.
@@ -253,3 +254,18 @@ def test_redact_json_redacts_strings_at_any_depth_and_keeps_keys() -> None:
     assert list(redacted) == ["auth", "lines", "count", "none"]
     assert redacted["count"] == 3 and redacted["none"] is None
     assert redact_json(redacted) == redacted  # idempotent
+
+
+def test_sensitive_environment_values() -> None:
+    environ = {"GEMINI_API_KEY": "k-1234", "PATH": "/usr/bin", "DB_PASSWORD": "", "TOKEN": "t-5678"}
+
+    assert sensitive_environment_values(environ) == ["k-1234", "t-5678"]
+
+
+def test_redact_json_with_known_values() -> None:
+    value = {"error": ["failed with k-1234"], "count": 3}
+
+    assert redact_json(value, ["k-1234"]) == {
+        "error": [f"failed with {REDACTED}"],
+        "count": 3,
+    }

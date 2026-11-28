@@ -1,0 +1,408 @@
+{
+  "$defs": {
+    "AIFinding": {
+      "additionalProperties": false,
+      "description": "One problem the model identified, with the evidence that supports it.",
+      "properties": {
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          },
+          "minItems": 1,
+          "title": "Evidence",
+          "type": "array"
+        },
+        "explanation": {
+          "title": "Explanation",
+          "type": "string"
+        },
+        "service": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Service"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "explanation",
+        "evidence"
+      ],
+      "title": "AIFinding",
+      "type": "object"
+    },
+    "EvidenceItem": {
+      "additionalProperties": false,
+      "description": "One piece of collected data that findings can cite.\n\n``data`` holds only allowlisted, already-redacted fields. Every string in it\nis passed through `redact_text` again on validation, as a last line of\ndefense. ``description`` says how the data was collected, in a fixed form\nthat never includes values (for example ``docker inspect api (state)``).\n``collected_at`` is ``None`` for data that does not depend on time, such as\nthe Compose configuration.",
+      "properties": {
+        "collected_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Collected At"
+        },
+        "data": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Data",
+          "type": "object"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "compose_config",
+            "container_inspect",
+            "host_probe",
+            "network_probe",
+            "container_log"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subject"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "description",
+        "data"
+      ],
+      "title": "EvidenceItem",
+      "type": "object"
+    },
+    "EvidenceRef": {
+      "additionalProperties": false,
+      "description": "A pointer from a finding to the data that supports it.\n\n``item`` is the ID of an `EvidenceItem` in the same report, and ``path``\naddresses a value inside that item's data by key, for example\n``(\"services\", \"api\", \"environment\", \"DATABASE_URL\")`` in the ``config``\nitem. The path is a tuple rather than a dotted string because service names\nmay contain dots. ``excerpt`` is the (already-redacted) value found there,\nrendered as text.",
+      "properties": {
+        "excerpt": {
+          "title": "Excerpt",
+          "type": "string"
+        },
+        "item": {
+          "default": "config",
+          "title": "Item",
+          "type": "string"
+        },
+        "path": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ]
+          },
+          "title": "Path",
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "excerpt"
+      ],
+      "title": "EvidenceRef",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "RootCause": {
+      "additionalProperties": false,
+      "description": "The most likely root cause, with the evidence that supports it.",
+      "properties": {
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          },
+          "minItems": 1,
+          "title": "Evidence",
+          "type": "array"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        }
+      },
+      "required": [
+        "summary",
+        "evidence"
+      ],
+      "title": "RootCause",
+      "type": "object"
+    },
+    "RunStats": {
+      "additionalProperties": false,
+      "description": "How the run went: model, limits used, and why it stopped.",
+      "properties": {
+        "duration_seconds": {
+          "default": 0.0,
+          "title": "Duration Seconds",
+          "type": "number"
+        },
+        "estimated_cost_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Estimated Cost Usd"
+        },
+        "input_tokens": {
+          "default": 0,
+          "title": "Input Tokens",
+          "type": "integer"
+        },
+        "live": {
+          "default": false,
+          "title": "Live",
+          "type": "boolean"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "model_calls": {
+          "default": 0,
+          "title": "Model Calls",
+          "type": "integer"
+        },
+        "output_tokens": {
+          "default": 0,
+          "title": "Output Tokens",
+          "type": "integer"
+        },
+        "provider": {
+          "title": "Provider",
+          "type": "string"
+        },
+        "repairs": {
+          "default": 0,
+          "title": "Repairs",
+          "type": "integer"
+        },
+        "retries": {
+          "default": 0,
+          "title": "Retries",
+          "type": "integer"
+        },
+        "settings": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Settings",
+          "type": "object"
+        },
+        "stop_detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stop Detail"
+        },
+        "stop_reason": {
+          "enum": [
+            "submitted",
+            "tool_call_limit",
+            "timeout",
+            "token_budget",
+            "cost_cap",
+            "invalid_output",
+            "provider_error",
+            "turn_limit",
+            "server_error"
+          ],
+          "title": "Stop Reason",
+          "type": "string"
+        },
+        "thinking_tokens": {
+          "default": 0,
+          "title": "Thinking Tokens",
+          "type": "integer"
+        },
+        "tool_calls": {
+          "default": 0,
+          "title": "Tool Calls",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "provider",
+        "model",
+        "stop_reason"
+      ],
+      "title": "RunStats",
+      "type": "object"
+    },
+    "UnsupportedClaim": {
+      "additionalProperties": false,
+      "description": "A claim the model made whose citations did not all resolve.",
+      "properties": {
+        "explanation": {
+          "title": "Explanation",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "root_cause",
+            "finding"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "problems": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Problems",
+          "type": "array"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "explanation",
+        "problems"
+      ],
+      "title": "UnsupportedClaim",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The result of `stackdoctor diagnose`.\n\n``status``:\n\n- ``diagnosed``: a root cause supported by at least one resolvable citation;\n- ``no_problem_found``: the model reported no problem;\n- ``unsupported``: the model answered, but no root cause is supported by\n  evidence;\n- ``incomplete``: the run stopped (a limit, invalid output, a provider\n  error) before an answer was accepted.\n\n``evidence`` holds every item the claims cite, so a diagnosis can be\nchecked on its own (`check_diagnosis`).",
+  "properties": {
+    "evidence": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/EvidenceItem"
+      },
+      "title": "Evidence",
+      "type": "array"
+    },
+    "findings": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AIFinding"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "project": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Project"
+    },
+    "root_cause": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RootCause"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "run": {
+      "$ref": "#/$defs/RunStats"
+    },
+    "schema_version": {
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "status": {
+      "enum": [
+        "diagnosed",
+        "no_problem_found",
+        "unsupported",
+        "incomplete"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "suggested_fix": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Suggested Fix"
+    },
+    "unsupported": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/UnsupportedClaim"
+      },
+      "title": "Unsupported",
+      "type": "array"
+    }
+  },
+  "required": [
+    "status",
+    "run"
+  ],
+  "title": "Diagnosis",
+  "type": "object"
+}
