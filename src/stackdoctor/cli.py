@@ -1,17 +1,24 @@
 """Command-line interface for StackDoctor."""
 
+import asyncio
 import io
 import sys
 from collections.abc import Sequence
+from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
 from stackdoctor import __version__
 from stackdoctor.discovery import DEFAULT_TIMEOUT_SECONDS, DiscoveryError, discover
 from stackdoctor.evidence import format_ref
-from stackdoctor.live import DEFAULT_BUDGET_SECONDS, LiveUnavailableError, collect
+from stackdoctor.live import (
+    DEFAULT_BUDGET_SECONDS,
+    LiveUnavailableError,
+    check_docker,
+    collect,
+)
 from stackdoctor.models import (
     ComposeProject,
     Dependency,
@@ -23,6 +30,10 @@ from stackdoctor.models import (
     ValidationReport,
 )
 from stackdoctor.validation import fails, validate_project
+
+if TYPE_CHECKING:
+    # Only for annotations: `scan`, `validate` and `mcp` never import the agent.
+    from stackdoctor.agent.diagnosis import AIFinding, Diagnosis
 
 app = typer.Typer(
     name="stackdoctor",
@@ -76,8 +87,19 @@ def tolerate_unencodable_output() -> None:
 # Exit codes shared by commands that analyze a project.
 EXIT_FINDINGS = 1  # validate: findings at or above --fail-on
 EXIT_DISCOVERY_FAILED = 3  # the project could not be discovered
-EXIT_LIVE_UNAVAILABLE = 4  # validate --live: Docker could not be reached
+EXIT_LIVE_UNAVAILABLE = 4  # validate/diagnose --live: Docker could not be reached
+EXIT_NO_DIAGNOSIS = 5  # diagnose: no supported diagnosis (a limit, invalid output, unsupported)
+EXIT_PROVIDER_UNAVAILABLE = 6  # diagnose: provider not installed or configured, or it failed
 # (2 is Typer's exit code for invalid command-line usage.)
+
+
+class McpLogLevel(StrEnum):
+    DEBUG = "DEBUG"
+    INFO = "INFO"
+    WARNING = "WARNING"
+    ERROR = "ERROR"
+    CRITICAL = "CRITICAL"
+
 
 ProjectPath = Annotated[Path, typer.Argument(help="Directory of the Compose project.")]
 ComposeFiles = Annotated[
@@ -193,6 +215,168 @@ def validate(
         raise typer.Exit(code=EXIT_FINDINGS)
 
 
+class ProviderName(StrEnum):
+    GEMINI = "gemini"
+
+
+class ThinkingLevel(StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
+@app.command()
+def diagnose(
+    path: ProjectPath = Path("."),
+    provider: Annotated[
+        ProviderName, typer.Option("--provider", case_sensitive=False, help="LLM provider.")
+    ] = ProviderName.GEMINI,
+    model: Annotated[
+        str | None,
+        typer.Option(
+            "--model",
+            envvar="STACKDOCTOR_MODEL",
+            help="Model ID. Defaults to gemini-3.8-flash.",
+            show_default=False,
+        ),
+    ] = None,
+    thinking_level: Annotated[
+        ThinkingLevel,
+        typer.Option(
+            "--thinking-level",
+            case_sensitive=False,
+            help="How much the model thinks first. Thinking tokens are billed as output.",
+        ),
+    ] = ThinkingLevel.LOW,
+    live: Annotated[
+        bool,
+        typer.Option("--live", help="Also let the agent inspect running containers (read-only)."),
+    ] = False,
+    probe: Annotated[
+        bool,
+        typer.Option(
+            "--probe", help="With --live: also let it run short-lived, hardened probe containers."
+        ),
+    ] = False,
+    json_output: JsonOutput = False,
+    timeout: Annotated[
+        float, typer.Option(min=1.0, help="Seconds allowed for each Docker command.")
+    ] = DEFAULT_TIMEOUT_SECONDS,
+    max_tool_calls: Annotated[
+        int, typer.Option(min=1, help="Most tool calls the agent may make.")
+    ] = 10,
+    max_time: Annotated[
+        float, typer.Option(min=1.0, help="Wall-clock seconds for the whole investigation.")
+    ] = 120.0,
+    max_tokens: Annotated[
+        int, typer.Option(min=1, help="Token budget: input, output and thinking tokens.")
+    ] = 150_000,
+    max_retries: Annotated[
+        int, typer.Option(min=0, max=10, help="Retries for rate limits and server errors.")
+    ] = 3,
+    max_cost: Annotated[
+        float, typer.Option(min=0.0, help="Cost cap in USD, from the model's published price.")
+    ] = 0.10,
+    no_cost_cap: Annotated[
+        bool, typer.Option("--no-cost-cap", help="Run without a cost cap.")
+    ] = False,
+    price_input: Annotated[
+        float | None,
+        typer.Option(min=0.0, help="USD per million input tokens, for a model without a price."),
+    ] = None,
+    price_output: Annotated[
+        float | None,
+        typer.Option(min=0.0, help="USD per million output tokens, for a model without a price."),
+    ] = None,
+) -> None:
+    r"""Investigate a Compose project with an AI agent and explain the root cause.
+
+    The agent uses StackDoctor's own read-only MCP tools (the same ones
+    external agents see) and cites the evidence they return. Every citation
+    is checked against the collected evidence: claims are supported by
+    evidence, not proven. Nothing is changed; a suggested fix is only text.
+
+    Needs the gemini extra (pip install 'stackdoctor\[gemini]') and
+    GEMINI_API_KEY. Data is redacted before it is sent, but it is sent to
+    Google. On the Gemini API free tier, Google may use what it receives to
+    improve its products.
+
+    Exit codes: 0 a diagnosis (or no problem found), 2 invalid usage, 3 the
+    project could not be discovered, 4 live checks could not run, 5 no
+    supported diagnosis (a limit was reached, or the answer was invalid or
+    unsupported), 6 the provider is not installed or configured, or it failed.
+    """
+    if probe and not live:
+        raise typer.BadParameter("--probe requires --live.", param_hint="--probe")
+    if (price_input is None) != (price_output is None):
+        raise typer.BadParameter(
+            "Give both --price-input and --price-output.", param_hint="--price-input"
+        )
+    # Imported here so other commands never load the agent or the MCP client.
+    from stackdoctor.agent import loop, providers
+    from stackdoctor.agent.providers.base import Price, ProviderUnavailableError
+
+    try:
+        limits = loop.Limits(
+            max_tool_calls=max_tool_calls,
+            timeout_seconds=max_time,
+            max_tokens=max_tokens,
+            max_retries=max_retries,
+            max_cost_usd=None if no_cost_cap else max_cost,
+        )
+    except loop.AgentConfigError as error:
+        raise typer.BadParameter(str(error)) from None
+
+    # Discovery runs first, without the model: a project that cannot be
+    # discovered costs no tokens.
+    project = _discover_or_exit(path, None, timeout)
+    if live:
+        try:
+            check_docker(project, timeout=timeout)
+        except LiveUnavailableError as error:
+            typer.echo(f"Error: live checks could not run: {_printable(str(error))}", err=True)
+            raise typer.Exit(code=EXIT_LIVE_UNAVAILABLE) from None
+
+    price = None
+    if price_input is not None and price_output is not None:
+        price = Price(input_per_million=price_input, output_per_million=price_output)
+    try:
+        llm = providers.create_provider(
+            provider.value, model=model, thinking_level=thinking_level.value, price=price
+        )
+    except ProviderUnavailableError as error:
+        typer.echo(f"Error: {_printable(str(error))}", err=True)
+        raise typer.Exit(code=EXIT_PROVIDER_UNAVAILABLE) from None
+
+    directory = path.resolve()
+    try:
+        diagnosis = asyncio.run(
+            loop.run_agent(
+                llm,
+                loop.server_parameters(directory, live=live, probe=probe, timeout=timeout),
+                project_dir=str(directory),
+                live=live,
+                limits=limits,
+            )
+        )
+    except loop.AgentConfigError as error:
+        typer.echo(
+            f"Error: {_printable(str(error))} Use --price-input and --price-output, "
+            "or --no-cost-cap.",
+            err=True,
+        )
+        raise typer.Exit(code=2) from None
+
+    if json_output:
+        typer.echo(diagnosis.model_dump_json(indent=2))
+    else:
+        typer.echo(format_diagnosis(diagnosis))
+    if diagnosis.run.stop_reason == "provider_error":
+        raise typer.Exit(code=EXIT_PROVIDER_UNAVAILABLE)
+    if diagnosis.status not in ("diagnosed", "no_problem_found"):
+        raise typer.Exit(code=EXIT_NO_DIAGNOSIS)
+
+
 @app.command("mcp")
 def mcp_command(
     roots: Annotated[
@@ -230,6 +414,10 @@ def mcp_command(
             ),
         ),
     ] = False,
+    log_level: Annotated[
+        McpLogLevel,
+        typer.Option("--log-level", case_sensitive=False, help="Log level for stderr."),
+    ] = McpLogLevel.INFO,
 ) -> None:
     """Run the StackDoctor MCP server over stdio.
 
@@ -238,7 +426,7 @@ def mcp_command(
     allowed roots.
     """
     # Imported here so other commands do not pay for loading the MCP SDK.
-    from stackdoctor.mcp_server import create_server
+    from stackdoctor.mcp_server import LOG_LEVELS, create_server
 
     root_paths = roots or [Path.cwd()]
     for root in root_paths:
@@ -252,7 +440,11 @@ def mcp_command(
             "--allow-probes requires the live tool.", param_hint="--allow-probes"
         )
     create_server(
-        root_paths, timeout=timeout, allow_probes=allow_probes, live_tools=not no_live_tools
+        root_paths,
+        timeout=timeout,
+        allow_probes=allow_probes,
+        live_tools=not no_live_tools,
+        log_level=next(level for level in LOG_LEVELS if level == log_level.value),
     ).run("stdio")
 
 
@@ -289,6 +481,67 @@ def format_report(report: ValidationReport) -> str:
         lines.append(_format_live(report.live))
     lines += ["", *format_dependencies(report.dependencies)]
     return "\n".join(_printable(line) for line in lines)
+
+
+_DIAGNOSIS_STATUS = {
+    "diagnosed": "root cause found (supported by the cited evidence, not proven)",
+    "no_problem_found": "the agent found no problem",
+    "unsupported": "no root cause is supported by collected evidence",
+    "incomplete": "stopped before an answer",
+}
+
+
+def format_diagnosis(diagnosis: "Diagnosis") -> str:
+    """Render an agent diagnosis as plain, human-readable text."""
+    lines = [
+        f"Project: {diagnosis.project or '(not discovered)'}",
+        f"Diagnosis: {_DIAGNOSIS_STATUS[diagnosis.status]}",
+    ]
+    if diagnosis.root_cause is not None:
+        lines += ["", "Root cause", f"  {diagnosis.root_cause.summary}"]
+        lines += [
+            f"  evidence: {format_ref(ref)} = {ref.excerpt}"
+            for ref in diagnosis.root_cause.evidence
+        ]
+    if diagnosis.findings:
+        lines += ["", "Findings"]
+        for finding in diagnosis.findings:
+            lines += _format_ai_finding(finding)
+    if diagnosis.unsupported:
+        lines += ["", "Unsupported claims (their citations did not resolve)"]
+        for claim in diagnosis.unsupported:
+            lines.append(f"  - {claim.title}: {claim.explanation}")
+            lines += [f"    problem: {problem}" for problem in claim.problems]
+    if diagnosis.suggested_fix:
+        lines += ["", "Suggested fix (not applied)", f"  {diagnosis.suggested_fix}"]
+    lines += ["", *_format_run(diagnosis)]
+    return "\n".join(_printable(line) for line in lines)
+
+
+def _format_ai_finding(finding: "AIFinding") -> list[str]:
+    service = f" ({finding.service})" if finding.service else ""
+    lines = [f"  - {finding.title}{service}", f"    {finding.explanation}"]
+    lines += [f"    evidence: {format_ref(ref)} = {ref.excerpt}" for ref in finding.evidence]
+    return lines
+
+
+def _format_run(diagnosis: "Diagnosis") -> list[str]:
+    run = diagnosis.run
+    settings = ", ".join(f"{key} {value}" for key, value in run.settings.items())
+    cost = "unknown" if run.estimated_cost_usd is None else f"${run.estimated_cost_usd:.4f}"
+    stopped = run.stop_reason + (f" ({run.stop_detail})" if run.stop_detail else "")
+    return [
+        f"Run: {run.provider} {run.model}" + (f" ({settings})" if settings else ""),
+        f"  {_count(run.tool_calls, 'tool call')}, {_count(run.model_calls, 'model call')}, "
+        f"{_count(run.retries, 'retry', 'retries')}, {run.duration_seconds:.1f}s",
+        f"  tokens: {run.input_tokens} input, {run.output_tokens} output, "
+        f"{run.thinking_tokens} thinking; estimated cost {cost}",
+        f"  stopped: {stopped}",
+    ]
+
+
+def _count(number: int, singular: str, plural: str | None = None) -> str:
+    return f"{number} {singular if number == 1 else plural or singular + 's'}"
 
 
 def _format_live(summary: LiveSummary) -> str:

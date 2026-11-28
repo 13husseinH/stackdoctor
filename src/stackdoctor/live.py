@@ -195,6 +195,23 @@ def collect(
     return snapshot
 
 
+def check_docker(
+    project: ComposeProject,
+    *,
+    runner: ComposeRunner = subprocess_runner,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> None:
+    """Check, read-only, that Docker answers for ``project`` (`docker ps`, `docker inspect`).
+
+    A cheap pre-flight for callers that run live checks later, such as
+    `stackdoctor diagnose --live`.
+
+    Raises:
+        LiveUnavailableError: if Docker cannot be reached or answers unexpectedly.
+    """
+    _inspect(project, runner=runner, clock=lambda: datetime.now(UTC), timeout=timeout)
+
+
 def _inspect(
     project: ComposeProject, *, runner: ComposeRunner, clock: Clock, timeout: float
 ) -> Snapshot:

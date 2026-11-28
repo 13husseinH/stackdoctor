@@ -365,12 +365,21 @@ class FakeServer:
         self.transports.append(transport)
 
 
+log_levels: list[str] = []
+
+
 def patch_create_server(monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[str, Any]], FakeServer]:
     calls: list[dict[str, Any]] = []
     fake = FakeServer()
+    log_levels.clear()
 
     def fake_create_server(
-        roots: Sequence[Path], *, timeout: float, allow_probes: bool, live_tools: bool
+        roots: Sequence[Path],
+        *,
+        timeout: float,
+        allow_probes: bool,
+        live_tools: bool,
+        log_level: str,
     ) -> FakeServer:
         calls.append(
             {
@@ -380,6 +389,7 @@ def patch_create_server(monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[str,
                 "live_tools": live_tools,
             }
         )
+        log_levels.append(log_level)
         return fake
 
     monkeypatch.setattr(mcp_server, "create_server", fake_create_server)
@@ -525,3 +535,21 @@ def test_server_without_live_tools_does_not_register_the_runtime_tool(
         RUNTIME_TOOL,
     )
     assert result.is_error
+
+
+def test_mcp_command_log_level(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    patch_create_server(monkeypatch)
+
+    default = cli_runner.invoke(cli.app, ["mcp", "--root", str(root)])
+    assert default.exit_code == 0, default.stderr
+    assert log_levels == ["INFO"]
+
+    quiet = cli_runner.invoke(cli.app, ["mcp", "--root", str(root), "--log-level", "warning"])
+    assert quiet.exit_code == 0, quiet.stderr
+    assert log_levels == ["INFO", "WARNING"]
+
+
+def test_create_server_passes_the_log_level(basic_compose_dir: Path) -> None:
+    server = create_server([basic_compose_dir], log_level="ERROR")
+
+    assert server.settings.log_level == "ERROR"
