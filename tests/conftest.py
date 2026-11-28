@@ -1,5 +1,6 @@
-"""Shared test configuration: fixture paths, sentinel secrets, the `docker` marker."""
+"""Shared test configuration: fixture paths, sentinel secrets, opt-in markers."""
 
+import os
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -47,6 +48,15 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "fixtures, isolated under unique project names on internal networks."
         ),
     )
+    parser.addoption(
+        "--run-gemini",
+        action="store_true",
+        default=False,
+        help=(
+            "Run tests marked `gemini`. They call the real Gemini API with the key in "
+            "GEMINI_API_KEY (redacted fixture data only) and may use quota."
+        ),
+    )
 
 
 def _docker_compose_available() -> bool:
@@ -86,6 +96,9 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     # containers and need a running daemon.
     _skip_unless(config, items, "docker", "--run-docker", _docker_compose_available)
     _skip_unless(config, items, "runtime", "--run-runtime", _docker_daemon_available)
+    _skip_unless(
+        config, items, "gemini", "--run-gemini", lambda: bool(os.environ.get("GEMINI_API_KEY"))
+    )
 
 
 def _skip_unless(
@@ -101,7 +114,11 @@ def _skip_unless(
     if not config.getoption(option):
         reason = f"needs {option}"
     elif not available():
-        reason = f"Docker is not available for `{marker}` tests"
+        reason = (
+            "GEMINI_API_KEY is not set"
+            if marker == "gemini"
+            else f"Docker is not available for `{marker}` tests"
+        )
     else:
         return
     for item in marked:
