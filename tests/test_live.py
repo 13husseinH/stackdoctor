@@ -414,6 +414,39 @@ def test_tcp_connect_greeting_and_reset(
     assert tcp_connect("127.0.0.1", listener.getsockname()[1], 2.0) == expected
 
 
+class ResettingSocket:
+    """A connected socket whose peer has reset the connection."""
+
+    def __enter__(self) -> "ResettingSocket":
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        return None
+
+    def settimeout(self, timeout: float) -> None:
+        return None
+
+    def recv(self, size: int) -> bytes:
+        raise ConnectionResetError
+
+
+@pytest.mark.parametrize("where", ["connect", "recv"])
+def test_tcp_connect_reset_is_closed_wherever_it_surfaces(
+    monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    # The reset in test_tcp_connect_greeting_and_reset[reset-closed] races the
+    # client: on Linux it sometimes arrives before connect() has finished, and
+    # create_connection raises ConnectionResetError instead of recv. Each path
+    # is forced here, so both are checked on every run and platform.
+    def connect(*args: Any, **kwargs: Any) -> ResettingSocket:
+        if where == "connect":
+            raise ConnectionResetError
+        return ResettingSocket()
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    assert tcp_connect("127.0.0.1", 5432, 2.0) == "closed"
+
+
 def test_tcp_connect_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     def slow(*args: Any, **kwargs: Any) -> socket.socket:
         raise TimeoutError

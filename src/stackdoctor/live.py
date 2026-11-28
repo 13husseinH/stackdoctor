@@ -145,6 +145,14 @@ def tcp_connect(host: str, port: int, timeout: float) -> TcpResult:
     is followed by a short read: a peer that hangs up immediately is
     ``closed``; one that waits (most servers wait for the client) or sends a
     greeting is ``open``.
+
+    A peer that accepts and resets at once is ``closed`` too, wherever the
+    reset surfaces. Usually ``recv`` reports it, but on Linux it can arrive
+    before ``connect`` has finished: with a timeout, CPython connects
+    without blocking and then reads the result with ``getsockopt(SO_ERROR)``,
+    which is then ECONNRESET, so `create_connection` itself raises
+    `ConnectionResetError`. (A reset in answer to the connection request is
+    ECONNREFUSED, ``refused``.)
     """
     try:
         with socket.create_connection((host, port), timeout=timeout) as connection:
@@ -153,8 +161,8 @@ def tcp_connect(host: str, port: int, timeout: float) -> TcpResult:
                 return "open" if connection.recv(1) else "closed"
             except TimeoutError:
                 return "open"
-            except ConnectionResetError:
-                return "closed"
+    except ConnectionResetError:
+        return "closed"
     except ConnectionRefusedError:
         return "refused"
     except TimeoutError:
