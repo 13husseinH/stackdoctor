@@ -220,6 +220,16 @@ def mcp_command(
             ),
         ),
     ] = False,
+    no_live_tools: Annotated[
+        bool,
+        typer.Option(
+            "--no-live-tools",
+            help=(
+                "Do not offer inspect_compose_runtime at all, so clients can only work "
+                "from the configuration."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Run the StackDoctor MCP server over stdio.
 
@@ -237,7 +247,13 @@ def mcp_command(
             typer.echo(f"Error: root is not a directory: {_printable(str(root))}", err=True)
             raise typer.Exit(code=2)
 
-    create_server(root_paths, timeout=timeout, allow_probes=allow_probes).run("stdio")
+    if allow_probes and no_live_tools:
+        raise typer.BadParameter(
+            "--allow-probes requires the live tool.", param_hint="--allow-probes"
+        )
+    create_server(
+        root_paths, timeout=timeout, allow_probes=allow_probes, live_tools=not no_live_tools
+    ).run("stdio")
 
 
 def format_project(project: ComposeProject) -> str:

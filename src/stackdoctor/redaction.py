@@ -17,6 +17,7 @@ Design choices:
   redact defensively without corrupting each other's output.
 """
 
+import os
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -163,21 +164,34 @@ def redact_text(text: str, known_values: Iterable[str] = ()) -> str:
     return redact_url_credentials(text)
 
 
-def redact_json(value: Any) -> Any:
+def redact_json(value: Any, known_values: Iterable[str] = ()) -> Any:
     """Apply :func:`redact_text` to every string inside a JSON-like value.
 
-    Used as a last line of defense on collected evidence. Keys are left
-    alone: they are structural (service names, field names), and replacing a
-    subtree because its key looks sensitive (a service called ``auth``) would
-    break evidence paths. Producers must still allowlist what they collect.
+    Used as a last line of defense on collected evidence and on everything
+    sent to an AI provider. Keys are left alone: they are structural (service
+    names, field names), and replacing a subtree because its key looks
+    sensitive (a service called ``auth``) would break evidence paths.
+    Producers must still allowlist what they collect.
     """
+    known = tuple(known_values)
     if isinstance(value, str):
-        return redact_text(value)
+        return redact_text(value, known)
     if isinstance(value, dict):
-        return {key: redact_json(item) for key, item in value.items()}
+        return {key: redact_json(item, known) for key, item in value.items()}
     if isinstance(value, list | tuple):
-        return [redact_json(item) for item in value]
+        return [redact_json(item, known) for item in value]
     return value
+
+
+def sensitive_environment_values(environ: Mapping[str, str] | None = None) -> list[str]:
+    """Values of the variables in ``environ`` (default: this process) that look secret.
+
+    Passed as ``known_values`` to :func:`redact_text`, so a secret from the
+    caller's own environment (an API key, a token) is removed wherever it
+    appears, even in text that does not look like ``KEY=value``.
+    """
+    source = os.environ if environ is None else environ
+    return [value for key, value in source.items() if value and is_sensitive_key(key)]
 
 
 def redact_environment(environment: Mapping[str, str | None]) -> dict[str, str | None]:

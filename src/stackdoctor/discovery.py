@@ -22,7 +22,6 @@ than print their values.
 """
 
 import json
-import os
 import subprocess
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -41,7 +40,12 @@ from stackdoctor.models import (
     Service,
     ServiceDependency,
 )
-from stackdoctor.redaction import is_sensitive_key, redact_text, url_passwords
+from stackdoctor.redaction import (
+    is_sensitive_key,
+    redact_text,
+    sensitive_environment_values,
+    url_passwords,
+)
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 MAX_STDERR_CHARS = 2000
@@ -342,7 +346,7 @@ def _describe_validation_error(error: ValidationError, where: str) -> str:
 
 def safe_stderr(stderr: str) -> str:
     """Redact, then truncate, a command's error output so it is safe to show."""
-    known_secrets = [value for key, value in os.environ.items() if is_sensitive_key(key)]
+    known_secrets = sensitive_environment_values()
     # Redact first, then truncate, so a cut can never leave part of a secret
     # that the redaction patterns would no longer recognize.
     text = redact_text(stderr.strip(), known_values=known_secrets)

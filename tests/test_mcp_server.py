@@ -370,9 +370,16 @@ def patch_create_server(monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[str,
     fake = FakeServer()
 
     def fake_create_server(
-        roots: Sequence[Path], *, timeout: float, allow_probes: bool
+        roots: Sequence[Path], *, timeout: float, allow_probes: bool, live_tools: bool
     ) -> FakeServer:
-        calls.append({"roots": list(roots), "timeout": timeout, "allow_probes": allow_probes})
+        calls.append(
+            {
+                "roots": list(roots),
+                "timeout": timeout,
+                "allow_probes": allow_probes,
+                "live_tools": live_tools,
+            }
+        )
         return fake
 
     monkeypatch.setattr(mcp_server, "create_server", fake_create_server)
@@ -392,7 +399,9 @@ def test_mcp_command_passes_roots_and_timeout(
     )
 
     assert result.exit_code == 0, result.stderr
-    assert calls == [{"roots": [root, outside], "timeout": 12.0, "allow_probes": False}]
+    assert calls == [
+        {"roots": [root, outside], "timeout": 12.0, "allow_probes": False, "live_tools": True}
+    ]
     assert fake.transports == ["stdio"]
     # stdout is the protocol channel: the command itself must not print to it.
     assert result.stdout == ""
@@ -404,7 +413,9 @@ def test_mcp_command_defaults_to_current_directory(monkeypatch: pytest.MonkeyPat
     result = cli_runner.invoke(cli.app, ["mcp"])
 
     assert result.exit_code == 0, result.stderr
-    assert calls == [{"roots": [Path.cwd()], "timeout": 30.0, "allow_probes": False}]
+    assert calls == [
+        {"roots": [Path.cwd()], "timeout": 30.0, "allow_probes": False, "live_tools": True}
+    ]
 
 
 def test_mcp_command_rejects_missing_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -474,3 +485,43 @@ def test_mcp_command_can_allow_probes(monkeypatch: pytest.MonkeyPatch, root: Pat
 
     assert result.exit_code == 0, result.stderr
     assert calls[0]["allow_probes"] is True
+
+
+def test_mcp_command_can_hide_the_live_tool(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    calls, _ = patch_create_server(monkeypatch)
+
+    result = cli_runner.invoke(cli.app, ["mcp", "--root", str(root), "--no-live-tools"])
+
+    assert result.exit_code == 0, result.stderr
+    assert calls[0]["live_tools"] is False
+
+
+def test_mcp_command_rejects_probes_without_the_live_tool(
+    monkeypatch: pytest.MonkeyPatch, root: Path
+) -> None:
+    calls, _ = patch_create_server(monkeypatch)
+
+    result = cli_runner.invoke(
+        cli.app, ["mcp", "--root", str(root), "--no-live-tools", "--allow-probes"]
+    )
+
+    assert result.exit_code == 2
+    assert "--allow-probes requires the live tool" in result.stderr
+    assert calls == []
+
+
+def test_server_without_live_tools_does_not_register_the_runtime_tool(
+    basic_compose_dir: Path,
+) -> None:
+    async def list_names() -> list[str]:
+        async with Client(create_server([basic_compose_dir], live_tools=False)) as client:
+            return [tool.name for tool in (await client.list_tools()).tools]
+
+    assert asyncio.run(list_names()) == [TOOL, VALIDATE_TOOL]
+
+    result = call_tool(
+        create_server([basic_compose_dir], live_tools=False),
+        {"project_dir": str(basic_compose_dir)},
+        RUNTIME_TOOL,
+    )
+    assert result.is_error
