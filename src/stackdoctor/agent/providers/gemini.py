@@ -29,7 +29,6 @@ import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
 from typing import Any
 
 from google import genai
@@ -51,39 +50,19 @@ from stackdoctor.agent.providers.base import (
     Turn,
     Usage,
 )
+from stackdoctor.agent.providers.prices import price_for
 
 # Seconds allowed for one model call. The loop's wall-clock limit bounds the run.
 REQUEST_TIMEOUT_SECONDS = 60.0
 
-# Standard (paid) tier, USD per million tokens, from
-# https://ai.google.dev/gemini-api/docs/pricing (checked 2026-11-27).
-# Thinking tokens are billed as output. The free tier costs nothing, but its
-# limits are lower and Google may use free-tier content to improve its
-# products. Each entry lists (first day it applies, price).
-PRICES: dict[str, tuple[tuple[date, Price], ...]] = {
-    "gemini-3.8-flash": (
-        (date.min, Price(input_per_million=0.75, output_per_million=3.75)),
-        (date(2027, 1, 1), Price(input_per_million=1.50, output_per_million=7.50)),
-    ),
-}
-
 _RETRY_DELAY = re.compile(r"^(\d+(?:\.\d+)?)s$")
-
-
-def price_for(model: str, today: date | None = None) -> Price | None:
-    """The published price of ``model`` on ``today`` (UTC), or None if unknown."""
-    day = today or datetime.now(UTC).date()
-    current = None
-    for since, price in PRICES.get(model, ()):
-        if since <= day:
-            current = price
-    return current
 
 
 class GeminiProvider:
     """`LLMProvider` for Gemini models."""
 
     name = "gemini"
+    can_force_tool = True
 
     def __init__(
         self,
@@ -101,7 +80,8 @@ class GeminiProvider:
             thinking_level: "low", "medium" or "high".
             client: A `genai.Client` (or a stand-in, in tests). By default one
                 is created with the key from ``GEMINI_API_KEY``.
-            price: Overrides the published price, for models not in `PRICES`.
+            price: Overrides the published price, for models not in
+                `stackdoctor.agent.providers.prices.PRICES`.
             request_timeout: Seconds allowed for one model call.
 
         Raises:
@@ -125,7 +105,7 @@ class GeminiProvider:
         return {"thinking_level": self._thinking_level}
 
     def price(self) -> Price | None:
-        return self._price or price_for(self._model)
+        return self._price or price_for(self.name, self._model)
 
     def start(self, system: str, tools: Sequence[ToolSpec]) -> "GeminiSession":
         declarations = [

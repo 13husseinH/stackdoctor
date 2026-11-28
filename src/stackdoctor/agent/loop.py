@@ -20,7 +20,9 @@ Bounds, all in `Limits`: a tool-call limit (after which the model is asked,
 once, to submit), a wall-clock timeout over the whole run, a token budget, a
 cost cap, and a bounded number of retries with exponential backoff for rate
 limits and server errors. One repair turn is allowed for a malformed or
-badly cited submission. Every path through the loop ends.
+badly cited submission, a malformed tool call, or model output the provider
+itself rejected; every provider reports those the same way. A wait longer
+than the backoff cap is not retried. Every path through the loop ends.
 
 Data handling: tool results are redacted by the engine before they leave the
 server. Before anything is sent to the provider it is redacted again, also
@@ -33,7 +35,6 @@ project, the loop does.
 
 import asyncio
 import inspect
-import itertools
 import os
 import random
 import sys
@@ -48,6 +49,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent, Tool
 from pydantic import JsonValue, ValidationError
 
+from stackdoctor.agent import providers
 from stackdoctor.agent.diagnosis import (
     SUBMIT_DESCRIPTION,
     SUBMIT_PARAMETERS,
@@ -96,10 +98,6 @@ MAX_REPAIRS = 1
 # after the limit, and a repair. A safety net; the other limits stop first.
 EXTRA_TURNS = 4
 
-# API keys of supported and likely future providers. They are removed from the
-# MCP server's environment: the server never needs them.
-PROVIDER_KEY_VARIABLES = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY")
-
 ServerTarget = MCPServer | StdioServerParameters
 Sleep = Callable[[float], Awaitable[None]]
 
@@ -131,14 +129,20 @@ class Limits:
 
 
 def server_parameters(
-    project_dir: Path, *, live: bool, probe: bool = False, timeout: float | None = None
+    project_dir: Path,
+    *,
+    live: bool,
+    probe: bool = False,
+    timeout: float | None = None,
+    key_variables: Sequence[str] = (),
 ) -> StdioServerParameters:
     """How to start StackDoctor's MCP server for one agent run.
 
     The only allowed root is the project directory. Without ``live`` the
     server does not register the live tool at all (``--no-live-tools``). The
     server gets this process's environment, which Compose may need for
-    interpolation, minus provider API keys.
+    interpolation, minus every API key variable StackDoctor knows of and
+    the extra ``key_variables`` (such as one named by ``--api-key-env``).
     """
     if probe and not live:
         raise AgentConfigError("probe requires live")
@@ -150,7 +154,8 @@ def server_parameters(
         args.append("--no-live-tools")
     if probe:
         args.append("--allow-probes")
-    env = {key: value for key, value in os.environ.items() if key not in PROVIDER_KEY_VARIABLES}
+    removed = {*providers.key_variables(), *key_variables}
+    env = {key: value for key, value in os.environ.items() if key not in removed}
     return StdioServerParameters(command=sys.executable, args=args, env=env)
 
 
@@ -159,6 +164,7 @@ async def run_agent(
     server: ServerTarget,
     *,
     project_dir: str,
+    compose_files: Sequence[str] = (),
     live: bool = False,
     limits: Limits | None = None,
     known_secrets: Sequence[str] | None = None,
@@ -172,6 +178,9 @@ async def run_agent(
         server: StackDoctor's MCP server: `server_parameters(...)` to run it as
             a subprocess, or an `MCPServer` instance (tests).
         project_dir: The project directory as the server should see it.
+        compose_files: Compose files to use instead of Compose's own lookup,
+            inside the project directory. Passed to every tool call; the
+            model chooses neither the project nor the files.
         live: Whether the model may use `inspect_compose_runtime`.
         limits: Bounds on the run.
         known_secrets: Values to remove from everything sent to the provider.
@@ -193,6 +202,7 @@ async def run_agent(
         provider=provider,
         server=server,
         project_dir=project_dir,
+        compose_files=tuple(compose_files),
         live=live,
         limits=limits,
         secrets=secrets,
@@ -240,6 +250,10 @@ class _Answer:
         return [problem for claim in self.unsupported for problem in claim.problems]
 
 
+class _OutputRejected(Exception):
+    """The provider rejected the model's output again after the repair turn (redacted)."""
+
+
 @dataclass
 class _Stopped:
     reason: StopReason
@@ -251,6 +265,7 @@ class _Run:
     provider: LLMProvider
     server: ServerTarget
     project_dir: str
+    compose_files: tuple[str, ...]
     live: bool
     limits: Limits
     secrets: list[str]
@@ -273,6 +288,9 @@ class _Run:
                 return await self._converse(client)
             except ProviderError as error:
                 return _Stopped("provider_error", str(error))
+            except _OutputRejected as error:
+                detail = f"the provider rejected the model's output: {error}"
+                return _Stopped("invalid_output", detail)
 
     async def _converse(self, client: Client) -> "_Answer | _Stopped":
         listed = await client.list_tools()
@@ -290,7 +308,7 @@ class _Run:
             submit = next((c for c in turn.tool_calls if c.name == SUBMIT_TOOL), None)
 
             if submit is not None:
-                answer, problems = self._judge(submit.arguments)
+                answer, problems = self._judge(submit)
                 out_of_repairs = self.repairs >= MAX_REPAIRS
                 stopped = self._over_budget()
                 if answer is not None and (not problems or out_of_repairs or stopped):
@@ -344,16 +362,35 @@ class _Run:
     async def _send(
         self, session: Session, message: str | list[ToolResult], force: str | None
     ) -> Turn:
-        for attempt in itertools.count():
+        attempt = 0
+        while True:
             try:
                 turn = await session.send(message, force_tool=force)
             except ProviderError as error:
-                if not error.retryable or attempt >= self.limits.max_retries:
-                    raise ProviderError(
-                        self._redact(str(error)), retryable=False, status=error.status
-                    ) from None
+                detail = self._redact(str(error))
+                if error.kind == "malformed_output":
+                    # The provider rejected the model's own output, such as a
+                    # tool call it could not parse. The session's history is
+                    # unchanged, so the same message is sent once more, as
+                    # the repair turn. It is never retried with backoff.
+                    if self.repairs >= MAX_REPAIRS:
+                        raise _OutputRejected(detail) from None
+                    self.repairs += 1
+                    continue
+                kind = error.kind
+                too_long = (
+                    error.retry_after is not None
+                    and error.retry_after > self.limits.max_backoff_seconds
+                )
+                if kind == "transient" and too_long:
+                    # Waiting longer than the backoff cap would not fit the
+                    # run: treat it as a quota that will not recover.
+                    kind = "exhausted"
+                if kind != "transient" or attempt >= self.limits.max_retries:
+                    raise ProviderError(detail, kind=kind, status=error.status) from None
                 self.retries += 1
                 await self.sleep(self._backoff(attempt, error.retry_after))
+                attempt += 1
                 continue
             self.model_calls += 1
             self.usage = Usage(
@@ -362,7 +399,6 @@ class _Run:
                 thinking_tokens=self.usage.thinking_tokens + turn.usage.thinking_tokens,
             )
             return turn
-        raise AssertionError("unreachable")  # pragma: no cover
 
     def _backoff(self, attempt: int, retry_after: float | None) -> float:
         cap = self.limits.max_backoff_seconds
@@ -405,8 +441,16 @@ class _Run:
             name = _printable(call.name)[:100]
             available = ", ".join([*offered, SUBMIT_TOOL])
             return ToolResult(call, self._note(f"Unknown tool {name!r}. Available: {available}."))
+        if call.error is not None:
+            # The tools take no arguments from the model, but a call the
+            # provider could not decode is reported, not run: the model
+            # should learn that its output was malformed.
+            return ToolResult(call, self._note(f"Not run: {call.error}"))
         # The model does not choose the project or the Compose files.
-        result = await client.call_tool(call.name, {"project_dir": self.project_dir})
+        arguments: dict[str, Any] = {"project_dir": self.project_dir}
+        if self.compose_files:
+            arguments["compose_files"] = list(self.compose_files)
+        result = await client.call_tool(call.name, arguments)
         return ToolResult(call, self._wrap(result))
 
     def _wrap(self, result: CallToolResult) -> dict[str, JsonValue]:
@@ -439,8 +483,10 @@ class _Run:
 
     # --- The answer ---------------------------------------------------------------
 
-    def _judge(self, arguments: Mapping[str, JsonValue]) -> tuple[_Answer | None, list[str]]:
-        parsed = parse_submission(arguments)
+    def _judge(self, submit: ToolCall) -> tuple[_Answer | None, list[str]]:
+        if submit.error is not None:
+            return None, [self._redact(submit.error)]
+        parsed = parse_submission(submit.arguments)
         if isinstance(parsed, list):
             return None, parsed
         answer = self._resolve(parsed)

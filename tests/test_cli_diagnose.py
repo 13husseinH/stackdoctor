@@ -57,6 +57,8 @@ class Setup:
     ) -> None:
         self.provider_args: list[dict[str, Any]] = []
         self.server_args: list[dict[str, Any]] = []
+        self.discovered_files: list[list[Path]] = []
+        self.agent_args: list[dict[str, Any]] = []
         self.compose_dir = compose_dir
         stdout = (compose_dir / "config.json").read_text(encoding="utf-8")
 
@@ -66,6 +68,7 @@ class Setup:
         def fake_discover(
             project_dir: Path, compose_files: Sequence[Path] = (), *, timeout: float = 30
         ) -> ComposeProject:
+            self.discovered_files.append(list(compose_files))
             return discover(project_dir, compose_files, runner=fake_runner, timeout=timeout)
 
         def fake_create_provider(name: str, **kwargs: Any) -> LLMProvider:
@@ -83,6 +86,13 @@ class Setup:
         monkeypatch.setattr(cli, "discover", fake_discover)
         monkeypatch.setattr(providers, "create_provider", fake_create_provider)
         monkeypatch.setattr(loop, "server_parameters", fake_server_parameters)
+        real_run_agent = loop.run_agent
+
+        async def recording_run_agent(*args: Any, **kwargs: Any) -> Diagnosis:
+            self.agent_args.append(kwargs)
+            return await real_run_agent(*args, **kwargs)
+
+        monkeypatch.setattr(loop, "run_agent", recording_run_agent)
 
     def invoke(self, *args: str) -> Any:
         return runner.invoke(cli.app, ["diagnose", str(self.compose_dir), *args])
@@ -264,6 +274,46 @@ def test_limits_are_applied(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert result.exit_code == cli.EXIT_NO_DIAGNOSIS
     assert json.loads(result.stdout)["run"]["stop_reason"] == "tool_call_limit"
+
+
+def test_compose_files_reach_discovery_and_the_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+
+    result = setup.invoke("-f", "compose.yaml", "--file", str(UNKNOWN_HOST / "compose.yaml"))
+
+    assert result.exit_code == 0, result.stderr
+    expected = [(UNKNOWN_HOST / "compose.yaml").resolve()] * 2
+    assert setup.discovered_files == [expected]
+    assert setup.agent_args[0]["compose_files"] == [str(path) for path in expected]
+
+
+def test_compose_files_outside_the_project_exit_2(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+    outside = tmp_path / "compose.yaml"
+    outside.write_text("services: {}" + chr(10), encoding="utf-8")
+
+    for name in (str(outside), "../basic/compose.yaml"):
+        result = setup.invoke("-f", name)
+
+        assert result.exit_code == 2
+        assert "is not inside the project directory" in result.stderr
+    assert setup.discovered_files == []
+    assert setup.provider_args == []
+
+
+def test_default_max_time_comes_from_the_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+
+    setup.invoke()
+    setup.invoke("--max-time", "42")
+
+    spec = providers.PROVIDER_SPECS["gemini"]
+    first, second = (args["limits"] for args in setup.agent_args)
+    assert first.timeout_seconds == spec.max_time_seconds
+    assert first.max_backoff_seconds == spec.max_backoff_seconds
+    assert second.timeout_seconds == 42
 
 
 @pytest.mark.parametrize(

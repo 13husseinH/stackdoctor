@@ -117,6 +117,27 @@ Timeout = Annotated[
 ]
 
 
+def _files_inside(path: Path, files: list[Path] | None) -> list[Path]:
+    """The Compose files, resolved, after checking each is inside the project directory.
+
+    A relative path is relative to the project directory, as it is for
+    `scan` and `validate` (Compose runs there). The agent's MCP server only
+    allows the project directory, so a file outside it is refused here,
+    before anything runs (exit code 2).
+    """
+    directory = path.resolve()
+    resolved = []
+    for file in files or ():
+        full = (directory / file).resolve()
+        if not full.is_relative_to(directory):
+            raise typer.BadParameter(
+                f"{_printable(str(file))} is not inside the project directory {directory}.",
+                param_hint="--file",
+            )
+        resolved.append(full)
+    return resolved
+
+
 def _discover_or_exit(path: Path, files: list[Path] | None, timeout: float) -> ComposeProject:
     try:
         return discover(path, files or (), timeout=timeout)
@@ -228,6 +249,7 @@ class ThinkingLevel(StrEnum):
 @app.command()
 def diagnose(
     path: ProjectPath = Path("."),
+    files: ComposeFiles = None,
     provider: Annotated[
         ProviderName, typer.Option("--provider", case_sensitive=False, help="LLM provider.")
     ] = ProviderName.GEMINI,
@@ -266,8 +288,13 @@ def diagnose(
         int, typer.Option(min=1, help="Most tool calls the agent may make.")
     ] = 10,
     max_time: Annotated[
-        float, typer.Option(min=1.0, help="Wall-clock seconds for the whole investigation.")
-    ] = 120.0,
+        float | None,
+        typer.Option(
+            min=1.0,
+            help="Wall-clock seconds for the whole investigation. Defaults to 120.",
+            show_default=False,
+        ),
+    ] = None,
     max_tokens: Annotated[
         int, typer.Option(min=1, help="Token budget: input, output and thinking tokens.")
     ] = 150_000,
@@ -313,24 +340,27 @@ def diagnose(
         raise typer.BadParameter(
             "Give both --price-input and --price-output.", param_hint="--price-input"
         )
+    compose_files = _files_inside(path, files)
     # Imported here so other commands never load the agent or the MCP client.
     from stackdoctor.agent import loop, providers
     from stackdoctor.agent.providers.base import Price, ProviderUnavailableError
 
+    spec = providers.provider_spec(provider.value)
     try:
         limits = loop.Limits(
             max_tool_calls=max_tool_calls,
-            timeout_seconds=max_time,
+            timeout_seconds=spec.max_time_seconds if max_time is None else max_time,
             max_tokens=max_tokens,
             max_retries=max_retries,
             max_cost_usd=None if no_cost_cap else max_cost,
+            max_backoff_seconds=spec.max_backoff_seconds,
         )
     except loop.AgentConfigError as error:
         raise typer.BadParameter(str(error)) from None
 
     # Discovery runs first, without the model: a project that cannot be
     # discovered costs no tokens.
-    project = _discover_or_exit(path, None, timeout)
+    project = _discover_or_exit(path, compose_files, timeout)
     if live:
         try:
             check_docker(project, timeout=timeout)
@@ -356,6 +386,7 @@ def diagnose(
                 llm,
                 loop.server_parameters(directory, live=live, probe=probe, timeout=timeout),
                 project_dir=str(directory),
+                compose_files=[str(file) for file in compose_files],
                 live=live,
                 limits=limits,
             )
