@@ -12,7 +12,7 @@ communication, detects misconfigurations, investigates failures, and produces
 evidence-backed diagnostic reports. It must be a genuinely useful engineering
 tool, not an LLM wrapper.
 
-- Repository: https://github.com/13husseinH/stackdoctor (public)
+- Repository: https://github.com/13husseinH/stackdoctor (private)
 - Target commands: `stackdoctor scan`, `validate`, `diagnose [--provider gemini|openai|anthropic]`
 - Initial ecosystem: Docker Compose, PostgreSQL, REST APIs, container networking.
   Kubernetes, Redis, Podman, Prometheus, and OpenTelemetry are post-v1.0 options.
@@ -63,6 +63,9 @@ See `docs/architecture.md`.
 - Typer (CLI), Ruff (lint and format), Mypy strict on `src` and `tests`,
   Pytest + pytest-cov, pre-commit with Gitleaks, GitHub Actions, Dependabot.
 - Added in M1: Pydantic (models) and the official `mcp` SDK v2 (`MCPServer`).
+- Added in M4: `google-genai` as the optional extra `stackdoctor[gemini]`
+  (also in the dev group). Live Gemini tests (`gemini` marker,
+  `--run-gemini`, `GEMINI_API_KEY`) are opt-in and never run in CI.
 - License: Apache-2.0. The version (`0.1.0`) lives only in `pyproject.toml`;
   code reads it via `importlib.metadata`.
 
@@ -121,7 +124,7 @@ Ubuntu-only `.github/workflows/docker-integration.yml`, which is not part of
 | M6 | Diagnostic accuracy, evidence quality, latency, and cost benchmarking |
 | M7 | GitHub Actions deployment validation integration, documentation, and public v1.0 release |
 
-M7 completes the core project. **Current milestone: M3 complete → M4** (update this line
+M7 completes the core project. **Current milestone: M4 in progress** (update this line
 as milestones complete).
 
 ## Before starting
