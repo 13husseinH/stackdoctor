@@ -327,8 +327,20 @@ def test_create_provider_without_the_sdk(monkeypatch: pytest.MonkeyPatch) -> Non
     # A None entry makes the import fail, as if google-genai were not installed.
     monkeypatch.setitem(sys.modules, "stackdoctor.agent.providers.gemini", None)
 
-    with pytest.raises(ProviderUnavailableError, match=r"stackdoctor\[gemini\]"):
+    with pytest.raises(ProviderUnavailableError, match="uv sync --extra gemini"):
         providers.create_provider("gemini")
+
+
+def test_install_hint_never_points_at_pypi() -> None:
+    # PyPI's "stackdoctor" is an unrelated project: installing it from there
+    # would give users someone else's code.
+    hint = providers.INSTALL_HINT
+
+    assert "pip install 'stackdoctor[gemini]'" not in hint
+    assert "pip install" not in hint
+    assert providers.REPOSITORY_URL in hint
+    assert "uv sync --extra gemini" in hint
+    assert 'uv tool install ".[gemini]"' in hint
 
 
 # --- Secrets, end to end through the real provider code -------------------------

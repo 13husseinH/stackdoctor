@@ -296,10 +296,11 @@ def diagnose(
     is checked against the collected evidence: claims are supported by
     evidence, not proven. Nothing is changed; a suggested fix is only text.
 
-    Needs the gemini extra (pip install 'stackdoctor\[gemini]') and
-    GEMINI_API_KEY. Data is redacted before it is sent, but it is sent to
-    Google. On the Gemini API free tier, Google may use what it receives to
-    improve its products.
+    Needs GEMINI_API_KEY and the gemini extra. StackDoctor is not on PyPI;
+    in a clone, run: uv sync --extra gemini, or uv tool install ".\[gemini]"
+    for the stackdoctor command. Data is redacted before it is sent, but it
+    is sent to Google. On the Gemini API free tier, Google may use what it
+    receives to improve its products.
 
     Exit codes: 0 a diagnosis (or no problem found), 2 invalid usage, 3 the
     project could not be discovered, 4 live checks could not run, 5 no

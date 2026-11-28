@@ -198,7 +198,8 @@ def test_missing_sdk_with_the_real_registry(monkeypatch: pytest.MonkeyPatch) -> 
     result = setup.invoke()
 
     assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE
-    assert "pip install 'stackdoctor[gemini]'" in result.stderr
+    assert "uv sync --extra gemini" in result.stderr
+    assert "pip install" not in result.stderr
 
 
 def test_discovery_failure_exits_3_without_calling_the_provider(
@@ -322,12 +323,26 @@ def test_static_run_does_not_offer_live_tools(monkeypatch: pytest.MonkeyPatch) -
     assert setup.server_args == [{"live": False, "probe": False, "timeout": 30.0}]
 
 
+def _help_text(output: str) -> str:
+    """Help output without layout: Rich wraps and frames it to the terminal width."""
+    return " ".join(output.replace("|", " ").split())
+
+
 def test_help_warns_about_data_sent_to_google() -> None:
     result = runner.invoke(cli.app, ["diagnose", "--help"])
 
     assert result.exit_code == 0
-    assert "free tier, Google may use what it receives" in result.stdout
-    assert "pip install 'stackdoctor[gemini]'" in result.stdout
+    assert "free tier, Google may use what it receives" in _help_text(result.stdout)
+
+
+def test_help_installs_the_extra_from_the_repository_not_pypi() -> None:
+    result = runner.invoke(cli.app, ["diagnose", "--help"])
+    text = _help_text(result.stdout)
+
+    assert "uv sync --extra gemini" in text
+    assert 'uv tool install ".[gemini]"' in text
+    assert "not on PyPI" in text
+    assert "pip install" not in text
 
 
 # --- Secrets ------------------------------------------------------------------------

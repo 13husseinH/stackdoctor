@@ -216,7 +216,7 @@ The model decides which tools to call, then submits a root cause, findings and
 a suggested fix, each citing the evidence the tools returned.
 
 ```bash
-uv tool install ".[gemini]"               # from the clone (uv sync also includes it)
+uv tool install ".[gemini]"               # from the clone (or: uv sync --extra gemini)
 export GEMINI_API_KEY=...                 # read from this variable only
 stackdoctor diagnose path/to/project      # gemini-3.8-flash, low thinking level
 stackdoctor diagnose --live               # also inspect the running containers
