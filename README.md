@@ -12,13 +12,6 @@
 <p>Integration validation and root cause analysis for containerized applications.</p>
 
 <p>
-  <a href="https://github.com/13husseinH/stackdoctor/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/13husseinH/stackdoctor/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-  <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.12%20%7C%203.13-3776AB?logo=python&logoColor=white" alt="Python 3.12 | 3.13"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/status-pre--alpha-orange" alt="Status: pre-alpha">
-</p>
-
-<p>
   <a href="#quickstart">Quickstart</a> ·
   <a href="#what-it-finds">What it finds</a> ·
   <a href="#usage">Usage</a> ·
