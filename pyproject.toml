@@ -40,6 +40,9 @@ gemini = [
 openai = [
     "openai>=3.60.0",
 ]
+anthropic = [
+    "anthropic>=2.14.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14.0"]
@@ -47,6 +50,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "anthropic>=2.14.0",
     "google-genai>=3.6.1",
     "mypy>=2.4.1",
     "openai>=3.60.0",
@@ -109,6 +113,7 @@ markers = [
     # or server is available (tests/conftest.py). Never run in CI.
     "gemini: calls the real Gemini API; opt in with --run-gemini and GEMINI_API_KEY",
     "groq: calls the real Groq API; opt in with --run-groq and GROQ_API_KEY",
+    "anthropic: calls the real Anthropic API; opt in with --run-anthropic and ANTHROPIC_API_KEY",
     "ollama: calls a local Ollama server; opt in with --run-ollama",
     "openai_compatible: calls STACKDOCTOR_LIVE_BASE_URL; opt in with --run-openai-compatible",
 ]

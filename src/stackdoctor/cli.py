@@ -239,6 +239,7 @@ def validate(
 class ProviderName(StrEnum):
     GEMINI = "gemini"
     GROQ = "groq"
+    ANTHROPIC = "anthropic"
     OLLAMA = "ollama"
     OPENAI_COMPATIBLE = "openai-compatible"
 
@@ -262,7 +263,8 @@ def diagnose(
             "--model",
             envvar="STACKDOCTOR_MODEL",
             help=(
-                "Model ID. Defaults: gemini-3.8-flash (gemini), openai/gpt-oss-120b (groq). "
+                "Model ID. Defaults: gemini-3.8-flash (gemini), openai/gpt-oss-120b (groq), "
+                "claude-haiku-5-5 (anthropic). "
                 "Required for ollama and openai-compatible."
             ),
             show_default=False,
@@ -356,13 +358,14 @@ def diagnose(
     evidence, not proven. Nothing is changed; a suggested fix is only text.
 
     Providers: gemini (GEMINI_API_KEY, gemini extra), groq (GROQ_API_KEY,
-    openai extra), ollama (a local server, openai extra) and
-    openai-compatible (--base-url, optional --api-key-env, openai extra).
-    StackDoctor is not on PyPI; in a clone, run: uv sync --extra gemini, or
-    uv tool install ".\[gemini]" for the stackdoctor command (likewise for
-    openai). Data is redacted before it is sent, but it is sent to the
-    provider (Google, Groq, or the server at --base-url); with ollama it
-    stays on this machine. On the Gemini API free tier, Google may use what
+    openai extra), anthropic (ANTHROPIC_API_KEY, anthropic extra), ollama
+    (a local server, openai extra) and openai-compatible (--base-url,
+    optional --api-key-env, openai extra). StackDoctor is not on PyPI; in a
+    clone, run: uv sync --extra gemini, or uv tool install ".\[gemini]" for
+    the stackdoctor command (likewise for the other extras). Data is
+    redacted before it is sent, but it is sent to the provider (Google,
+    Groq, Anthropic, or the server at --base-url); with ollama it stays on
+    this machine. On the Gemini API free tier, Google may use what
     it receives to improve its products.
 
     Exit codes: 0 a diagnosis (or no problem found), 2 invalid usage, 3 the
