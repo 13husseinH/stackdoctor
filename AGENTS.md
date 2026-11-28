@@ -105,7 +105,7 @@ Ubuntu-only `.github/workflows/docker-integration.yml`, which is not part of
   No permanent `develop` branch.
 - Conventional Commits (`feat:`, `fix:`, `test:`, `docs:`, `ci:`, `chore:`).
 - **Never** force-push, reset or rewrite existing history, overwrite unrelated
-  changes, or merge a PR without the user's explicit approval.
+  changes, or merge a PR whose CI checks haven't all passed.
 - **No AI attribution**: no `Co-Authored-By` trailers, "Generated with Claude
   Code" lines, or similar in commits, PR titles, or PR descriptions.
 - Stage files deliberately (no blind `git add -A`); review the staged diff for
