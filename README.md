@@ -397,7 +397,8 @@ flowchart TB
 - **Evidence, checked.** Every finding, deterministic or AI, points at
   collected evidence, and the references are validated in code.
 
-Design details are in [docs/architecture.md](docs/architecture.md).
+Design details are in [docs/architecture.md](docs/architecture.md). Known
+issues left for later are listed in [docs/known-issues.md](docs/known-issues.md).
 
 ## Roadmap
 

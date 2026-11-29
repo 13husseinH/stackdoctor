@@ -27,6 +27,8 @@ class Plan(BaseModel):
     agents: tuple[str, ...]
     models: tuple[str, ...]
     runs: int = Field(ge=1)
+    # Runs per scenario for particular models ("provider:model").
+    runs_for: dict[str, int] = Field(default_factory=dict)
     scenarios: tuple[str, ...] | None = None
 
 
@@ -43,7 +45,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "run":
             plan = Plan(
-                agents=args.agents, models=args.models, runs=args.runs, scenarios=args.scenarios
+                agents=args.agents,
+                models=args.models,
+                runs=args.runs,
+                runs_for={**runner.DEFAULT_RUNS_FOR, **dict(args.runs_for or [])},
+                scenarios=args.scenarios,
             )
         else:
             plan = _saved_plan(out)
@@ -52,7 +58,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (ScenarioError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    jobs = runner.plan(scenarios, plan.agents, models, plan.runs)
+    jobs = runner.plan(scenarios, plan.agents, models, plan.runs, plan.runs_for)
 
     if args.command == "run":
         out.mkdir(parents=True, exist_ok=True)
@@ -85,6 +91,14 @@ def _parser() -> argparse.ArgumentParser:
         "--models", nargs="+", default=list(runner.DEFAULT_MODELS), metavar="PROVIDER:MODEL"
     )
     run.add_argument("--runs", type=_positive, default=runner.DEFAULT_RUNS)
+    run.add_argument(
+        "--runs-for",
+        type=_model_runs,
+        action="append",
+        metavar="PROVIDER:MODEL=N",
+        help="runs per scenario for one model (repeatable); default: "
+        + ", ".join(f"{model}={n}" for model, n in runner.DEFAULT_RUNS_FOR.items()),
+    )
     run.add_argument("--scenarios", nargs="+", metavar="NAME", help="default: all")
     rep = commands.add_parser("report", help="write the report from the saved runs")
     mcp = commands.add_parser(
@@ -101,6 +115,13 @@ def _replace_unprintable(stream: object) -> None:
     reconfigure = getattr(stream, "reconfigure", None)
     if callable(reconfigure):
         reconfigure(errors="replace")
+
+
+def _model_runs(text: str) -> tuple[str, int]:
+    model, equals, count = text.rpartition("=")
+    if not equals or not model:
+        raise argparse.ArgumentTypeError("expected PROVIDER:MODEL=N")
+    return str(runner.ModelSpec.parse(model)), _positive(count)
 
 
 def _positive(text: str) -> int:

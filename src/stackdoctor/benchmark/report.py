@@ -41,12 +41,22 @@ def load_records(out: Path) -> list[RunRecord]:
 class Column:
     agent: str
     model: str | None
+    # Runs per scenario planned for this column, and for most of the others.
+    runs: int = 1
+    usual_runs: int = 1
+
+    @property
+    def fewer_runs(self) -> bool:
+        return self.model is not None and self.runs < self.usual_runs
 
     @property
     def title(self) -> str:
         if self.model is None:
             return "validate (rules only)"
-        return f"{self.agent}: {self.model}"
+        title = f"{self.agent}: {self.model}"
+        if self.fewer_runs:
+            title += f" ({_runs(self.runs)} per scenario, not {self.usual_runs})"
+        return title
 
 
 def write_report(out: Path, scenarios: Sequence[Scenario], jobs: Sequence[Job]) -> None:
@@ -57,10 +67,12 @@ def write_report(out: Path, scenarios: Sequence[Scenario], jobs: Sequence[Job]) 
 
 
 def columns(jobs: Iterable[Job]) -> list[Column]:
-    seen = dict.fromkeys(
-        Column(job.agent, str(job.model) if job.model is not None else None) for job in jobs
-    )
-    return list(seen)
+    runs: dict[tuple[str, str | None], int] = {}
+    for job in jobs:
+        key = (job.agent, str(job.model) if job.model is not None else None)
+        runs[key] = max(runs.get(key, 0), job.run)
+    usual = max((n for (_, model), n in runs.items() if model is not None), default=1)
+    return [Column(agent, model, n, usual) for (agent, model), n in runs.items()]
 
 
 def summarize(records: Sequence[RunRecord], jobs: Sequence[Job]) -> dict[str, Any]:
@@ -70,7 +82,13 @@ def summarize(records: Sequence[RunRecord], jobs: Sequence[Job]) -> dict[str, An
         "prompt_hashes": sorted({r.prompt_hash for r in records}),
         "git_commits": sorted({r.git_commit for r in records if r.git_commit}),
         "columns": [
-            {"agent": c.agent, "model": c.model, **_totals(_of(records, c))} for c in columns(jobs)
+            {
+                "agent": c.agent,
+                "model": c.model,
+                "runs_per_scenario": c.runs,
+                **_totals(_of(records, c)),
+            }
+            for c in columns(jobs)
         ],
     }
 
@@ -79,6 +97,16 @@ def render(records: Sequence[RunRecord], scenarios: Sequence[Scenario], jobs: Se
     cols = columns(jobs)
     lines = ["# Benchmark results", ""]
     lines += _header(records, jobs)
+    fewer = [c for c in cols if c.fewer_runs]
+    if fewer:
+        lines += [
+            "",
+            "**Fewer runs:** "
+            + "; ".join(f"{c.agent} on `{c.model}` ran {_runs(c.runs)} per scenario" for c in fewer)
+            + f", not {fewer[0].usual_runs}, because of the model's free-tier quota. Its counts "
+            "are out of fewer runs, so they say less about how consistent it is. The column "
+            "titles say so too.",
+        ]
     lines += ["", "## Totals", ""]
     lines += _totals_table(records, cols)
     lines += ["", "## By group", ""]
@@ -245,6 +273,10 @@ def _stops(records: Sequence[RunRecord], column: Column) -> Counter[str]:
 def _median(values: Iterable[float]) -> float | None:
     listed = list(values)
     return statistics.median(listed) if listed else None
+
+
+def _runs(count: int) -> str:
+    return f"{count} run" if count == 1 else f"{count} runs"
 
 
 def _ratio(count: int, total: int) -> str:
