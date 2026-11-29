@@ -1,0 +1,52 @@
+{
+  "group": "rule",
+  "status": "problem_found",
+  "baseline": "found",
+  "bugs": [
+    {
+      "id": "password",
+      "summary": "api's DATABASE_URL password differs from db's POSTGRES_PASSWORD (different secret labels).",
+      "services": [
+        "api",
+        "db"
+      ],
+      "paths": [
+        [
+          "services",
+          "api",
+          "secret_labels",
+          "DATABASE_URL"
+        ],
+        [
+          "services",
+          "db",
+          "secret_labels",
+          "POSTGRES_PASSWORD"
+        ],
+        [
+          "services",
+          "api",
+          "environment",
+          "DATABASE_URL"
+        ],
+        [
+          "services",
+          "db",
+          "environment",
+          "POSTGRES_PASSWORD"
+        ]
+      ],
+      "terms": [
+        [
+          "password",
+          "passwords",
+          "credential",
+          "credentials"
+        ],
+        [
+          "POSTGRES_PASSWORD"
+        ]
+      ]
+    }
+  ]
+}

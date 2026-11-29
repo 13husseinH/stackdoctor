@@ -1,0 +1,46 @@
+{
+  "name": "stackdoctor-bench-self-localhost",
+  "networks": {
+    "default": {
+      "name": "stackdoctor-bench-self-localhost_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "api": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "DATABASE_URL": "postgres://app:SD_FAKE_SENTINEL_BENCH_PASSWORD_0704@db:5432/app",
+        "HEALTH_URL": "http://localhost:3000/health",
+        "PORT": "3000"
+      },
+      "image": "example/api:1.0",
+      "networks": {
+        "default": null
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "expose": [
+        "3000"
+      ]
+    },
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_DB": "app",
+        "POSTGRES_PASSWORD": "SD_FAKE_SENTINEL_BENCH_PASSWORD_0704",
+        "POSTGRES_USER": "app"
+      },
+      "image": "postgres:17-alpine",
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}

@@ -1,0 +1,30 @@
+# Benchmark scenario (M6). Test fixture only; never started outside an isolated
+# test environment. Credentials are fake SD_FAKE_SENTINEL_ values.
+# No rule: the worker's Redis URL names the RabbitMQ service, queue, instead
+# of the Redis service, cache.
+name: stackdoctor-bench-wrong-backing-service
+
+services:
+  worker:
+    image: example/worker:1.0
+    environment:
+      REDIS_URL: redis://queue:6379/0
+      AMQP_URL: amqp://queue:5672
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_BENCH_PASSWORD_0706@db:5432/app
+    depends_on:
+      - db
+      - queue
+      - cache
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_BENCH_PASSWORD_0706
+
+  queue:
+    image: rabbitmq:4-alpine
+
+  cache:
+    image: redis:7-alpine

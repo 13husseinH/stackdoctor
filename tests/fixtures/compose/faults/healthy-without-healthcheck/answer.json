@@ -1,0 +1,38 @@
+{
+  "group": "rule",
+  "status": "problem_found",
+  "baseline": "found",
+  "bugs": [
+    {
+      "id": "no-healthcheck",
+      "summary": "api waits for db to be service_healthy, but db has no healthcheck.",
+      "services": [
+        "api",
+        "db"
+      ],
+      "paths": [
+        [
+          "services",
+          "api",
+          "depends_on",
+          "db",
+          "condition"
+        ],
+        [
+          "services",
+          "db",
+          "healthcheck"
+        ]
+      ],
+      "terms": [
+        [
+          "service_healthy"
+        ],
+        [
+          "healthcheck",
+          "health check"
+        ]
+      ]
+    }
+  ]
+}

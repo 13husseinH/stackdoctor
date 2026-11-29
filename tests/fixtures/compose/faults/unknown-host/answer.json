@@ -1,0 +1,31 @@
+{
+  "group": "rule",
+  "status": "problem_found",
+  "baseline": "found",
+  "bugs": [
+    {
+      "id": "unknown-host",
+      "summary": "api's DATABASE_URL names host postgress; the service is postgres.",
+      "services": [
+        "api",
+        "postgres"
+      ],
+      "paths": [
+        [
+          "services",
+          "api",
+          "environment",
+          "DATABASE_URL"
+        ]
+      ],
+      "terms": [
+        [
+          "DATABASE_URL"
+        ],
+        [
+          "postgress"
+        ]
+      ]
+    }
+  ]
+}

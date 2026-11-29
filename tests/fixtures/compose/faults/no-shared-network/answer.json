@@ -1,0 +1,45 @@
+{
+  "group": "rule",
+  "status": "problem_found",
+  "baseline": "found",
+  "bugs": [
+    {
+      "id": "no-network",
+      "summary": "api and db share no network, so db does not resolve from api.",
+      "services": [
+        "api",
+        "db"
+      ],
+      "paths": [
+        [
+          "services",
+          "api",
+          "environment",
+          "DATABASE_URL"
+        ],
+        [
+          "services",
+          "api",
+          "networks"
+        ],
+        [
+          "services",
+          "db",
+          "networks"
+        ]
+      ],
+      "terms": [
+        [
+          "network",
+          "networks"
+        ],
+        [
+          "api"
+        ],
+        [
+          "db"
+        ]
+      ]
+    }
+  ]
+}

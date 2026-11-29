@@ -1,0 +1,37 @@
+{
+  "group": "rule",
+  "status": "problem_found",
+  "baseline": "found",
+  "bugs": [
+    {
+      "id": "database-name",
+      "summary": "api connects to database orders, but db creates POSTGRES_DB=app.",
+      "services": [
+        "api",
+        "db"
+      ],
+      "paths": [
+        [
+          "services",
+          "api",
+          "environment",
+          "DATABASE_URL"
+        ],
+        [
+          "services",
+          "db",
+          "environment",
+          "POSTGRES_DB"
+        ]
+      ],
+      "terms": [
+        [
+          "orders"
+        ],
+        [
+          "POSTGRES_DB"
+        ]
+      ]
+    }
+  ]
+}

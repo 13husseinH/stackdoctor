@@ -1,0 +1,23 @@
+# Benchmark scenario (M6). Test fixture only; never started outside an isolated
+# test environment. Credentials are fake SD_FAKE_SENTINEL_ values.
+# No rule: identity signs tokens with one key, and api verifies them with another.
+name: stackdoctor-bench-shared-secret-mismatch
+
+services:
+  identity:
+    image: example/identity:1.0
+    expose:
+      - "9000"
+    environment:
+      PORT: "9000"
+      JWT_SIGNING_KEY: SD_FAKE_SENTINEL_BENCH_JWT_KEY_0711
+
+  api:
+    image: example/api:1.0
+    ports:
+      - "8000:8000"
+    environment:
+      IDENTITY_URL: http://identity:9000
+      JWT_VERIFY_KEY: SD_FAKE_SENTINEL_BENCH_JWT_KEY_0712
+    depends_on:
+      - identity

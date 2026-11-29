@@ -1,0 +1,41 @@
+{
+  "group": "no_rule",
+  "status": "problem_found",
+  "baseline": "missed",
+  "bugs": [
+    {
+      "id": "redis-host",
+      "summary": "worker's REDIS_URL names queue, the RabbitMQ service, instead of cache, the Redis service.",
+      "services": [
+        "worker",
+        "queue",
+        "cache"
+      ],
+      "paths": [
+        [
+          "services",
+          "worker",
+          "environment",
+          "REDIS_URL"
+        ],
+        [
+          "services",
+          "queue",
+          "image"
+        ]
+      ],
+      "terms": [
+        [
+          "REDIS_URL"
+        ],
+        [
+          "queue"
+        ],
+        [
+          "cache",
+          "rabbitmq"
+        ]
+      ]
+    }
+  ]
+}

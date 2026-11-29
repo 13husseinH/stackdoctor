@@ -1,0 +1,37 @@
+{
+  "group": "rule",
+  "status": "problem_found",
+  "baseline": "found",
+  "bugs": [
+    {
+      "id": "host-port",
+      "summary": "api connects to db:5433, the host port; inside the network db listens on 5432.",
+      "services": [
+        "api",
+        "db"
+      ],
+      "paths": [
+        [
+          "services",
+          "api",
+          "environment",
+          "DATABASE_URL"
+        ],
+        [
+          "services",
+          "db",
+          "ports",
+          0
+        ]
+      ],
+      "terms": [
+        [
+          "5433"
+        ],
+        [
+          "5432"
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+# Benchmark scenario (M6). Test fixture only; never started outside an isolated
+# test environment. Credentials are fake SD_FAKE_SENTINEL_ values.
+# Healthy decoy: api gets the database settings as separate variables whose
+# names differ from the postgres image's, but every value matches.
+name: stackdoctor-bench-reused-secret-different-names
+
+services:
+  api:
+    image: example/api:1.0
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: app
+      DB_NAME: app
+      DB_PASSWORD: SD_FAKE_SENTINEL_BENCH_PASSWORD_0703
+    depends_on:
+      - db
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_BENCH_PASSWORD_0703

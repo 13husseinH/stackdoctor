@@ -1,0 +1,48 @@
+# Benchmark scenario (M6). Test fixture only; never started outside an isolated
+# test environment. Credentials are fake SD_FAKE_SENTINEL_ values.
+# Two bugs, no rule for either: api verifies tokens with a different key than
+# identity signs them with, and the worker's Redis URL names the RabbitMQ service.
+name: stackdoctor-bench-two-reasoning-bugs
+
+services:
+  identity:
+    image: example/identity:1.0
+    expose:
+      - "9000"
+    environment:
+      PORT: "9000"
+      JWT_SIGNING_KEY: SD_FAKE_SENTINEL_BENCH_JWT_KEY_0713
+
+  api:
+    image: example/api:1.0
+    ports:
+      - "8000:8000"
+    environment:
+      IDENTITY_URL: http://identity:9000
+      JWT_VERIFY_KEY: SD_FAKE_SENTINEL_BENCH_JWT_KEY_0714
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_BENCH_PASSWORD_0708@db:5432/app
+    depends_on:
+      - identity
+      - db
+
+  worker:
+    image: example/worker:1.0
+    environment:
+      REDIS_URL: redis://queue:6379/0
+      AMQP_URL: amqp://queue:5672
+    depends_on:
+      - queue
+      - cache
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_BENCH_PASSWORD_0708
+
+  queue:
+    image: rabbitmq:4-alpine
+
+  cache:
+    image: redis:7-alpine
