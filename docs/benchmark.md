@@ -85,3 +85,68 @@ Scoring is deterministic; no model judges another.
 HolmesGPT answers in free text: its bugs are matched by their terms, its
 verdict comes from a `VERDICT:` line it is asked to end with, and its
 evidence is not scored.
+
+## Running it
+
+```bash
+uv sync --extra gemini --extra openai          # the providers' SDKs
+export GEMINI_API_KEY=... GROQ_API_KEY=...
+uv run python -m stackdoctor.benchmark run     # everything; run it again to resume
+uv run python -m stackdoctor.benchmark report  # the report from the saved runs
+```
+
+By default `run` runs every scenario with `validate` alone (once: it is
+deterministic) and with StackDoctor's agent on four models, three runs each:
+
+| Model | Provider |
+|---|---|
+| `gemini-3.8-flash` | Gemini |
+| `gemini-3.5-flash-lite` | Gemini |
+| `openai/gpt-oss-120b` | Groq |
+| `qwen/qwen3.8-27b` | Groq |
+
+`--agents`, `--models PROVIDER:MODEL ...`, `--runs` and `--scenarios` narrow
+it down. Every setting of the agent is its default: the default thinking
+level, no fallback model, and the provider's own run limits.
+
+- **Resumable.** Each run is saved to its own file as soon as it finishes,
+  and `run` skips runs already saved. Interrupting it loses at most the run
+  in progress.
+- **Rate limits and quotas.** A run that ends on a rate limit or quota (HTTP
+  429) is not saved, because it says nothing about the model. That model's
+  other runs wait for the next invocation, and the other models go on. So on
+  the free tiers the benchmark is spread over several days: run the same
+  command again each day until it reports no runs left.
+- **Other provider failures** (a server error after the retries) are saved,
+  but left out of the accuracy counts and shown on their own.
+- **Pacing.** Runs on one provider start at least 10 seconds apart (Gemini)
+  or 15 (Groq).
+- **Balanced while partial.** The order is run 1 of every scenario and model
+  first, then run 2, then run 3.
+- **No Docker.** The agent talks to StackDoctor's MCP server in-process, and
+  the server serves each scenario's captured configuration.
+
+Output goes to `benchmarks/results/m6/`:
+
+- `runs/<scenario>/<agent>/<model>/run-<n>.json`: one run, with its score,
+  its measurements, the full answer and what was run (commit, prompt
+  version, settings);
+- `plan.json`: what `run` was asked to run, so `report` can count what is
+  missing;
+- `results.md` and `summary.json`: the report.
+
+## Frozen prompts
+
+The agent's prompts and tool descriptions are frozen for M6: no prompt
+changes based on benchmark results. Every run records a hash of everything
+the model is told (system prompt, messages, the submit tool, the MCP tool
+descriptions), the report warns if the results mix prompt versions, and a
+test pins the hash. Prompt improvements belong to a later milestone, which
+updates the hash and benchmarks again.
+
+## Data sent to providers
+
+Only redacted data from the fake fixture projects is sent. On the Gemini API
+free tier, Google may use what it receives to improve its products. A test
+checks that no fixture secret appears in any result file, including the
+committed results.
