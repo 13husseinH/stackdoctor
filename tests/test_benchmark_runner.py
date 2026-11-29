@@ -563,3 +563,25 @@ def test_provider_errors_are_counted(tmp_path: Path) -> None:
 
     (record,) = records(tmp_path).values()
     assert (record.stop_reason, record.provider_errors) == ("submitted", 1)
+
+
+def test_unprintable_characters_do_not_end_the_benchmark(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+
+    console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr(sys, "stdout", console)
+    args = ["--out", str(tmp_path), "--scenarios-dir", str(ROOT)]
+
+    assert cli.main(["run", "--agents", "baseline", "--scenarios", "basic", *args]) == 0
+    print("\u2705 checked")  # not in cp1252
+
+    console.flush()
+    buffer = console.buffer
+    assert isinstance(buffer, io.BytesIO)
+    assert b"? checked" in buffer.getvalue()
+
+
+def test_streams_without_reconfigure_are_left_alone() -> None:
+    cli._replace_unprintable(object())
