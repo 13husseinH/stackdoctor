@@ -18,9 +18,10 @@ import openai
 import pytest
 from openai.types.chat import ChatCompletion
 
+from agent_fakes import UNKNOWN_HOST, fixture_server, submission
 from stackdoctor.agent import providers
-from stackdoctor.agent.diagnosis import SUBMIT_PARAMETERS, SUBMIT_TOOL
-from stackdoctor.agent.loop import VALIDATE_TOOL
+from stackdoctor.agent.diagnosis import SUBMIT_PARAMETERS, SUBMIT_TOOL, Diagnosis
+from stackdoctor.agent.loop import VALIDATE_TOOL, Limits, run_agent
 from stackdoctor.agent.providers import GROQ, OLLAMA, OPENAI_COMPATIBLE, ProviderSpec
 from stackdoctor.agent.providers import openai_compat as oc
 from stackdoctor.agent.providers.base import (
@@ -220,16 +221,48 @@ def test_tool_calls_usage_and_history() -> None:
     assert messages[2] == {
         "role": "assistant",
         "content": "Checking.",
+        # gpt-oss needs its reasoning back after a tool call (harmony format).
+        "reasoning": "long private reasoning",
         "tool_calls": [
             {"id": "c1", "type": "function", "function": {"name": VALIDATE_TOOL, "arguments": ""}}
         ],
     }
-    assert "long private reasoning" not in json.dumps(messages)
     assert messages[3] == {
         "role": "tool",
         "tool_call_id": "c1",
         "content": '{"untrusted_tool_output": {"ok": true}}',
     }
+
+
+def test_reasoning_is_dropped_after_an_answer_without_a_tool_call() -> None:
+    client = FakeClient(
+        completion(None, function_call(VALIDATE_TOOL, "", id="c1"), reasoning="first thoughts"),
+        completion("A text answer.", reasoning="second thoughts"),
+        completion("done"),
+    )
+    session = provider(GROQ, client).start("s", TOOLS)
+
+    turn = send(session, "Diagnose.")
+    send(session, [ToolResult(turn.tool_calls[0], {"untrusted_tool_output": {}})])
+    send(session, "Submit.")
+
+    sent = json.dumps(client.completions.calls[2]["messages"])
+    assert "first thoughts" not in sent
+    assert "second thoughts" not in sent
+
+
+@pytest.mark.parametrize("spec", [OLLAMA, OPENAI_COMPATIBLE])
+def test_reasoning_is_sent_back_only_to_groq(spec: ProviderSpec) -> None:
+    client = FakeClient(
+        completion(None, function_call(VALIDATE_TOOL, "", id="c1"), reasoning="private"),
+        completion("done"),
+    )
+    session = provider(spec, client, model="m").start("s", TOOLS)
+
+    turn = send(session, "Diagnose.")
+    send(session, [ToolResult(turn.tool_calls[0], {"untrusted_tool_output": {}})])
+
+    assert "private" not in json.dumps(client.completions.calls[1]["messages"])
 
 
 @pytest.mark.parametrize(
@@ -327,6 +360,92 @@ def test_api_errors(status: int, body: Any, kind: str) -> None:
     assert raised.value.status == status
     assert str(raised.value).startswith(f"Groq API error {status}: ")
     assert "<x>" not in str(raised.value)  # the failed generation is not repeated
+
+
+# --- Tool calls Groq rejects, through the agent loop ----------------------------------
+
+# The two shapes seen live from openai/gpt-oss-120b: a format token as the
+# tool name, and an empty name. Groq rejects both before anything runs.
+REJECTED_NAMES = [pytest.param("json", id="format-token"), pytest.param("", id="empty")]
+
+
+def tool_use_failed(name: str) -> Exception:
+    generation = json.dumps({"name": name, "arguments": submission()})
+    return status_error(
+        400,
+        {
+            "error": {
+                "message": "Tool call validation failed: tool call validation failed: "
+                f"attempted to call tool '{name}' which was not in request.tools",
+                "type": "invalid_request_error",
+                "code": "tool_use_failed",
+                "failed_generation": generation,
+            }
+        },
+    )
+
+
+def diagnose(client: FakeClient) -> Diagnosis:
+    return asyncio.run(
+        run_agent(
+            provider(GROQ, client),
+            fixture_server(UNKNOWN_HOST),
+            project_dir=str(UNKNOWN_HOST),
+            limits=Limits(),
+        )
+    )
+
+
+def validate_then_submit(*between: Exception) -> FakeClient:
+    return FakeClient(
+        completion(None, function_call(VALIDATE_TOOL, "{}", id="c1")),
+        *between,
+        completion(None, function_call(SUBMIT_TOOL, json.dumps(submission()), id="c2")),
+    )
+
+
+@pytest.mark.parametrize("name", REJECTED_NAMES)
+def test_a_rejected_tool_call_gets_the_repair_turn(name: str) -> None:
+    client = validate_then_submit(tool_use_failed(name))
+
+    diagnosis = diagnose(client)
+
+    assert diagnosis.status == "diagnosed"
+    assert diagnosis.run.stop_reason == "submitted"
+    # The rejected call ran nothing: only the validation counts.
+    assert (diagnosis.run.tool_calls, diagnosis.run.repairs, diagnosis.run.retries) == (1, 1, 0)
+    rejected, repaired = (call["messages"] for call in client.completions.calls[1:3])
+    assert repaired[:-1] == rejected[:-1]
+    note = json.loads(repaired[-1]["content"])["note"]
+    assert f"attempted to call tool '{name}'" in note
+    for tool in (VALIDATE_TOOL, SUBMIT_TOOL):
+        assert tool in note
+    # The rejected generation itself is not repeated.
+    assert "postgress" not in note
+
+
+@pytest.mark.parametrize("name", REJECTED_NAMES)
+def test_a_tool_call_rejected_twice_stops_as_invalid_output(name: str) -> None:
+    client = validate_then_submit(tool_use_failed(name), tool_use_failed(name))
+
+    diagnosis = diagnose(client)
+
+    assert diagnosis.run.stop_reason == "invalid_output"
+    assert f"attempted to call tool '{name}'" in (diagnosis.run.stop_detail or "")
+    assert (diagnosis.run.tool_calls, diagnosis.run.repairs, diagnosis.run.retries) == (1, 1, 0)
+    assert len(client.completions.calls) == 3
+
+
+def test_a_first_reply_rejected_gets_the_note_in_the_user_message() -> None:
+    client = validate_then_submit()
+    client.completions.replies.insert(0, tool_use_failed("json"))
+
+    diagnosis = diagnose(client)
+
+    assert diagnosis.status == "diagnosed"
+    first, repaired = (call["messages"][-1]["content"] for call in client.completions.calls[:2])
+    assert repaired.startswith(first + "\n\n")
+    assert "attempted to call tool 'json'" in repaired
 
 
 def test_retry_after_header() -> None:

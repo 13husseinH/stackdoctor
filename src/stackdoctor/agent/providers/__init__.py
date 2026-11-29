@@ -47,6 +47,9 @@ class ProviderSpec:
     can_force_tool: bool = True
     # Whether --thinking-level is sent as the request's reasoning effort.
     sends_reasoning_effort: bool = False
+    # Whether the model's reasoning (the response's ``reasoning`` field) is
+    # sent back after a tool call, as gpt-oss requires (see openai_compat).
+    returns_reasoning: bool = False
     # A model running on this machine: its price is zero.
     local: bool = False
     # The largest request the provider accepts, in tokens; None for no
@@ -80,6 +83,7 @@ GROQ = ProviderSpec(
     recipient="Groq",
     base_url="https://api.groq.com/openai/v1",
     sends_reasoning_effort=True,
+    returns_reasoning=True,
     # The free tier allows 8K tokens per minute, and every request carries the
     # whole conversation, so a run waits for the per-minute limit to reset
     # (Retry-After up to a minute) several times.

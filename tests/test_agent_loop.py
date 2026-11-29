@@ -471,13 +471,36 @@ def test_malformed_tool_call_is_reported_not_run() -> None:
     diagnosis = run(provider)
 
     assert diagnosis.status == "no_problem_found"
-    assert diagnosis.run.tool_calls == 1
+    # A call that was not run is not counted as a tool call.
+    assert diagnosis.run.tool_calls == 0
     (result,) = results(provider.requests[1])
     assert result.content == {"error": "Not run: arguments are not a JSON object"}
 
 
-def test_output_the_provider_rejected_is_sent_again_once() -> None:
-    rejected = ProviderError("Invalid tool call generated", kind="malformed_output", status=400)
+def test_calls_to_unknown_tools_are_not_counted() -> None:
+    provider = ScriptedProvider([tools(call("json")), tools(call(VALIDATE_TOOL)), submit()])
+
+    diagnosis = run(provider)
+
+    assert diagnosis.status == "diagnosed"
+    assert diagnosis.run.tool_calls == 1
+    (result,) = results(provider.requests[1])
+    assert "Unknown tool 'json'" in str(result.content["error"])
+
+
+def test_a_model_that_never_makes_a_valid_call_stops_at_the_turn_limit() -> None:
+    limits = Limits(max_tool_calls=2)
+    provider = ScriptedProvider([tools(call("json"))] * (2 + loop.EXTRA_TURNS))
+
+    diagnosis = run(provider, limits=limits)
+
+    assert diagnosis.run.stop_reason == "turn_limit"
+    assert diagnosis.run.tool_calls == 0
+    assert diagnosis.run.model_calls == 2 + loop.EXTRA_TURNS
+
+
+def test_output_the_provider_rejected_gets_the_repair_turn() -> None:
+    rejected = ProviderError("attempted to call tool 'json'", kind="malformed_output", status=400)
     provider = ScriptedProvider([rejected, tools(call(VALIDATE_TOOL)), submit()])
 
     diagnosis = run(provider)
@@ -485,7 +508,32 @@ def test_output_the_provider_rejected_is_sent_again_once() -> None:
     assert diagnosis.status == "diagnosed"
     assert diagnosis.run.repairs == 1
     assert diagnosis.run.retries == 0
-    assert provider.requests[0].message == provider.requests[1].message
+    first, second = (request.message for request in provider.requests[:2])
+    assert isinstance(first, str) and isinstance(second, str)
+    # The same message, with what went wrong and the exact tool names.
+    note = second.removeprefix(first + "\n\n")
+    assert note != second
+    assert "rejected by the provider" in note
+    assert "attempted to call tool 'json'" in note
+    for name in (DISCOVER_TOOL, VALIDATE_TOOL, SUBMIT_TOOL):
+        assert name in note
+
+
+def test_rejected_reply_to_tool_results_repeats_them_with_a_note() -> None:
+    rejected = ProviderError("attempted to call tool ''", kind="malformed_output", status=400)
+    provider = ScriptedProvider([tools(call(VALIDATE_TOOL, id="v")), rejected, submit()])
+
+    diagnosis = run(provider)
+
+    assert diagnosis.status == "diagnosed"
+    assert (diagnosis.run.tool_calls, diagnosis.run.repairs) == (1, 1)
+    (sent,) = results(provider.requests[1])
+    (repeated,) = results(provider.requests[2])
+    assert repeated.call == sent.call
+    note = repeated.content["note"]
+    assert {**sent.content, "note": note} == repeated.content
+    assert "attempted to call tool ''" in str(note)
+    assert SUBMIT_TOOL in str(note)
 
 
 def test_output_rejected_twice_stops_without_retrying() -> None:

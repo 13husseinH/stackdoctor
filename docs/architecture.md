@@ -187,8 +187,11 @@ instruction in text, and the loop checks what the model did.
 `error` set (arguments that are not a JSON object), or a `ProviderError` of
 kind `malformed_output` (a call the provider itself rejected). A malformed
 submission uses the repair turn, another malformed call gets an error result,
-and rejected output is sent again once. None of them is retried with backoff
-or moved to a fallback model.
+and rejected output gets the repair turn: the same message again, with the
+provider's reason and the exact tool names. None of them is retried with
+backoff or moved to a fallback model, and only a call that runs counts toward
+the tool-call limit; the turn limit bounds a model that never makes a valid
+call.
 
 **Fallback chain.** `--fallback PROVIDER:MODEL` adds models to try in order.
 Every `ProviderError` has a kind: `transient` (retried with backoff),
