@@ -59,11 +59,25 @@ class Column:
         return title
 
 
-def write_report(out: Path, scenarios: Sequence[Scenario], jobs: Sequence[Job]) -> None:
-    records = load_records(out)
-    (out / RESULTS_FILE).write_text(render(records, scenarios, jobs), encoding="utf-8")
+def write_report(
+    out: Path, scenarios: Sequence[Scenario], jobs: Sequence[Job], notes: Sequence[str] = ()
+) -> None:
+    """Write results.md and summary.json from the saved runs that are in the plan."""
+    saved = load_records(out)
+    records = in_plan(saved, jobs)
+    text = render(records, scenarios, jobs, notes, outside=len(saved) - len(records))
+    (out / RESULTS_FILE).write_text(text, encoding="utf-8")
     summary = json.dumps(summarize(records, jobs), indent=2)
     (out / SUMMARY_FILE).write_text(summary + "\n", encoding="utf-8")
+
+
+def in_plan(records: Sequence[RunRecord], jobs: Sequence[Job]) -> list[RunRecord]:
+    """The records of planned runs: a saved run the plan no longer has is not counted."""
+    planned = {
+        (job.scenario.name, job.agent, str(job.model) if job.model else None, job.run)
+        for job in jobs
+    }
+    return [r for r in records if (r.scenario, r.agent, r.model, r.run) in planned]
 
 
 def columns(jobs: Iterable[Job]) -> list[Column]:
@@ -93,20 +107,20 @@ def summarize(records: Sequence[RunRecord], jobs: Sequence[Job]) -> dict[str, An
     }
 
 
-def render(records: Sequence[RunRecord], scenarios: Sequence[Scenario], jobs: Sequence[Job]) -> str:
+def render(
+    records: Sequence[RunRecord],
+    scenarios: Sequence[Scenario],
+    jobs: Sequence[Job],
+    notes: Sequence[str] = (),
+    outside: int = 0,
+) -> str:
     cols = columns(jobs)
     lines = ["# Benchmark results", ""]
     lines += _header(records, jobs)
-    fewer = [c for c in cols if c.fewer_runs]
-    if fewer:
-        lines += [
-            "",
-            "**Fewer runs:** "
-            + "; ".join(f"{c.agent} on `{c.model}` ran {_runs(c.runs)} per scenario" for c in fewer)
-            + f", not {fewer[0].usual_runs}, because of the model's free-tier quota. Its counts "
-            "are out of fewer runs, so they say less about how consistent it is. The column "
-            "titles say so too.",
-        ]
+    if outside:
+        lines.append(f"Saved runs no longer in the plan, not counted: {outside}.")
+    for note in notes:
+        lines += ["", note]
     lines += ["", "## Totals", ""]
     lines += _totals_table(records, cols)
     lines += ["", "## By group", ""]
@@ -177,6 +191,7 @@ def _totals_table(records: Sequence[RunRecord], cols: Sequence[Column]) -> list[
         rows.append(
             [
                 column.title,
+                str(column.runs),
                 _ratio(t["status_correct"], t["scored_runs"]),
                 _ratio(t["bugs_found"], t["bugs_total"]),
                 _ratio(t["root_cause_correct"], t["root_cause_runs"]),
@@ -194,6 +209,7 @@ def _totals_table(records: Sequence[RunRecord], cols: Sequence[Column]) -> list[
     return _table(
         [
             "Agent and model",
+            "Runs per scenario",
             "Right verdict",
             "Bugs found",
             "Right root cause",

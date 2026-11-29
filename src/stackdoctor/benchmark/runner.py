@@ -75,10 +75,23 @@ DEFAULT_MODELS = (
     "groq:qwen/qwen3.8-27b",
 )
 DEFAULT_RUNS = 3
-# Fewer runs per scenario for a model whose free tier cannot afford three:
-# gemini-3.8-flash allows 20 requests a day, so M6 runs it once per scenario.
-# The report says so next to its numbers.
-DEFAULT_RUNS_FOR: Mapping[str, int] = {"gemini:gemini-3.8-flash": 1}
+# Runs per scenario where M6 runs fewer than DEFAULT_RUNS, to fit the free
+# tiers' daily quotas (gemini-3.8-flash: 20 requests a day; Groq: 200,000
+# tokens a day per model). A key is "provider:model" (every agent) or
+# "agent:provider:model" (one agent, which wins); 0 means not run at all.
+# The report shows the runs per scenario of every column and lists the trim.
+DEFAULT_RUNS_FOR: Mapping[str, int] = {
+    "gemini:gemini-3.8-flash": 1,
+    "groq:qwen/qwen3.8-27b": 1,
+    "holmesgpt:groq:openai/gpt-oss-120b": 1,
+    "holmesgpt:gemini:gemini-3.5-flash-lite": 1,
+    "holmesgpt:gemini:gemini-3.8-flash": 0,
+    "holmesgpt:groq:qwen/qwen3.8-27b": 0,
+}
+TRIM_REASON = (
+    "to fit the free tiers' daily quotas (gemini-3.8-flash allows 20 requests a day, "
+    "Groq 200,000 tokens a day per model)"
+)
 DEFAULT_OUT = Path("benchmarks") / "results" / "m6"
 RUNS_DIR = "runs"
 PLAN_FILE = "plan.json"
@@ -187,9 +200,9 @@ def plan(
 ) -> list[Job]:
     """Every job, run 1 of everything first. The deterministic baseline runs once.
 
-    ``runs_for`` gives a model ("provider:model") its own number of runs.
+    ``runs_for`` gives a model, or one agent on a model, its own number of runs
+    (see DEFAULT_RUNS_FOR).
     """
-    fewer = runs_for or {}
     jobs = []
     for run in range(1, runs + 1):
         for scenario in scenarios:
@@ -201,9 +214,46 @@ def plan(
                 jobs.extend(
                     Job(scenario, agent, model, run)
                     for model in models
-                    if run <= fewer.get(str(model), runs)
+                    if run <= runs_of(agent, model, runs, runs_for)
                 )
     return jobs
+
+
+def runs_of(
+    agent: str, model: ModelSpec, runs: int, runs_for: Mapping[str, int] | None = None
+) -> int:
+    """Runs per scenario for one agent on one model."""
+    given = runs_for or {}
+    return given.get(f"{agent}:{model}", given.get(str(model), runs))
+
+
+def trim_notes(
+    agents: Sequence[str],
+    models: Sequence[ModelSpec],
+    runs: int,
+    runs_for: Mapping[str, int] | None = None,
+) -> list[str]:
+    """What the report says about agents and models run fewer times, or not at all."""
+    fewer, dropped = [], []
+    for agent in agents:
+        if agent == "baseline":
+            continue
+        for model in models:
+            count = runs_of(agent, model, runs, runs_for)
+            if count == 0:
+                dropped.append(f"{agent} on `{model}`")
+            elif count < runs:
+                fewer.append(f"{agent} on `{model}` ({count})")
+    notes = []
+    if fewer:
+        notes.append(
+            f"**Fewer runs.** Most columns ran {runs} times per scenario; these ran fewer, "
+            f"{TRIM_REASON}: {', '.join(fewer)}. Their counts are out of fewer runs, so they say "
+            "less about how consistent each one is."
+        )
+    if dropped:
+        notes.append(f"**Not run**, for the same reason: {', '.join(dropped)}.")
+    return notes
 
 
 class Deferred(Exception):

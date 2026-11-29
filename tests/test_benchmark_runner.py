@@ -256,9 +256,10 @@ def test_the_report_has_totals_groups_scenarios_and_stop_reasons(tmp_path: Path)
     text = (tmp_path / report.RESULTS_FILE).read_text(encoding="utf-8")
     assert "Finished runs: 9 of 9 planned." in text
     assert f"Prompt version: `{M6_PROMPT_HASH}`." in text
-    assert "| validate (rules only) | 2/3 (67%) | 1/2 (50%) | - | 0/1 (0%) |" in text
+    assert "| validate (rules only) | 1 | 2/3 (67%) | 1/2 (50%) | - | 0/1 (0%) |" in text
     assert (
-        "| stackdoctor: gemini:fake-flash | 4/6 (67%) | 2/4 (50%) | 2/4 (50%) | 0/2 (0%) |" in text
+        "| stackdoctor: gemini:fake-flash | 2 | 4/6 (67%) | 2/4 (50%) | 2/4 (50%) | 0/2 (0%) |"
+        in text
     )
     assert "| Faults no rule detects | 0/1 | 0/2 |" in text
     assert "| `unknown-host` | rule | 1/1 | 2/2 |" in text
@@ -276,7 +277,9 @@ def test_a_report_without_runs_has_empty_cells(tmp_path: Path) -> None:
     text = report.render([], SCENARIOS[:1], jobs)
 
     assert "Finished runs: 0 of 1 planned." in text
-    assert "| stackdoctor: gemini:fake-flash | - | - | - | - | n/a | 0 | 0 | - | - | - |" in text
+    assert (
+        "| stackdoctor: gemini:fake-flash | 1 | - | - | - | - | n/a | 0 | 0 | - | - | - |" in text
+    )
     assert "| `unknown-host` | rule | - |" in text
 
 
@@ -603,43 +606,100 @@ def test_a_model_can_have_fewer_runs() -> None:
     ]
 
 
-def test_the_report_says_which_model_had_fewer_runs(tmp_path: Path) -> None:
+def test_the_report_shows_runs_per_column_and_explains_the_trim(tmp_path: Path) -> None:
     other = ModelSpec("groq", "m")
-    jobs = runner.plan(SCENARIOS[:1], LOCAL_AGENTS, [MODEL, other], 3, {str(MODEL): 1})
+    trim = {str(MODEL): 1, f"holmesgpt:{other}": 0}
+    jobs = runner.plan(SCENARIOS[:1], runner.AGENTS, [MODEL, other], 3, trim)
+    notes = runner.trim_notes(runner.AGENTS, [MODEL, other], 3, trim)
 
-    text = report.render([], SCENARIOS[:1], jobs)
+    text = report.render([], SCENARIOS[:1], jobs, notes)
     summary = report.summarize([], jobs)
 
     title = "stackdoctor: gemini:fake-flash (1 run per scenario, not 3)"
-    assert f"| {title} |" in text
-    assert "| stackdoctor: groq:m |" in text
-    assert (
-        "**Fewer runs:** stackdoctor on `gemini:fake-flash` ran 1 run per scenario, not 3" in text
+    assert f"| {title} | 1 |" in text
+    assert "| stackdoctor: groq:m | 3 |" in text
+    assert "| validate (rules only) | 1 |" in text
+    assert "holmesgpt: groq:m" not in text.split("## How to read this")[0].replace(
+        "holmesgpt on `groq:m`", ""
     )
-    assert [c["runs_per_scenario"] for c in summary["columns"]] == [1, 1, 3]
+    assert notes == [
+        "**Fewer runs.** Most columns ran 3 times per scenario; these ran fewer, "
+        f"{runner.TRIM_REASON}: stackdoctor on `gemini:fake-flash` (1), holmesgpt on "
+        "`gemini:fake-flash` (1). Their counts are out of fewer runs, so they say less about "
+        "how consistent each one is.",
+        "**Not run**, for the same reason: holmesgpt on `groq:m`.",
+    ]
+    for note in notes:
+        assert note in text
+    assert [c["runs_per_scenario"] for c in summary["columns"]] == [1, 1, 3, 1]
 
 
-def test_the_report_has_no_fewer_runs_note_when_all_match() -> None:
+def test_an_agent_specific_count_wins_over_the_models() -> None:
+    trim = {str(MODEL): 1, f"holmesgpt:{MODEL}": 2}
+
+    assert runner.runs_of("stackdoctor", MODEL, 3, trim) == 1
+    assert runner.runs_of("holmesgpt", MODEL, 3, trim) == 2
+    assert runner.runs_of("holmesgpt", ModelSpec("groq", "m"), 3, trim) == 3
+
+
+def test_no_trim_notes_when_every_column_runs_fully() -> None:
     jobs = runner.plan(SCENARIOS[:1], LOCAL_AGENTS, [MODEL], 2)
 
+    assert runner.trim_notes(LOCAL_AGENTS, [MODEL], 2) == []
     assert "Fewer runs" not in report.render([], SCENARIOS[:1], jobs)
 
 
-def test_cli_runs_gemini_flash_once_by_default_and_takes_runs_for(
+def test_saved_runs_outside_the_plan_are_not_counted(tmp_path: Path) -> None:
+    benchmark(tmp_path, FakeAgentProvider())  # two runs per scenario
+    jobs = runner.plan(SCENARIOS, LOCAL_AGENTS, [MODEL], 1)
+
+    report.write_report(tmp_path, SCENARIOS, jobs)
+
+    text = (tmp_path / report.RESULTS_FILE).read_text(encoding="utf-8")
+    assert "Finished runs: 6 of 6 planned." in text
+    assert "Saved runs no longer in the plan, not counted: 3." in text
+
+
+def test_cli_uses_the_m6_trim_by_default_and_takes_runs_for(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     args = ["--out", str(tmp_path), "--scenarios-dir", str(ROOT), "--scenarios", "basic"]
 
     assert cli.main(["run", "--agents", "baseline", *args]) == 0
     plan = json.loads((tmp_path / runner.PLAN_FILE).read_text(encoding="utf-8"))
-    assert plan["runs_for"] == {"gemini:gemini-3.8-flash": 1}
+    assert plan["runs_for"] == dict(runner.DEFAULT_RUNS_FOR)
 
-    assert cli.main(["run", "--agents", "baseline", "--runs-for", "groq:a/b=2", *args]) == 0
+    extra = ["--runs-for", "groq:a/b=2", "--runs-for", "holmesgpt:groq:a/b=0"]
+    assert cli.main(["run", "--agents", "baseline", *extra, *args]) == 0
     plan = json.loads((tmp_path / runner.PLAN_FILE).read_text(encoding="utf-8"))
-    assert plan["runs_for"] == {"gemini:gemini-3.8-flash": 1, "groq:a/b": 2}
+    assert plan["runs_for"] == {
+        **runner.DEFAULT_RUNS_FOR,
+        "groq:a/b": 2,
+        "holmesgpt:groq:a/b": 0,
+    }
+    assert "Report:" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("value", ["groq:m", "=2", "groq:m=0", "nomodel=2"])
+def test_the_m6_plan_has_209_runs() -> None:
+    models = [ModelSpec.parse(m) for m in runner.DEFAULT_MODELS]
+    jobs = runner.plan(
+        load_scenarios(ROOT), runner.AGENTS, models, runner.DEFAULT_RUNS, runner.DEFAULT_RUNS_FOR
+    )
+
+    counts = {f"{c.agent}: {c.model}": c.runs for c in report.columns(jobs)}
+    assert counts == {
+        "baseline: None": 1,
+        "stackdoctor: gemini:gemini-3.8-flash": 1,
+        "stackdoctor: gemini:gemini-3.5-flash-lite": 3,
+        "stackdoctor: groq:openai/gpt-oss-120b": 3,
+        "stackdoctor: groq:qwen/qwen3.8-27b": 1,
+        "holmesgpt: gemini:gemini-3.5-flash-lite": 1,
+        "holmesgpt: groq:openai/gpt-oss-120b": 1,
+    }
+    assert len(jobs) == 209
+
+
+@pytest.mark.parametrize("value", ["groq:m", "=2", "groq:m=-1", "nomodel=2", "groq:m=x"])
 def test_cli_rejects_bad_runs_for(value: str, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
         cli.main(["run", "--runs-for", value])

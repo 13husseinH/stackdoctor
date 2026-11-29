@@ -96,25 +96,36 @@ uv run python -m stackdoctor.benchmark report  # the report from the saved runs
 ```
 
 By default `run` runs every scenario with `validate` alone (once: it is
-deterministic), and with StackDoctor's agent and HolmesGPT on four models,
-three runs each, except one:
+deterministic), and with StackDoctor's agent and HolmesGPT on four models.
+M6 trims the runs to fit the free tiers' daily quotas: gemini-3.8-flash
+allows 20 requests a day, and Groq 200,000 tokens a day per model, so the
+full plan (three runs of everything, 475 runs) would take weeks.
 
-| Model | Provider | Runs per scenario |
-|---|---|---|
-| `gemini-3.8-flash` | Gemini | **1** |
-| `gemini-3.5-flash-lite` | Gemini | 3 |
-| `openai/gpt-oss-120b` | Groq | 3 |
-| `qwen/qwen3.8-27b` | Groq | 3 |
+| Agent | Model | Runs per scenario | Runs |
+|---|---|---|---|
+| `validate` alone | none | 1 | 19 |
+| StackDoctor | `groq:openai/gpt-oss-120b` | 3 | 57 |
+| StackDoctor | `gemini:gemini-3.5-flash-lite` | 3 | 57 |
+| StackDoctor | `gemini:gemini-3.8-flash` | **1** | 19 |
+| StackDoctor | `groq:qwen/qwen3.8-27b` | **1** | 19 |
+| HolmesGPT | `groq:openai/gpt-oss-120b` | **1** | 19 |
+| HolmesGPT | `gemini:gemini-3.5-flash-lite` | **1** | 19 |
+| HolmesGPT | `gemini:gemini-3.8-flash` | not run | 0 |
+| HolmesGPT | `groq:qwen/qwen3.8-27b` | not run | 0 |
+| | | | **209** |
 
-`gemini-3.8-flash` runs once per scenario because its free tier allows only
-20 requests a day: three runs for both agents would take about two weeks.
-Its counts are therefore out of one run, and say nothing about how
-consistent it is; the report says so in its column titles and above its
-tables.
+StackDoctor's agent gets three runs on one model per provider, to show how
+consistent it is. The other columns have one run per scenario, so their
+counts say nothing about consistency. The report has a "Runs per scenario"
+column, marks every column with fewer runs in its title, and lists the trim
+above its tables. Runs saved before the trim that are no longer in the plan
+are kept on disk but not counted.
 
 `--agents`, `--models PROVIDER:MODEL ...`, `--runs`,
-`--runs-for PROVIDER:MODEL=N` (repeatable) and `--scenarios` change it. Every setting of the agent is its default: the default thinking
-level, no fallback model, and the provider's own run limits.
+`--runs-for [AGENT:]PROVIDER:MODEL=N` (repeatable; `0` skips it) and
+`--scenarios` change the plan (`runner.DEFAULT_RUNS_FOR` holds the M6 trim).
+Every setting of the agent is its default: the default thinking level, no
+fallback model, and the provider's own run limits.
 
 - **Resumable.** Each run is saved to its own file as soon as it finishes,
   and `run` skips runs already saved. Interrupting it loses at most the run

@@ -29,6 +29,10 @@ class Plan(BaseModel):
     runs: int = Field(ge=1)
     # Runs per scenario for particular models ("provider:model").
     runs_for: dict[str, int] = Field(default_factory=dict)
+
+    def notes(self, models: list[runner.ModelSpec]) -> list[str]:
+        return runner.trim_notes(self.agents, models, self.runs, self.runs_for)
+
     scenarios: tuple[str, ...] | None = None
 
 
@@ -74,7 +78,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Rate-limited for now: {', '.join(outcome.deferred_models)}.")
         if left:
             print(f"Resume later with: {RESUME}")
-    report.write_report(out, scenarios, jobs)
+    report.write_report(out, scenarios, jobs, plan.notes(models))
     print(f"Report: {out / report.RESULTS_FILE}")
     return 0
 
@@ -95,9 +99,9 @@ def _parser() -> argparse.ArgumentParser:
         "--runs-for",
         type=_model_runs,
         action="append",
-        metavar="PROVIDER:MODEL=N",
-        help="runs per scenario for one model (repeatable); default: "
-        + ", ".join(f"{model}={n}" for model, n in runner.DEFAULT_RUNS_FOR.items()),
+        metavar="[AGENT:]PROVIDER:MODEL=N",
+        help="runs per scenario for a model, or one agent on it; 0 skips it (repeatable). "
+        "Default: " + ", ".join(f"{model}={n}" for model, n in runner.DEFAULT_RUNS_FOR.items()),
     )
     run.add_argument("--scenarios", nargs="+", metavar="NAME", help="default: all")
     rep = commands.add_parser("report", help="write the report from the saved runs")
@@ -118,10 +122,17 @@ def _replace_unprintable(stream: object) -> None:
 
 
 def _model_runs(text: str) -> tuple[str, int]:
-    model, equals, count = text.rpartition("=")
-    if not equals or not model:
-        raise argparse.ArgumentTypeError("expected PROVIDER:MODEL=N")
-    return str(runner.ModelSpec.parse(model)), _positive(count)
+    key, equals, count = text.rpartition("=")
+    if not equals or not key:
+        raise argparse.ArgumentTypeError("expected [AGENT:]PROVIDER:MODEL=N")
+    agent, colon, rest = key.partition(":")
+    prefix = ""
+    if colon and agent in runner.AGENTS:
+        prefix, key = f"{agent}:", rest
+    value = int(count)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return prefix + str(runner.ModelSpec.parse(key)), value
 
 
 def _positive(text: str) -> int:
