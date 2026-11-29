@@ -389,3 +389,22 @@ def test_a_timeout_while_the_provider_failed_is_a_provider_error(status: Path) -
     fields = run(SlowProvider(), status)
 
     assert fields["stop_reason"] == "provider_error"
+
+
+def test_the_saved_error_detail_skips_startup_noise(status: Path) -> None:
+    log = "\n".join(
+        [
+            "\u2705 Toolset core_investigation",
+            "MCP server 'stackdoctor' logs: somewhere",
+            "\u2502   2700 \u2502 raise e",
+            *(f"line {n}" for n in range(20)),
+            "IndexError: list index out of range",
+        ]
+    )
+
+    fields = run(FakeHolmes(None, log=log, returncode=1), status)
+
+    detail = fields["stop_detail"]
+    assert detail.endswith("line 19 | IndexError: list index out of range")
+    assert "line 6 |" in detail and "line 5 |" not in detail
+    assert "Toolset" not in detail and "\u2502" not in detail

@@ -335,6 +335,16 @@ def _text(output: str | bytes | None) -> str:
     return output or ""
 
 
-def _tail(log: str, lines: int = 3, chars: int = 400) -> str:
-    kept = [line.strip() for line in log.strip().splitlines() if line.strip()][-lines:]
+# Lines of HolmesGPT's startup and traceback frames, which say nothing about
+# why a run failed.
+_NOISE = ("\u2705", "MCP server ", "Toolset ", "\u2502", "\u256d", "\u2570", "\u2500")
+
+
+def _tail(log: str, lines: int = 15, chars: int = 1500) -> str:
+    """The end of HolmesGPT's output, without startup noise: why a run failed."""
+    kept = [
+        line.strip()
+        for line in log.strip().splitlines()
+        if line.strip() and not line.strip().startswith(_NOISE)
+    ][-lines:]
     return " | ".join(kept)[-chars:] or "no output"
