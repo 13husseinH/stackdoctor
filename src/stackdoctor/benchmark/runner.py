@@ -75,6 +75,10 @@ DEFAULT_MODELS = (
     "groq:qwen/qwen3.8-27b",
 )
 DEFAULT_RUNS = 3
+# Fewer runs per scenario for a model whose free tier cannot afford three:
+# gemini-3.8-flash allows 20 requests a day, so M6 runs it once per scenario.
+# The report says so next to its numbers.
+DEFAULT_RUNS_FOR: Mapping[str, int] = {"gemini:gemini-3.8-flash": 1}
 DEFAULT_OUT = Path("benchmarks") / "results" / "m6"
 RUNS_DIR = "runs"
 PLAN_FILE = "plan.json"
@@ -179,8 +183,13 @@ def plan(
     agents: Sequence[str],
     models: Sequence[ModelSpec],
     runs: int,
+    runs_for: Mapping[str, int] | None = None,
 ) -> list[Job]:
-    """Every job, run 1 of everything first. The deterministic baseline runs once."""
+    """Every job, run 1 of everything first. The deterministic baseline runs once.
+
+    ``runs_for`` gives a model ("provider:model") its own number of runs.
+    """
+    fewer = runs_for or {}
     jobs = []
     for run in range(1, runs + 1):
         for scenario in scenarios:
@@ -189,7 +198,11 @@ def plan(
                     if run == 1:
                         jobs.append(Job(scenario, agent, None, 1))
                     continue
-                jobs.extend(Job(scenario, agent, model, run) for model in models)
+                jobs.extend(
+                    Job(scenario, agent, model, run)
+                    for model in models
+                    if run <= fewer.get(str(model), runs)
+                )
     return jobs
 
 

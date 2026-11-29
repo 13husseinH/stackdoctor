@@ -97,17 +97,23 @@ uv run python -m stackdoctor.benchmark report  # the report from the saved runs
 
 By default `run` runs every scenario with `validate` alone (once: it is
 deterministic), and with StackDoctor's agent and HolmesGPT on four models,
-three runs each:
+three runs each, except one:
 
-| Model | Provider |
-|---|---|
-| `gemini-3.8-flash` | Gemini |
-| `gemini-3.5-flash-lite` | Gemini |
-| `openai/gpt-oss-120b` | Groq |
-| `qwen/qwen3.8-27b` | Groq |
+| Model | Provider | Runs per scenario |
+|---|---|---|
+| `gemini-3.8-flash` | Gemini | **1** |
+| `gemini-3.5-flash-lite` | Gemini | 3 |
+| `openai/gpt-oss-120b` | Groq | 3 |
+| `qwen/qwen3.8-27b` | Groq | 3 |
 
-`--agents`, `--models PROVIDER:MODEL ...`, `--runs` and `--scenarios` narrow
-it down. Every setting of the agent is its default: the default thinking
+`gemini-3.8-flash` runs once per scenario because its free tier allows only
+20 requests a day: three runs for both agents would take about two weeks.
+Its counts are therefore out of one run, and say nothing about how
+consistent it is; the report says so in its column titles and above its
+tables.
+
+`--agents`, `--models PROVIDER:MODEL ...`, `--runs`,
+`--runs-for PROVIDER:MODEL=N` (repeatable) and `--scenarios` change it. Every setting of the agent is its default: the default thinking
 level, no fallback model, and the provider's own run limits.
 
 - **Resumable.** Each run is saved to its own file as soon as it finishes,

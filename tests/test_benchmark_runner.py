@@ -585,3 +585,61 @@ def test_unprintable_characters_do_not_end_the_benchmark(
 
 def test_streams_without_reconfigure_are_left_alone() -> None:
     cli._replace_unprintable(object())
+
+
+# --- Fewer runs for one model ------------------------------------------------------------
+
+
+def test_a_model_can_have_fewer_runs() -> None:
+    other = ModelSpec("groq", "m")
+
+    jobs = runner.plan(SCENARIOS[:1], ["stackdoctor"], [MODEL, other], 3, {str(MODEL): 1})
+
+    assert [(str(j.model), j.run) for j in jobs] == [
+        ("gemini:fake-flash", 1),
+        ("groq:m", 1),
+        ("groq:m", 2),
+        ("groq:m", 3),
+    ]
+
+
+def test_the_report_says_which_model_had_fewer_runs(tmp_path: Path) -> None:
+    other = ModelSpec("groq", "m")
+    jobs = runner.plan(SCENARIOS[:1], LOCAL_AGENTS, [MODEL, other], 3, {str(MODEL): 1})
+
+    text = report.render([], SCENARIOS[:1], jobs)
+    summary = report.summarize([], jobs)
+
+    title = "stackdoctor: gemini:fake-flash (1 run per scenario, not 3)"
+    assert f"| {title} |" in text
+    assert "| stackdoctor: groq:m |" in text
+    assert (
+        "**Fewer runs:** stackdoctor on `gemini:fake-flash` ran 1 run per scenario, not 3" in text
+    )
+    assert [c["runs_per_scenario"] for c in summary["columns"]] == [1, 1, 3]
+
+
+def test_the_report_has_no_fewer_runs_note_when_all_match() -> None:
+    jobs = runner.plan(SCENARIOS[:1], LOCAL_AGENTS, [MODEL], 2)
+
+    assert "Fewer runs" not in report.render([], SCENARIOS[:1], jobs)
+
+
+def test_cli_runs_gemini_flash_once_by_default_and_takes_runs_for(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = ["--out", str(tmp_path), "--scenarios-dir", str(ROOT), "--scenarios", "basic"]
+
+    assert cli.main(["run", "--agents", "baseline", *args]) == 0
+    plan = json.loads((tmp_path / runner.PLAN_FILE).read_text(encoding="utf-8"))
+    assert plan["runs_for"] == {"gemini:gemini-3.8-flash": 1}
+
+    assert cli.main(["run", "--agents", "baseline", "--runs-for", "groq:a/b=2", *args]) == 0
+    plan = json.loads((tmp_path / runner.PLAN_FILE).read_text(encoding="utf-8"))
+    assert plan["runs_for"] == {"gemini:gemini-3.8-flash": 1, "groq:a/b": 2}
+
+
+@pytest.mark.parametrize("value", ["groq:m", "=2", "groq:m=0", "nomodel=2"])
+def test_cli_rejects_bad_runs_for(value: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["run", "--runs-for", value])
