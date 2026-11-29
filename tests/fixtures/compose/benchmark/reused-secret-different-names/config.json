@@ -1,0 +1,45 @@
+{
+  "name": "stackdoctor-bench-reused-secret-different-names",
+  "networks": {
+    "default": {
+      "name": "stackdoctor-bench-reused-secret-different-names_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "api": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "DB_HOST": "db",
+        "DB_NAME": "app",
+        "DB_PASSWORD": "SD_FAKE_SENTINEL_BENCH_PASSWORD_0703",
+        "DB_PORT": "5432",
+        "DB_USER": "app"
+      },
+      "image": "example/api:1.0",
+      "networks": {
+        "default": null
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_started",
+          "required": true
+        }
+      }
+    },
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_DB": "app",
+        "POSTGRES_PASSWORD": "SD_FAKE_SENTINEL_BENCH_PASSWORD_0703",
+        "POSTGRES_USER": "app"
+      },
+      "image": "postgres:17-alpine",
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}

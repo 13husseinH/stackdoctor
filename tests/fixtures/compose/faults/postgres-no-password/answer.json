@@ -1,0 +1,34 @@
+{
+  "group": "rule",
+  "status": "problem_found",
+  "baseline": "found",
+  "bugs": [
+    {
+      "id": "no-password",
+      "summary": "db's POSTGRES_PASSWORD is empty, so PostgreSQL refuses to initialize.",
+      "services": [
+        "db"
+      ],
+      "paths": [
+        [
+          "services",
+          "db",
+          "environment",
+          "POSTGRES_PASSWORD"
+        ]
+      ],
+      "terms": [
+        [
+          "POSTGRES_PASSWORD"
+        ],
+        [
+          "empty",
+          "not set",
+          "unset",
+          "missing",
+          "blank"
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "group": "no_rule",
+  "status": "problem_found",
+  "baseline": "missed",
+  "bugs": [
+    {
+      "id": "wrong-port",
+      "summary": "web calls api on port 8080 (API_URL), but api listens on 3000 (PORT, expose).",
+      "services": [
+        "web",
+        "api"
+      ],
+      "paths": [
+        [
+          "services",
+          "web",
+          "environment",
+          "API_URL"
+        ],
+        [
+          "services",
+          "api",
+          "environment",
+          "PORT"
+        ],
+        [
+          "services",
+          "api",
+          "expose",
+          0
+        ]
+      ],
+      "terms": [
+        [
+          "API_URL"
+        ],
+        [
+          "8080"
+        ],
+        [
+          "3000"
+        ]
+      ]
+    }
+  ]
+}

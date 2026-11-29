@@ -1,0 +1,24 @@
+# Benchmark scenario (M6). Test fixture only; never started outside an isolated
+# test environment. Credentials are fake SD_FAKE_SENTINEL_ values.
+# Healthy decoy: api uses localhost only to reach itself (its own health
+# endpoint), which is correct inside its own container.
+name: stackdoctor-bench-self-localhost
+
+services:
+  api:
+    image: example/api:1.0
+    expose:
+      - "3000"
+    environment:
+      PORT: "3000"
+      HEALTH_URL: http://localhost:3000/health
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_BENCH_PASSWORD_0704@db:5432/app
+    depends_on:
+      - db
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_BENCH_PASSWORD_0704

@@ -1,0 +1,83 @@
+{
+  "group": "two_bugs",
+  "status": "problem_found",
+  "baseline": "missed",
+  "bugs": [
+    {
+      "id": "jwt-key",
+      "summary": "api verifies tokens with JWT_VERIFY_KEY, which differs from the JWT_SIGNING_KEY identity signs them with (different secret labels).",
+      "services": [
+        "api",
+        "identity"
+      ],
+      "paths": [
+        [
+          "services",
+          "api",
+          "environment",
+          "JWT_VERIFY_KEY"
+        ],
+        [
+          "services",
+          "api",
+          "secret_labels",
+          "JWT_VERIFY_KEY"
+        ],
+        [
+          "services",
+          "identity",
+          "environment",
+          "JWT_SIGNING_KEY"
+        ],
+        [
+          "services",
+          "identity",
+          "secret_labels",
+          "JWT_SIGNING_KEY"
+        ]
+      ],
+      "terms": [
+        [
+          "JWT_VERIFY_KEY"
+        ],
+        [
+          "JWT_SIGNING_KEY"
+        ]
+      ]
+    },
+    {
+      "id": "redis-host",
+      "summary": "worker's REDIS_URL names queue, the RabbitMQ service, instead of cache, the Redis service.",
+      "services": [
+        "worker",
+        "queue",
+        "cache"
+      ],
+      "paths": [
+        [
+          "services",
+          "worker",
+          "environment",
+          "REDIS_URL"
+        ],
+        [
+          "services",
+          "queue",
+          "image"
+        ]
+      ],
+      "terms": [
+        [
+          "REDIS_URL"
+        ],
+        [
+          "queue"
+        ],
+        [
+          "cache",
+          "rabbitmq"
+        ]
+      ]
+    }
+  ]
+}

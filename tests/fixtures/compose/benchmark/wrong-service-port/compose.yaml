@@ -1,0 +1,31 @@
+# Benchmark scenario (M6). Test fixture only; never started outside an isolated
+# test environment. Credentials are fake SD_FAKE_SENTINEL_ values.
+# No rule: web calls api on port 8080, but api listens on 3000.
+name: stackdoctor-bench-wrong-service-port
+
+services:
+  web:
+    image: example/web:1.0
+    ports:
+      - "8080:80"
+    environment:
+      API_URL: http://api:8080
+    depends_on:
+      - api
+
+  api:
+    image: example/api:1.0
+    expose:
+      - "3000"
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_BENCH_PASSWORD_0705@db:5432/app
+    depends_on:
+      - db
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_BENCH_PASSWORD_0705

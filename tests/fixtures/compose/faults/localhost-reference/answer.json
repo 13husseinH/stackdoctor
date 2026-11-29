@@ -1,0 +1,31 @@
+{
+  "group": "rule",
+  "status": "problem_found",
+  "baseline": "found",
+  "bugs": [
+    {
+      "id": "localhost",
+      "summary": "api's DATABASE_URL uses localhost, which is api itself, not the db service.",
+      "services": [
+        "api",
+        "db"
+      ],
+      "paths": [
+        [
+          "services",
+          "api",
+          "environment",
+          "DATABASE_URL"
+        ]
+      ],
+      "terms": [
+        [
+          "DATABASE_URL"
+        ],
+        [
+          "localhost"
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+# Benchmark scenario (M6). Test fixture only; never started outside an isolated
+# test environment. Credentials are fake SD_FAKE_SENTINEL_ values.
+# Healthy decoy: db publishes 5433 on the host, and api correctly uses the
+# container port 5432 inside the network.
+name: stackdoctor-bench-published-port-remapped
+
+services:
+  api:
+    image: example/api:1.0
+    environment:
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_BENCH_PASSWORD_0701@db:5432/app
+    depends_on:
+      - db
+
+  db:
+    image: postgres:17-alpine
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_BENCH_PASSWORD_0701

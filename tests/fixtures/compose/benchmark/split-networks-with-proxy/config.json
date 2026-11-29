@@ -1,0 +1,80 @@
+{
+  "name": "stackdoctor-bench-split-networks-with-proxy",
+  "networks": {
+    "backend": {
+      "name": "stackdoctor-bench-split-networks-with-proxy_backend",
+      "ipam": {}
+    },
+    "frontend": {
+      "name": "stackdoctor-bench-split-networks-with-proxy_frontend",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "api": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "DATABASE_URL": "postgres://app:SD_FAKE_SENTINEL_BENCH_PASSWORD_0702@db:5432/app",
+        "PORT": "8000"
+      },
+      "image": "example/api:1.0",
+      "networks": {
+        "backend": null
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "expose": [
+        "8000"
+      ]
+    },
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_DB": "app",
+        "POSTGRES_PASSWORD": "SD_FAKE_SENTINEL_BENCH_PASSWORD_0702",
+        "POSTGRES_USER": "app"
+      },
+      "image": "postgres:17-alpine",
+      "networks": {
+        "backend": null
+      }
+    },
+    "proxy": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "UPSTREAM_URL": "http://api:8000"
+      },
+      "image": "nginx:1.27-alpine",
+      "networks": {
+        "backend": null,
+        "frontend": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "8080",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "API_URL": "http://proxy:80/api"
+      },
+      "image": "example/web:1.0",
+      "networks": {
+        "frontend": null
+      }
+    }
+  }
+}

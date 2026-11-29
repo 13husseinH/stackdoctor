@@ -1,0 +1,70 @@
+{
+  "group": "two_bugs",
+  "status": "problem_found",
+  "baseline": "partial",
+  "bugs": [
+    {
+      "id": "unknown-host",
+      "summary": "api's DATABASE_URL names host postgress; the service is postgres.",
+      "services": [
+        "api",
+        "postgres"
+      ],
+      "paths": [
+        [
+          "services",
+          "api",
+          "environment",
+          "DATABASE_URL"
+        ]
+      ],
+      "terms": [
+        [
+          "DATABASE_URL"
+        ],
+        [
+          "postgress"
+        ]
+      ]
+    },
+    {
+      "id": "wrong-port",
+      "summary": "web calls api on port 8080 (API_URL), but api listens on 3000 (PORT, expose).",
+      "services": [
+        "web",
+        "api"
+      ],
+      "paths": [
+        [
+          "services",
+          "web",
+          "environment",
+          "API_URL"
+        ],
+        [
+          "services",
+          "api",
+          "environment",
+          "PORT"
+        ],
+        [
+          "services",
+          "api",
+          "expose",
+          0
+        ]
+      ],
+      "terms": [
+        [
+          "API_URL"
+        ],
+        [
+          "8080"
+        ],
+        [
+          "3000"
+        ]
+      ]
+    }
+  ]
+}

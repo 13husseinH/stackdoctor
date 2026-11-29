@@ -1,0 +1,48 @@
+# Benchmark scenario (M6). Test fixture only; never started outside an isolated
+# test environment. Credentials are fake SD_FAKE_SENTINEL_ values.
+# Healthy decoy: web and db share no network on purpose. web reaches the API
+# through the proxy, which is on both networks.
+name: stackdoctor-bench-split-networks-with-proxy
+
+services:
+  proxy:
+    image: nginx:1.27-alpine
+    ports:
+      - "8080:80"
+    environment:
+      UPSTREAM_URL: http://api:8000
+    networks:
+      - frontend
+      - backend
+
+  web:
+    image: example/web:1.0
+    environment:
+      API_URL: http://proxy:80/api
+    networks:
+      - frontend
+
+  api:
+    image: example/api:1.0
+    expose:
+      - "8000"
+    environment:
+      PORT: "8000"
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_BENCH_PASSWORD_0702@db:5432/app
+    depends_on:
+      - db
+    networks:
+      - backend
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_BENCH_PASSWORD_0702
+    networks:
+      - backend
+
+networks:
+  frontend:
+  backend:

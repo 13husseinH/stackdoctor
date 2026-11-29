@@ -1,0 +1,32 @@
+# Benchmark scenario (M6). Test fixture only; never started outside an isolated
+# test environment. Credentials are fake SD_FAKE_SENTINEL_ values.
+# Two bugs: api's DATABASE_URL names an unknown host (a rule finds it), and
+# web calls api on 8080 while api listens on 3000 (no rule does).
+name: stackdoctor-bench-rule-plus-reasoning
+
+services:
+  web:
+    image: example/web:1.0
+    ports:
+      - "8080:80"
+    environment:
+      API_URL: http://api:8080
+    depends_on:
+      - api
+
+  api:
+    image: example/api:1.0
+    expose:
+      - "3000"
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_BENCH_PASSWORD_0707@postgress:5432/app
+    depends_on:
+      - postgres
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_BENCH_PASSWORD_0707

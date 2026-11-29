@@ -1,0 +1,70 @@
+{
+  "name": "stackdoctor-bench-rule-plus-reasoning",
+  "networks": {
+    "default": {
+      "name": "stackdoctor-bench-rule-plus-reasoning_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "api": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "DATABASE_URL": "postgres://app:SD_FAKE_SENTINEL_BENCH_PASSWORD_0707@postgress:5432/app",
+        "PORT": "3000"
+      },
+      "image": "example/api:1.0",
+      "networks": {
+        "default": null
+      },
+      "depends_on": {
+        "postgres": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "expose": [
+        "3000"
+      ]
+    },
+    "postgres": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_DB": "app",
+        "POSTGRES_PASSWORD": "SD_FAKE_SENTINEL_BENCH_PASSWORD_0707",
+        "POSTGRES_USER": "app"
+      },
+      "image": "postgres:17-alpine",
+      "networks": {
+        "default": null
+      }
+    },
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "API_URL": "http://api:8080"
+      },
+      "image": "example/web:1.0",
+      "networks": {
+        "default": null
+      },
+      "depends_on": {
+        "api": {
+          "condition": "service_started",
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 80,
+          "published": "8080",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}
