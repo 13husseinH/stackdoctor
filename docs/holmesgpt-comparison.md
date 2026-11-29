@@ -3,8 +3,16 @@
 [HolmesGPT](https://github.com/HolmesGPT/holmesgpt) is an open-source
 investigation agent. M6's [benchmark](benchmark.md) runs it as a third agent,
 next to StackDoctor's own agent and `validate` alone, on the same 19
-scenarios, with the same models, tools and budget. Results are in
+scenarios, with the same tools and budget. Results are in
 `benchmarks/results/m6/results.md` once the benchmark has run.
+
+To fit the free tiers' daily quotas, M6 runs HolmesGPT once per scenario on
+two of the four models, `groq:openai/gpt-oss-120b` and
+`gemini:gemini-3.5-flash-lite`, the same models StackDoctor's agent runs
+three times. It is not run on `gemini-3.8-flash` or `qwen3.8-27b` (see
+[the benchmark's runs table](benchmark.md#running-it)). So HolmesGPT's
+numbers come from one run per scenario and say nothing about how
+consistent it is.
 
 HolmesGPT is used as an independent reference agent. It is installed
 separately and is not a StackDoctor dependency; no HolmesGPT code is used or
