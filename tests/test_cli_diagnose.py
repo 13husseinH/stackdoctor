@@ -208,12 +208,13 @@ def test_unavailable_provider_exits_6(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_missing_api_key_with_the_real_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     setup = Setup(monkeypatch, diagnosed())
     monkeypatch.setattr(providers, "create_provider", REAL_CREATE_PROVIDER)
+    monkeypatch.delenv("STACKDOCTOR_GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
     result = setup.invoke()
 
     assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE
-    assert "Set GEMINI_API_KEY" in result.stderr
+    assert "Set STACKDOCTOR_GEMINI_API_KEY (or GEMINI_API_KEY)" in result.stderr
 
 
 def test_missing_sdk_with_the_real_registry(monkeypatch: pytest.MonkeyPatch) -> None:

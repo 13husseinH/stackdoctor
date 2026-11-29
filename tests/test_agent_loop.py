@@ -644,6 +644,7 @@ def test_model_text_is_redacted() -> None:
 
 
 def test_server_parameters(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("STACKDOCTOR_GEMINI_API_KEY", "SD_FAKE_SENTINEL_GEMINI_KEY_0901")
     monkeypatch.setenv("GEMINI_API_KEY", "SD_FAKE_SENTINEL_GEMINI_KEY_0902")
     monkeypatch.setenv("COMPOSE_PROFILES", "debug")
 
@@ -665,6 +666,7 @@ def test_server_parameters(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     assert live.args[-1] == "--allow-probes"
     assert "--no-live-tools" not in live.args
     assert static.env is not None
+    assert "STACKDOCTOR_GEMINI_API_KEY" not in static.env
     assert "GEMINI_API_KEY" not in static.env
     assert static.env["COMPOSE_PROFILES"] == "debug"
     with pytest.raises(AgentConfigError, match="probe requires live"):
@@ -681,7 +683,7 @@ def test_server_never_gets_any_api_key(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert parameters.env is not None
     assert "SD_FAKE_SENTINEL_KEY_0903" not in parameters.env.values()
     for spec in providers.PROVIDER_SPECS.values():
-        assert spec.key_variable is None or spec.key_variable in providers.key_variables()
+        assert set(spec.key_variables) <= set(providers.key_variables())
 
 
 def test_compose_files_reach_every_tool_call() -> None:

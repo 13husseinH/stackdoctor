@@ -242,9 +242,11 @@ SDK (`generate_content`), selected with `--provider gemini`. Its SDK is an
 optional extra (`stackdoctor[gemini]`), imported only when that provider is
 chosen, so `scan`, `validate` and `mcp` need neither the SDK nor a key.
 
-- The API key comes only from `GEMINI_API_KEY`, is passed explicitly (the
-  SDK's `GOOGLE_API_KEY` lookup is never used), and is never stored, logged
-  or printed. The client is pinned to the Gemini Developer API.
+- The API key comes only from `STACKDOCTOR_GEMINI_API_KEY` or, if that is
+  not set, `GEMINI_API_KEY`. It is passed explicitly (the SDK's
+  `GOOGLE_API_KEY` lookup is never used), and is never stored, logged or
+  printed. Both variables are removed from the MCP server's environment, and
+  both values are redacted. The client is pinned to the Gemini Developer API.
 - The default model is `gemini-3.8-flash` (stable, no `-latest` alias), with a
   low thinking level by default. Thinking tokens are reported separately and
   priced as output.

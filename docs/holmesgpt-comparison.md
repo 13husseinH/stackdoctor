@@ -67,9 +67,12 @@ alarms on the healthy scenarios. An answer without one has no verdict.
   `stackdoctor-bench-wrong-service-port`) would give the answer away, so the
   served configuration names every project `compose-project`, for both
   agents, and the prompt names no scenario or path.
-- **Keys.** HolmesGPT reads `GEMINI_API_KEY` or `GROQ_API_KEY` from the
-  environment through LiteLLM. Its output is not redacted by StackDoctor's
-  engine, so the benchmark redacts every known key variable's value from
+- **Keys.** HolmesGPT reads `GEMINI_API_KEY` or `GROQ_API_KEY` from its
+  environment through LiteLLM. The benchmark starts it with every known key
+  variable removed, then sets only the run's provider key under LiteLLM's
+  name, in the subprocess's environment only: the Gemini key comes from
+  `STACKDOCTOR_GEMINI_API_KEY` or, if that is not set, `GEMINI_API_KEY`.
+  Its output is not redacted by StackDoctor's engine, so the benchmark redacts every known key variable's value from
   the answer and error text it saves.
 - **Rate limits.** A run that ends on a rate limit or quota is not saved and
   runs again when the benchmark resumes, as for StackDoctor's agent. A run

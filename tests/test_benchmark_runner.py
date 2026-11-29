@@ -412,6 +412,7 @@ def test_cli_usage_errors(
 def test_cli_reports_a_missing_key(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("STACKDOCTOR_GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
     code = cli.main(
@@ -431,7 +432,7 @@ def test_cli_reports_a_missing_key(
     )
 
     assert code == 2
-    assert "GEMINI_API_KEY" in capsys.readouterr().err
+    assert "Set STACKDOCTOR_GEMINI_API_KEY (or GEMINI_API_KEY)" in capsys.readouterr().err
 
 
 def test_cli_rejects_zero_runs(capsys: pytest.CaptureFixture[str]) -> None:

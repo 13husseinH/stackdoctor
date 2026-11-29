@@ -81,10 +81,10 @@ yet.
 ### Live Gemini tests
 
 Tests marked `gemini` call the real Gemini API. They are skipped unless you
-pass `--run-gemini` **and** `GEMINI_API_KEY` is set, and no CI workflow runs
-them. They send only redacted data from the fake fixture projects, but they
-use quota, and on the free tier Google may use the content to improve its
-products.
+pass `--run-gemini` **and** `STACKDOCTOR_GEMINI_API_KEY` or `GEMINI_API_KEY`
+is set, and no CI workflow runs them. They send only redacted data from the
+fake fixture projects, but they use quota, and on the free tier Google may use
+the content to improve its products.
 
 ```bash
 uv run pytest --run-gemini -m gemini

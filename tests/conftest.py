@@ -76,10 +76,18 @@ def _environment_has(*names: str) -> Callable[[], bool]:
     return lambda: all(os.environ.get(name) for name in names)
 
 
+def _environment_has_any(*names: str) -> Callable[[], bool]:
+    return lambda: any(os.environ.get(name) for name in names)
+
+
 # Opt-in tests against real providers: marker -> (option, what it needs, check).
 # Never run in CI.
 LIVE_PROVIDERS: dict[str, tuple[str, str, Callable[[], bool]]] = {
-    "gemini": ("--run-gemini", "GEMINI_API_KEY", _environment_has("GEMINI_API_KEY")),
+    "gemini": (
+        "--run-gemini",
+        "STACKDOCTOR_GEMINI_API_KEY or GEMINI_API_KEY",
+        _environment_has_any("STACKDOCTOR_GEMINI_API_KEY", "GEMINI_API_KEY"),
+    ),
     "groq": ("--run-groq", "GROQ_API_KEY", _environment_has("GROQ_API_KEY")),
     "anthropic": (
         "--run-anthropic",

@@ -90,7 +90,7 @@ evidence is not scored.
 
 ```bash
 uv sync --extra gemini --extra openai          # the providers' SDKs
-export GEMINI_API_KEY=... GROQ_API_KEY=...
+export STACKDOCTOR_GEMINI_API_KEY=... GROQ_API_KEY=...   # or GEMINI_API_KEY
 uv run python -m stackdoctor.benchmark run     # everything; run it again to resume
 uv run python -m stackdoctor.benchmark report  # the report from the saved runs
 ```

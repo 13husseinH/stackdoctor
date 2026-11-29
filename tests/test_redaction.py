@@ -257,9 +257,15 @@ def test_redact_json_redacts_strings_at_any_depth_and_keeps_keys() -> None:
 
 
 def test_sensitive_environment_values() -> None:
-    environ = {"GEMINI_API_KEY": "k-1234", "PATH": "/usr/bin", "DB_PASSWORD": "", "TOKEN": "t-5678"}
+    environ = {
+        "STACKDOCTOR_GEMINI_API_KEY": "k-0001",
+        "GEMINI_API_KEY": "k-1234",
+        "PATH": "/usr/bin",
+        "DB_PASSWORD": "",
+        "TOKEN": "t-5678",
+    }
 
-    assert sensitive_environment_values(environ) == ["k-1234", "t-5678"]
+    assert sensitive_environment_values(environ) == ["k-0001", "k-1234", "t-5678"]
 
 
 def test_redact_json_with_known_values() -> None:
