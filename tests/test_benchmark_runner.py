@@ -168,9 +168,13 @@ def test_a_rate_limit_defers_the_model_and_a_later_run_resumes(tmp_path: Path) -
 
     # wrong-service-port is the last job of run 1: after it is rate-limited,
     # the model's three run-2 jobs wait too. The baseline runs every time.
-    assert (first.done, first.deferred, first.deferred_models) == (5, 4, ["gemini:fake-flash"])
+    assert (first.done, first.deferred, first.deferred_models) == (
+        5,
+        4,
+        ["stackdoctor gemini:fake-flash"],
+    )
     assert not Job(SCENARIOS[2], "stackdoctor", MODEL, 1).path(tmp_path).exists()
-    assert any(line.startswith("deferred gemini:fake-flash: ") for line in lines)
+    assert any(line.startswith("deferred stackdoctor gemini:fake-flash: ") for line in lines)
 
     second = benchmark(tmp_path, FakeAgentProvider())
 
@@ -381,7 +385,7 @@ def test_cli_prints_the_resume_command_when_runs_are_left(
     out = capsys.readouterr().out
     assert code == 0
     assert "0 runs finished now, 0 earlier, 1 left." in out
-    assert "Rate-limited for now: gemini:fake-flash." in out
+    assert "Rate-limited for now: stackdoctor gemini:fake-flash." in out
     assert f"Resume later with: {cli.RESUME}" in out
 
 
@@ -497,3 +501,65 @@ def test_the_watched_provider_passes_everything_through() -> None:
     assert (watched.can_force_tool, watched.max_request_tokens) == (False, 6000)
     assert watched.price() == FLASH_PRICE
     assert not watched.rate_limited
+
+
+# --- Provider failures are tried again ---------------------------------------------------
+
+
+def test_a_provider_failure_is_tried_again_up_to_three_times(tmp_path: Path) -> None:
+    broken = ProviderError("unavailable", kind="transient", status=503)
+    jobs = runner.plan(SCENARIOS[1:2], ["stackdoctor"], [MODEL], 1)
+    failing = FakeAgentProvider(errors={"Db_Password": broken})
+
+    for attempt in (1, 2, 3):
+        outcome = benchmark(tmp_path, failing, jobs)
+        (record,) = records(tmp_path).values()
+        assert (outcome.done, record.attempts, record.failed) == (1, attempt, True)
+        assert runner.remaining(jobs, tmp_path) == (0 if attempt == 3 else 1)
+
+    # After the third failed try the run is final; a working provider is not asked.
+    assert benchmark(tmp_path, FakeAgentProvider(), jobs).skipped == 1
+
+
+def test_a_retried_failure_is_replaced_by_a_real_result(tmp_path: Path) -> None:
+    broken = ProviderError("unavailable", kind="transient", status=503)
+    jobs = runner.plan(SCENARIOS[1:2], ["stackdoctor"], [MODEL], 1)
+    benchmark(tmp_path, FakeAgentProvider(errors={"Db_Password": broken}), jobs)
+
+    benchmark(tmp_path, FakeAgentProvider(), jobs)
+
+    (record,) = records(tmp_path).values()
+    assert (record.stop_reason, record.attempts, record.failed) == ("submitted", 2, False)
+    assert runner.remaining(jobs, tmp_path) == 0
+
+
+def test_a_timeout_while_the_provider_failed_is_a_provider_failure(tmp_path: Path) -> None:
+    benchmark(tmp_path, FakeAgentProvider())
+    record = report.load_records(tmp_path)[1]
+
+    timed_out = record.model_copy(update={"stop_reason": "timeout"})
+    retried_out = timed_out.model_copy(update={"provider_errors": 4})
+
+    assert not timed_out.failed
+    assert retried_out.failed
+
+
+def test_provider_errors_are_counted(tmp_path: Path) -> None:
+    flaky = ProviderError("unavailable", kind="transient", status=503)
+    provider = FakeAgentProvider()
+    jobs = runner.plan(SCENARIOS[:1], ["stackdoctor"], [MODEL], 1)
+    calls = {"n": 0}
+    original = _FakeSession.send
+
+    async def once_flaky(self: _FakeSession, message: Any, *, force_tool: Any = None) -> Turn:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise flaky
+        return await original(self, message, force_tool=force_tool)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_FakeSession, "send", once_flaky)
+        benchmark(tmp_path, provider, jobs)
+
+    (record,) = records(tmp_path).values()
+    assert (record.stop_reason, record.provider_errors) == ("submitted", 1)
