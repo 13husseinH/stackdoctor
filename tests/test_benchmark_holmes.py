@@ -126,6 +126,39 @@ def test_a_run_is_scored_from_its_text(status: Path, monkeypatch: pytest.MonkeyP
     assert "TOOL_SCHEMA_NO_PARAM_OBJECT_IF_NO_PARAMS" not in options["env"]
 
 
+def test_holmes_gets_the_gemini_key_as_gemini_api_key_only(
+    status: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = "SD_FAKE_SENTINEL_GEMINI_KEY_9004"
+    monkeypatch.setenv("STACKDOCTOR_GEMINI_API_KEY", key)
+    monkeypatch.setenv("GEMINI_API_KEY", "SD_FAKE_SENTINEL_GEMINI_KEY_9005")
+    monkeypatch.setenv("GROQ_API_KEY", "SD_FAKE_SENTINEL_GROQ_KEY_9006")
+    monkeypatch.setenv("COMPOSE_PROFILES", "debug")
+    fake = FakeHolmes(RESULT)
+
+    run(fake, status, provider="gemini", model="gemini-3.8-flash")
+
+    ((_, options),) = fake.calls
+    env = options["env"]
+    assert env["GEMINI_API_KEY"] == key
+    assert "STACKDOCTOR_GEMINI_API_KEY" not in env
+    assert "GROQ_API_KEY" not in env
+    assert env["COMPOSE_PROFILES"] == "debug"
+    # Only the subprocess gets the key under LiteLLM's name.
+    assert os.environ["GEMINI_API_KEY"] == "SD_FAKE_SENTINEL_GEMINI_KEY_9005"
+
+
+def test_holmes_falls_back_to_gemini_api_key(status: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("STACKDOCTOR_GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "SD_FAKE_SENTINEL_GEMINI_KEY_9007")
+    fake = FakeHolmes(RESULT)
+
+    run(fake, status, provider="gemini", model="gemini-3.8-flash")
+
+    ((_, options),) = fake.calls
+    assert options["env"]["GEMINI_API_KEY"] == "SD_FAKE_SENTINEL_GEMINI_KEY_9007"
+
+
 def test_gemini_gets_its_schema_setting(status: Path) -> None:
     fake = FakeHolmes(RESULT)
 
@@ -188,9 +221,12 @@ def test_a_timeout_is_a_stopped_run(status: Path) -> None:
     assert fields["stop_reason"] == "timeout"
 
 
-def test_keys_in_holmes_output_are_redacted(status: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("key_variable", ["STACKDOCTOR_GEMINI_API_KEY", "GEMINI_API_KEY"])
+def test_keys_in_holmes_output_are_redacted(
+    status: Path, key_variable: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     key = "SD_FAKE_SENTINEL_GEMINI_KEY_9002"
-    monkeypatch.setenv("GEMINI_API_KEY", key)
+    monkeypatch.setenv(key_variable, key)
     log = f"APIConnectionError: POST https://generativelanguage.googleapis.com/v1?key={key}"
 
     fields = run(FakeHolmes(None, log=log, returncode=1), status)
@@ -250,6 +286,15 @@ def test_keys_are_checked(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(ProviderUnavailableError, match="GROQ_API_KEY"):
         holmes.check_key("groq")
+    monkeypatch.delenv("STACKDOCTOR_GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    with pytest.raises(
+        ProviderUnavailableError,
+        match=r"Set STACKDOCTOR_GEMINI_API_KEY \(or GEMINI_API_KEY\) to run HolmesGPT on gemini",
+    ):
+        holmes.check_key("gemini")
+    monkeypatch.setenv("STACKDOCTOR_GEMINI_API_KEY", "SD_FAKE_SENTINEL_GEMINI_KEY_9008")
+    holmes.check_key("gemini")
     with pytest.raises(ProviderUnavailableError, match="does not support anthropic"):
         holmes.check_key("anthropic")
 

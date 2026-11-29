@@ -111,7 +111,7 @@ markers = [
     "runtime: starts containers from broken fixtures in isolation; opt in with --run-runtime",
     # Live provider tests: skipped unless their option is passed and their key
     # or server is available (tests/conftest.py). Never run in CI.
-    "gemini: calls the real Gemini API; opt in with --run-gemini and GEMINI_API_KEY",
+    "gemini: calls the real Gemini API; opt in with --run-gemini and STACKDOCTOR_GEMINI_API_KEY or GEMINI_API_KEY",
     "groq: calls the real Groq API; opt in with --run-groq and GROQ_API_KEY",
     "anthropic: calls the real Anthropic API; opt in with --run-anthropic and ANTHROPIC_API_KEY",
     "ollama: calls a local Ollama server; opt in with --run-ollama",

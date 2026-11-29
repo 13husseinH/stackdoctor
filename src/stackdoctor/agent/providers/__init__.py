@@ -1,13 +1,14 @@
 """LLM providers behind the neutral interface in `stackdoctor.agent.providers.base`.
 
 `PROVIDER_SPECS` is the registry: one `ProviderSpec` per ``--provider``
-value, with the API key variable, the default model, the optional extra that
+value, with the API key variables, the default model, the optional extra that
 installs its SDK, and run defaults that suit the provider.
 
 `create_provider` imports a provider's SDK only when that provider is chosen,
 so StackDoctor works without any provider SDK installed.
 """
 
+import os
 from dataclasses import dataclass
 
 from stackdoctor.agent.providers.base import LLMProvider, Price, ProviderUnavailableError
@@ -34,8 +35,9 @@ class ProviderSpec:
     # and the SDK's package name.
     extra: str
     package: str
-    # The environment variable holding the API key, or None if none is needed.
-    key_variable: str | None
+    # The environment variables that can hold the API key, checked in order;
+    # empty if none is needed.
+    key_variables: tuple[str, ...]
     # None: the provider has no sensible default, so --model is required.
     default_model: str | None
     # Where the data goes, for the documentation and `diagnose --help`.
@@ -61,14 +63,15 @@ class ProviderSpec:
 
 # A stable model ID: no "-latest" alias, no preview model.
 GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"
-GEMINI_API_KEY_VARIABLE = "GEMINI_API_KEY"
+# StackDoctor's own name first, then the name Google's tools use.
+GEMINI_KEY_VARIABLES = ("STACKDOCTOR_GEMINI_API_KEY", "GEMINI_API_KEY")
 
 GEMINI = ProviderSpec(
     name="gemini",
     title="Gemini",
     extra="gemini",
     package="google-genai",
-    key_variable=GEMINI_API_KEY_VARIABLE,
+    key_variables=GEMINI_KEY_VARIABLES,
     default_model=GEMINI_DEFAULT_MODEL,
     recipient="Google",
 )
@@ -78,7 +81,7 @@ GROQ = ProviderSpec(
     title="Groq",
     extra="openai",
     package="openai",
-    key_variable="GROQ_API_KEY",
+    key_variables=("GROQ_API_KEY",),
     default_model="openai/gpt-oss-120b",
     recipient="Groq",
     base_url="https://api.groq.com/openai/v1",
@@ -98,7 +101,7 @@ ANTHROPIC = ProviderSpec(
     title="Anthropic",
     extra="anthropic",
     package="anthropic",
-    key_variable="ANTHROPIC_API_KEY",
+    key_variables=("ANTHROPIC_API_KEY",),
     # Fits the default $0.10 cost cap. Larger models (claude-opus-5-5, at
     # $4 / $20 per million tokens) need a higher --max-cost.
     default_model="claude-haiku-5-5",
@@ -112,7 +115,7 @@ OLLAMA = ProviderSpec(
     title="Ollama",
     extra="openai",
     package="openai",
-    key_variable=None,
+    key_variables=(),
     default_model=None,
     recipient="the Ollama server on this machine",
     base_url="http://localhost:11434/v1",
@@ -128,7 +131,7 @@ OPENAI_COMPATIBLE = ProviderSpec(
     title="OpenAI-compatible",
     extra="openai",
     package="openai",
-    key_variable=None,
+    key_variables=(),
     default_model=None,
     recipient="the server at --base-url",
 )
@@ -153,8 +156,22 @@ OTHER_KEY_VARIABLES = (
 
 def key_variables() -> tuple[str, ...]:
     """Every API key variable StackDoctor knows of, registered or not."""
-    registered = (spec.key_variable for spec in PROVIDER_SPECS.values() if spec.key_variable)
+    registered = (name for spec in PROVIDER_SPECS.values() for name in spec.key_variables)
     return tuple(dict.fromkeys((*registered, *OTHER_KEY_VARIABLES)))
+
+
+def find_key(variables: tuple[str, ...]) -> str | None:
+    """The value of the first of ``variables`` that is set and not empty."""
+    for variable in variables:
+        if value := os.environ.get(variable):
+            return value
+    return None
+
+
+def key_names(variables: tuple[str, ...]) -> str:
+    """The variables for a message: ``A``, or ``A (or B)``."""
+    first, *others = variables
+    return f"{first} (or {' or '.join(others)})" if others else first
 
 
 def install_hint(spec: ProviderSpec) -> str:

@@ -260,6 +260,7 @@ def test_other_errors_are_not_hidden() -> None:
 def test_default_client_uses_only_gemini_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
     created: list[dict[str, Any]] = []
     monkeypatch.setattr(genai, "Client", lambda **kwargs: created.append(kwargs))
+    monkeypatch.delenv("STACKDOCTOR_GEMINI_API_KEY", raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
     monkeypatch.setenv("GOOGLE_API_KEY", "SD_FAKE_SENTINEL_GOOGLE_KEY_1002")
 
@@ -275,11 +276,43 @@ def test_default_client_uses_only_gemini_api_key(monkeypatch: pytest.MonkeyPatch
     assert FAKE_KEY not in repr(vars(provider))
 
 
+@pytest.mark.parametrize("gemini_api_key", [None, "SD_FAKE_SENTINEL_GEMINI_API_KEY_1003"])
+def test_stackdoctor_gemini_api_key_comes_first(
+    monkeypatch: pytest.MonkeyPatch, gemini_api_key: str | None
+) -> None:
+    created: list[dict[str, Any]] = []
+    monkeypatch.setattr(genai, "Client", lambda **kwargs: created.append(kwargs))
+    monkeypatch.setenv("STACKDOCTOR_GEMINI_API_KEY", FAKE_KEY)
+    if gemini_api_key is None:
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("GEMINI_API_KEY", gemini_api_key)
+
+    GeminiProvider()
+
+    assert [kwargs["api_key"] for kwargs in created] == [FAKE_KEY]
+
+
+def test_an_empty_stackdoctor_gemini_api_key_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    created: list[dict[str, Any]] = []
+    monkeypatch.setattr(genai, "Client", lambda **kwargs: created.append(kwargs))
+    monkeypatch.setenv("STACKDOCTOR_GEMINI_API_KEY", "")
+    monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
+
+    GeminiProvider()
+
+    assert [kwargs["api_key"] for kwargs in created] == [FAKE_KEY]
+
+
 def test_missing_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("STACKDOCTOR_GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setenv("GOOGLE_API_KEY", "SD_FAKE_SENTINEL_GOOGLE_KEY_1002")
 
-    with pytest.raises(ProviderUnavailableError, match="Set GEMINI_API_KEY"):
+    with pytest.raises(
+        ProviderUnavailableError,
+        match=r"Set STACKDOCTOR_GEMINI_API_KEY \(or GEMINI_API_KEY\) to use the Gemini provider",
+    ):
         GeminiProvider()
 
 

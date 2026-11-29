@@ -66,7 +66,8 @@ See `docs/architecture.md`.
 - Added in M1: Pydantic (models) and the official `mcp` SDK v2 (`MCPServer`).
 - Added in M4: `google-genai` as the optional extra `stackdoctor[gemini]`
   (also in the dev group). Live Gemini tests (`gemini` marker,
-  `--run-gemini`, `GEMINI_API_KEY`) are opt-in and never run in CI.
+  `--run-gemini`, `STACKDOCTOR_GEMINI_API_KEY` or `GEMINI_API_KEY`) are opt-in
+  and never run in CI.
 - Added in M5: `openai` as the extra `stackdoctor[openai]` (Groq, Ollama and
   other OpenAI-compatible APIs) and `anthropic` as `stackdoctor[anthropic]`,
   both also in the dev group. Live tests: `--run-groq`, `--run-anthropic`,

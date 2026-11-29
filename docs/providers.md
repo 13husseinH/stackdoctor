@@ -7,7 +7,7 @@ chosen, so `scan`, `validate` and `mcp` need no SDK and no key.
 
 | `--provider` | Extra | API key | Default model | Notes |
 |---|---|---|---|---|
-| `gemini` (default) | `gemini` | `GEMINI_API_KEY` | `gemini-3.8-flash` | Google's `google-genai` SDK |
+| `gemini` (default) | `gemini` | `STACKDOCTOR_GEMINI_API_KEY` or `GEMINI_API_KEY` | `gemini-3.8-flash` | Google's `google-genai` SDK |
 | `groq` | `openai` | `GROQ_API_KEY` | `openai/gpt-oss-120b` | Slow on the free tier (see below) |
 | `anthropic` | `anthropic` | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` | Anthropic's `anthropic` SDK |
 | `ollama` | `openai` | none | `--model` required | A local server; nothing leaves the machine |
@@ -21,14 +21,16 @@ uv sync --extra openai                     # for uv run, in the clone
 uv tool install ".[gemini,openai,anthropic]"  # the stackdoctor command, all providers
 ```
 
-Every key is read only from its own environment variable, passed to the SDK
+Every key is read only from its own environment variables, passed to the SDK
 explicitly, removed from the MCP server's environment, and redacted from
 everything sent to any provider. A key is never given on the command line.
+Gemini's key is read from `STACKDOCTOR_GEMINI_API_KEY` first, then from
+`GEMINI_API_KEY`, the name Google's tools use; both are removed and redacted.
 
 ## Gemini
 
 ```bash
-export GEMINI_API_KEY=...            # https://aistudio.google.com/apikey
+export STACKDOCTOR_GEMINI_API_KEY=...  # or GEMINI_API_KEY; https://aistudio.google.com/apikey
 stackdoctor diagnose path/to/project
 ```
 
@@ -214,7 +216,7 @@ and they never run in CI.
 
 | Option | Needs |
 |---|---|
-| `--run-gemini` | `GEMINI_API_KEY` |
+| `--run-gemini` | `STACKDOCTOR_GEMINI_API_KEY` or `GEMINI_API_KEY` |
 | `--run-groq` | `GROQ_API_KEY` (tests both Groq models) |
 | `--run-anthropic` | `ANTHROPIC_API_KEY` |
 | `--run-ollama` | An Ollama server at `localhost:11434` (`STACKDOCTOR_OLLAMA_MODEL` picks the model) |

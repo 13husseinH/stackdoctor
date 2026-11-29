@@ -43,7 +43,6 @@ Choices worth knowing:
 import contextlib
 import ipaddress
 import json
-import os
 import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -53,7 +52,7 @@ from urllib.parse import urlsplit
 import openai
 from openai import AsyncOpenAI
 
-from stackdoctor.agent.providers import THINKING_LEVELS, ProviderSpec
+from stackdoctor.agent.providers import THINKING_LEVELS, ProviderSpec, find_key, key_names
 from stackdoctor.agent.providers.base import (
     ErrorKind,
     Price,
@@ -155,13 +154,13 @@ def create_openai_compatible(
     except BaseUrlError as error:
         raise ProviderUnavailableError(str(error)) from None
 
-    variable = api_key_variable or spec.key_variable
+    variables = (api_key_variable,) if api_key_variable else spec.key_variables
     api_key = PLACEHOLDER_KEY
-    if variable is not None:
-        api_key = os.environ.get(variable, "")
+    if variables:
+        api_key = find_key(variables) or ""
         if not api_key:
             raise ProviderUnavailableError(
-                f"Set {variable} to use the {spec.title} provider."
+                f"Set {key_names(variables)} to use the {spec.title} provider."
                 + (" Create a key at https://console.groq.com/keys" if spec.name == "groq" else "")
             )
     if spec.local and client is None:

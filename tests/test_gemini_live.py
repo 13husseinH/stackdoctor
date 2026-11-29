@@ -1,4 +1,4 @@
-"""Opt-in checks against the real Gemini API (`--run-gemini` and GEMINI_API_KEY). Never in CI."""
+"""Opt-in checks against the real Gemini API (`--run-gemini` and a Gemini key). Never in CI."""
 
 import pytest
 

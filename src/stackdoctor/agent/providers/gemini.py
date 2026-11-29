@@ -5,11 +5,12 @@ imports this module.
 
 Choices worth knowing:
 
-- **API key.** Read only from ``GEMINI_API_KEY`` and passed to the client
-  explicitly, so the SDK's own ``GOOGLE_API_KEY`` lookup is never used. It is
-  not stored on the provider, logged or put in any output. The client is
-  pinned to the Gemini Developer API (``enterprise=False``), so an
-  environment variable cannot switch it to another backend.
+- **API key.** Read only from ``STACKDOCTOR_GEMINI_API_KEY`` or, if that is
+  not set, ``GEMINI_API_KEY``, and passed to the client explicitly, so the
+  SDK's own ``GOOGLE_API_KEY`` lookup is never used. It is not stored on the
+  provider, logged or put in any output. The client is pinned to the Gemini
+  Developer API (``enterprise=False``), so an environment variable cannot
+  switch it to another backend.
 - **History.** The model's turns are appended to the history exactly as
   returned. Gemini 3 attaches thought signatures to function calls and rejects
   a request whose history lost them.
@@ -25,7 +26,6 @@ Choices worth knowing:
 """
 
 import contextlib
-import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -36,9 +36,11 @@ from google.genai import errors, types
 
 from stackdoctor.agent.providers import (
     DEFAULT_THINKING_LEVEL,
-    GEMINI_API_KEY_VARIABLE,
     GEMINI_DEFAULT_MODEL,
+    GEMINI_KEY_VARIABLES,
     THINKING_LEVELS,
+    find_key,
+    key_names,
 )
 from stackdoctor.agent.providers.base import (
     Price,
@@ -80,7 +82,8 @@ class GeminiProvider:
             model: Gemini model ID.
             thinking_level: "low", "medium" or "high".
             client: A `genai.Client` (or a stand-in, in tests). By default one
-                is created with the key from ``GEMINI_API_KEY``.
+                is created with the key from ``STACKDOCTOR_GEMINI_API_KEY``
+                or ``GEMINI_API_KEY``.
             price: Overrides the published price, for models not in
                 `stackdoctor.agent.providers.prices.PRICES`.
             request_timeout: Seconds allowed for one model call.
@@ -191,10 +194,10 @@ class GeminiSession:
 
 
 def _default_client(request_timeout: float) -> genai.Client:
-    api_key = os.environ.get(GEMINI_API_KEY_VARIABLE)
+    api_key = find_key(GEMINI_KEY_VARIABLES)
     if not api_key:
         raise ProviderUnavailableError(
-            f"Set {GEMINI_API_KEY_VARIABLE} to use the Gemini provider. Create a key at "
+            f"Set {key_names(GEMINI_KEY_VARIABLES)} to use the Gemini provider. Create a key at "
             "https://aistudio.google.com/apikey"
         )
     return genai.Client(

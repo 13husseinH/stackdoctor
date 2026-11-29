@@ -401,16 +401,16 @@ def diagnose(
     is checked against the collected evidence: claims are supported by
     evidence, not proven. Nothing is changed; a suggested fix is only text.
 
-    Providers: gemini (GEMINI_API_KEY, gemini extra), groq (GROQ_API_KEY,
-    openai extra), anthropic (ANTHROPIC_API_KEY, anthropic extra), ollama
-    (a local server, openai extra) and openai-compatible (--base-url,
-    optional --api-key-env, openai extra). StackDoctor is not on PyPI; in a
-    clone, run: uv sync --extra gemini, or uv tool install ".\[gemini]" for
-    the stackdoctor command (likewise for the other extras). Data is
-    redacted before it is sent, but it is sent to the provider (Google,
-    Groq, Anthropic, or the server at --base-url); with ollama it stays on
-    this machine. On the Gemini API free tier, Google may use what
-    it receives to improve its products.
+    Providers: gemini (STACKDOCTOR_GEMINI_API_KEY or GEMINI_API_KEY, gemini
+    extra), groq (GROQ_API_KEY, openai extra), anthropic (ANTHROPIC_API_KEY,
+    anthropic extra), ollama (a local server, openai extra) and
+    openai-compatible (--base-url, optional --api-key-env, openai extra).
+    StackDoctor is not on PyPI; in a clone, run: uv sync --extra gemini, or
+    uv tool install ".\[gemini]" for the stackdoctor command (likewise for
+    the other extras). Data is redacted before it is sent, but it is sent
+    to the provider (Google, Groq, Anthropic, or the server at --base-url);
+    with ollama it stays on this machine. On the Gemini API free tier,
+    Google may use what it receives to improve its products.
 
     Exit codes: 0 a diagnosis (or no problem found), 2 invalid usage, 3 the
     project could not be discovered, 4 live checks could not run, 5 no

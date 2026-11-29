@@ -40,7 +40,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from stackdoctor.agent.providers import key_variables, provider_spec
+from stackdoctor.agent.providers import find_key, key_names, key_variables, provider_spec
 from stackdoctor.agent.providers.base import ProviderUnavailableError, Usage
 from stackdoctor.agent.providers.prices import price_for
 from stackdoctor.benchmark.scenarios import AnswerKey
@@ -55,6 +55,9 @@ MAX_STEPS = 10
 STARTUP_SECONDS = 60.0
 # LiteLLM's provider prefix for each StackDoctor provider.
 LITELLM_PREFIXES = {"gemini": "gemini", "groq": "groq"}
+# The variable LiteLLM reads each provider's key from. HolmesGPT gets the key
+# under this name, whichever of StackDoctor's variables holds it.
+LITELLM_KEY_VARIABLES = {"gemini": "GEMINI_API_KEY", "groq": "GROQ_API_KEY"}
 # Signs, in HolmesGPT's output, that a provider limit stopped the run (resume
 # later), or that the provider failed (not the agent's fault).
 RATE_LIMIT_SIGNS = ("RateLimitError", "429", "RESOURCE_EXHAUSTED", "rate limit")
@@ -147,16 +150,38 @@ def find_holmes() -> str:
 
 
 def check_key(provider: str) -> None:
-    """HolmesGPT reads the provider's key from the environment, through LiteLLM.
+    """HolmesGPT reads the provider's key from its environment, through LiteLLM.
 
     Raises:
         ProviderUnavailableError: if the provider is not supported or its key is not set.
     """
     if provider not in LITELLM_PREFIXES:
         raise ProviderUnavailableError(f"The HolmesGPT benchmark does not support {provider}.")
-    variable = provider_spec(provider).key_variable
-    if variable and not os.environ.get(variable):
-        raise ProviderUnavailableError(f"Set {variable} to run HolmesGPT on {provider}.")
+    variables = provider_spec(provider).key_variables
+    if variables and not find_key(variables):
+        raise ProviderUnavailableError(
+            f"Set {key_names(variables)} to run HolmesGPT on {provider}."
+        )
+
+
+def environment(provider: str) -> dict[str, str]:
+    """HolmesGPT's environment: this one without any API key, plus the provider's key.
+
+    The key is set under LiteLLM's name (``GEMINI_API_KEY`` for Gemini), in
+    the subprocess's environment only, never in this process's. HolmesGPT,
+    and anything it starts, has no other API key.
+    """
+    removed = set(key_variables())
+    env = {name: value for name, value in os.environ.items() if name not in removed}
+    key = find_key(provider_spec(provider).key_variables)
+    if key:
+        env[LITELLM_KEY_VARIABLES[provider]] = key
+    # UTF-8 mode: HolmesGPT's console logging fails on Windows' cp1252 otherwise.
+    env |= {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    if provider == "gemini":
+        # Recommended for Gemini by HolmesGPT's installation docs.
+        env["TOOL_SCHEMA_NO_PARAM_OBJECT_IF_NO_PARAMS"] = "true"
+    return env
 
 
 def config(directory: Path, python: str = sys.executable) -> str:
@@ -220,11 +245,7 @@ async def run_holmes(
         HolmesToolsetError: if it had tools other than StackDoctor's.
     """
     spec = provider_spec(provider)
-    # UTF-8 mode: HolmesGPT's console logging fails on Windows' cp1252 otherwise.
-    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
-    if provider == "gemini":
-        # Recommended for Gemini by HolmesGPT's installation docs.
-        env["TOOL_SCHEMA_NO_PARAM_OBJECT_IF_NO_PARAMS"] = "true"
+    env = environment(provider)
     with tempfile.TemporaryDirectory(prefix="sd-holmes-") as work:
         config_file = Path(work) / "holmes.yaml"
         config_file.write_text(config(directory.resolve()), encoding="utf-8")

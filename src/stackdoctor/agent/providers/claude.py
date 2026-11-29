@@ -31,7 +31,6 @@ Choices worth knowing:
 
 import contextlib
 import json
-import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -39,7 +38,7 @@ from typing import Any
 import anthropic
 from anthropic import AsyncAnthropic
 
-from stackdoctor.agent.providers import ANTHROPIC, THINKING_LEVELS
+from stackdoctor.agent.providers import ANTHROPIC, THINKING_LEVELS, find_key, key_names
 from stackdoctor.agent.providers.base import (
     ErrorKind,
     Price,
@@ -190,11 +189,11 @@ class ClaudeSession:
 
 
 def _default_client(request_timeout: float) -> AsyncAnthropic:
-    api_key = os.environ.get(ANTHROPIC.key_variable or "")
+    api_key = find_key(ANTHROPIC.key_variables)
     if not api_key:
         raise ProviderUnavailableError(
-            f"Set {ANTHROPIC.key_variable} to use the Anthropic provider. Create a key at "
-            "https://platform.claude.com/settings/keys"
+            f"Set {key_names(ANTHROPIC.key_variables)} to use the Anthropic provider. "
+            "Create a key at https://platform.claude.com/settings/keys"
         )
     return AsyncAnthropic(
         api_key=api_key,

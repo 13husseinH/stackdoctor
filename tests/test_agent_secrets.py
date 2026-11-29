@@ -27,6 +27,7 @@ from agent_fakes import (
     tools,
 )
 from stackdoctor.agent.loop import DISCOVER_TOOL, VALIDATE_TOOL
+from stackdoctor.agent.providers import GEMINI_KEY_VARIABLES
 from stackdoctor.agent.providers.base import ProviderError
 from stackdoctor.discovery import RunResult
 
@@ -51,11 +52,12 @@ def every_environment_citation(compose_dir: Path) -> list[dict[str, object]]:
     ]
 
 
+@pytest.mark.parametrize("key_variable", GEMINI_KEY_VARIABLES)
 @pytest.mark.parametrize("compose_dir", COMPOSE_DIRS, ids=lambda p: p.name)
 def test_no_fixture_secret_reaches_the_provider(
-    compose_dir: Path, monkeypatch: pytest.MonkeyPatch
+    compose_dir: Path, key_variable: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("GEMINI_API_KEY", FAKE_API_KEY)
+    monkeypatch.setenv(key_variable, FAKE_API_KEY)
     monkeypatch.setenv("STACKDOCTOR_TEST_TOKEN", FAKE_ENV_TOKEN)
     citations = every_environment_citation(compose_dir)
     answer = submission(root=citations[:1], findings=[[ref] for ref in citations[:10]])
@@ -73,8 +75,11 @@ def test_no_fixture_secret_reaches_the_provider(
         assert secret not in output, f"{secret} is in the diagnosis"
 
 
-def test_environment_secrets_in_tool_errors_are_removed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GEMINI_API_KEY", FAKE_API_KEY)
+@pytest.mark.parametrize("key_variable", GEMINI_KEY_VARIABLES)
+def test_environment_secrets_in_tool_errors_are_removed(
+    key_variable: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(key_variable, FAKE_API_KEY)
     failure = RunResult(1, "", f"error: unexpected value {FAKE_API_KEY}")
     provider = ScriptedProvider(
         [tools(call(VALIDATE_TOOL)), submit({"status": "no_problem_found", "findings": []})]
@@ -85,8 +90,9 @@ def test_environment_secrets_in_tool_errors_are_removed(monkeypatch: pytest.Monk
     assert FAKE_API_KEY not in sent_payloads(provider)
 
 
-def test_provider_errors_are_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GEMINI_API_KEY", FAKE_API_KEY)
+@pytest.mark.parametrize("key_variable", GEMINI_KEY_VARIABLES)
+def test_provider_errors_are_redacted(key_variable: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(key_variable, FAKE_API_KEY)
     provider = ScriptedProvider(
         [ProviderError(f"API key {FAKE_API_KEY} not valid", retryable=False, status=400)]
     )
