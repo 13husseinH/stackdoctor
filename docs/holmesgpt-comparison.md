@@ -1,130 +1,83 @@
 # StackDoctor's agent compared with HolmesGPT
 
-> **Status:** this comparison is planned for M6, as part of benchmarking.
-> The tooling is ready: the runner (`scripts/compare_agents.py`), the
-> HolmesGPT config example and the results template. No results yet.
+[HolmesGPT](https://github.com/HolmesGPT/holmesgpt) is an open-source
+investigation agent. M6's [benchmark](benchmark.md) runs it as a third agent,
+next to StackDoctor's own agent and `validate` alone, on the same 19
+scenarios, with the same models, tools and budget. Results are in
+`benchmarks/results/m6/results.md` once the benchmark has run.
 
-M4 adds StackDoctor's own investigation agent (`stackdoctor diagnose`). This
-page describes a small, repeatable comparison with
-[HolmesGPT](https://github.com/HolmesGPT/holmesgpt), an open-source
-investigation agent, on StackDoctor's eight fault scenarios. It is
-deliberately light: one run per scenario and agent, scored by hand.
-Rigorous benchmarking (repeated runs, variance, more scenarios) is M6.
-
-HolmesGPT is used here as an independent reference agent. It is installed
+HolmesGPT is used as an independent reference agent. It is installed
 separately and is not a StackDoctor dependency; no HolmesGPT code is used or
 copied. HolmesGPT is Apache-2.0 licensed.
 
-Results go in [`comparison/results-template.md`](comparison/results-template.md).
+## Setup
 
-## What is compared
+```bash
+uv tool install holmesgpt==0.48.0 --python 3.12   # HolmesGPT needs Python 3.10-3.13
+uv run python -m stackdoctor.benchmark run --agents holmesgpt
+```
 
-Both agents get the **same tools, model and data**, so the comparison is
-about the agents themselves:
+The benchmark checks that `holmes version` is exactly 0.48.0 before any run,
+and finds `holmes` on `PATH` or where `uv tool install` puts it.
 
-| | StackDoctor (`diagnose`) | HolmesGPT (`holmes ask`) |
+## What is the same, and what differs
+
+| | StackDoctor (`run_agent`) | HolmesGPT (`holmes ask`) |
 |---|---|---|
-| Tools | StackDoctor's MCP server: `discover_compose_project`, `validate_compose_project` | The same MCP server over stdio, with `--no-live-tools` |
-| Model | `gemini-3.8-flash` through google-genai | `gemini/gemini-3.8-flash` through LiteLLM |
-| Tool budget | 10 tool calls | `--max-steps 10` |
-| Data | Redacted by StackDoctor's engine | The same redacted tool results |
-| Project choice | The loop passes the project; the model never sees paths | The prompt names the scenario directory; the model passes it as `project_dir` |
+| Tools | StackDoctor's MCP server, in-process: `discover_compose_project`, `validate_compose_project` | The same server over stdio (`python -m stackdoctor.benchmark mcp DIRECTORY`) |
+| Data | The scenario's captured configuration, redacted by the engine, project named `compose-project` | Identical |
+| Other tools | None | None: every built-in toolset is disabled except `core_investigation`, HolmesGPT's own planning tool |
+| Model | Each benchmark model, through StackDoctor's adapters | The same model through LiteLLM (`gemini/...`, `groq/...`) |
+| Budget | 10 tool calls; the provider's run time | `--max-steps 10`; the provider's run time plus 60 s for HolmesGPT to start |
+| Prompt | StackDoctor's frozen prompts | A short prompt that names no scenario, passes `project_dir='.'`, and asks for a final `VERDICT:` line |
 | Answer | A structured `Diagnosis`, every citation resolved by the engine | Free text |
-| Other tools | None | HolmesGPT's built-in toolsets may also load; bash is denied (`--bash-always-deny`) |
+| Scoring | Bugs by cited config paths; evidence scored | Bugs by their terms in the text; verdict from the `VERDICT:` line; evidence "n/a" |
+| Cost | Estimated from the token counts at the published price | The same estimate from HolmesGPT's token counts (not LiteLLM's price table) |
 
-Live checks are off for both, so no containers need to run: every fault is
-visible in the configuration. A live comparison (running the scenarios in
-isolation through `tests/runtime_harness.py`) is a candidate for M6.
+HolmesGPT's prompt:
 
-### A fairness caveat
+> Diagnose the integration problems in the Docker Compose project with the
+> stackdoctor MCP tools (pass project_dir='.'). Find the root cause, cite the
+> evidence (evidence item id and path) that supports it, and suggest a fix a
+> person could apply. Do not change anything. If no problem is found, say so.
+> End your answer with exactly one line: 'VERDICT: problem_found' or
+> 'VERDICT: no_problem_found'.
 
-`validate_compose_project` runs StackDoctor's deterministic rules, which
-already detect every one of these scenarios. A careful agent of either kind
-can therefore find each root cause in one tool call. The comparison measures
-how reliably and cheaply each agent uses the tools, reads the evidence and
-explains it, not whether an LLM can discover these faults unaided. Harder,
-live-only scenarios belong in M6.
+Without the `VERDICT:` line a free-text answer could not be scored for false
+alarms on the healthy scenarios. An answer without one has no verdict.
 
-## Running it
+## Safety and fairness
 
-Prerequisites:
+- **No other tools.** By default HolmesGPT enables its Docker, Kubernetes,
+  internet, shell and other toolsets. On a developer machine those could
+  read real containers and send them to the model, and the comparison would
+  no longer be about the same tools. The generated config disables every
+  built-in toolset of 0.48.0, and after every run the benchmark reads
+  HolmesGPT's toolset status (`~/.holmes/toolsets_status.json`) and stops if
+  anything besides `stackdoctor` and `core_investigation` was enabled.
+- **No hints.** The fixtures' own project names (such as
+  `stackdoctor-bench-wrong-service-port`) would give the answer away, so the
+  served configuration names every project `compose-project`, for both
+  agents, and the prompt names no scenario or path.
+- **Keys.** HolmesGPT reads `GEMINI_API_KEY` or `GROQ_API_KEY` from the
+  environment through LiteLLM. Its output is not redacted by StackDoctor's
+  engine, so the benchmark redacts every known key variable's value from
+  the answer and error text it saves.
+- **Rate limits.** A run that ends on a rate limit or quota is not saved and
+  runs again when the benchmark resumes, as for StackDoctor's agent. A run
+  that fails on a provider error (such as Gemini's "503 high demand", which
+  LiteLLM retries until it gives up) is saved as a provider failure. Any
+  other run without an answer is saved as `agent_error` or `timeout` and
+  counts as a wrong answer.
 
-- `GEMINI_API_KEY` set (a free-tier key works; see the data note below);
-- the Docker CLI with the Compose plugin (only `docker compose config` runs);
-- StackDoctor's dev environment (`uv sync`), which includes google-genai;
-- for HolmesGPT: the `holmes` CLI on `PATH`, installed separately, for
-  example `pipx install holmesgpt` (checked with HolmesGPT 0.48.0, which needs
-  Python 3.10 to 3.13).
+## Limits of the comparison
 
-```bash
-uv run python scripts/compare_agents.py                        # both agents, all 8 scenarios
-uv run python scripts/compare_agents.py --agents stackdoctor   # without HolmesGPT
-uv run python scripts/compare_agents.py --scenarios unknown-host database-mismatch
-```
-
-The script runs, per scenario:
-
-```bash
-python -m stackdoctor diagnose tests/fixtures/compose/faults/<scenario> --json --model <model>
-
-holmes ask "<prompt>" --config <generated config> --model gemini/<model> \
-  --no-interactive --json-output-file <file> --max-steps 10 --bash-always-deny
-```
-
-HolmesGPT gets this prompt (the scenario name differs):
-
-> Investigate the Docker Compose project in directory 'unknown-host' with the
-> stackdoctor MCP tools (pass project_dir='unknown-host'). Its services may
-> start, but an integration between them is broken. Find the root cause, cite
-> the evidence (evidence item id and path) that supports it, and suggest a
-> fix. Do not change anything.
-
-StackDoctor uses its built-in prompt (`stackdoctor.agent.prompts`). The
-generated HolmesGPT config follows
-[`comparison/holmes-config.example.yaml`](comparison/holmes-config.example.yaml),
-in the stdio format of HolmesGPT 0.48.0. The script also sets
-`TOOL_SCHEMA_NO_PARAM_OBJECT_IF_NO_PARAMS=true` for HolmesGPT, as its docs
-recommend for Gemini.
-
-Output goes to `comparison-results/<UTC time>/` (git-ignored): `results.md`
-with the measured columns filled in, `results.json`, and `raw/` with each
-agent's full output. Copy the table into the results template and fill in the
-judged columns.
-
-## What is recorded
-
-| Column | How |
-|---|---|
-| Correct root cause | **Judged**: yes / partly / no, against the expected root cause the script prints under each answer |
-| Evidence quality | **Judged**: 0 none or wrong, 1 some relevant evidence, 2 the specific values that show the root cause |
-| Expected evidence cited | StackDoctor only: whether any engine-resolved citation is one the scenario's rule cites (`expected.json`) |
-| Tool calls, model calls | StackDoctor's `run` stats; HolmesGPT's `tool_calls` and `num_llm_calls` |
-| Time | Wall clock of the whole command, measured by the script |
-| Input, output, thinking tokens | StackDoctor's `run` stats; HolmesGPT's `prompt_tokens`, `completion_tokens`, `reasoning_tokens` |
-| Cost | StackDoctor's estimate from the published price; HolmesGPT's `total_cost` (from LiteLLM) |
-
-Token counts are not perfectly comparable: StackDoctor reports thinking
-tokens separately from output tokens, while LiteLLM may include reasoning in
-`completion_tokens`. On the free tier, both costs are estimates of what the
-paid tier would charge; nothing is billed.
-
-"Expected evidence cited" is a mechanical hint, not a score: a citation that
-resolves shows that the cited data exists, not that the diagnosis is right.
-
-## Data sent to Google
-
-Both agents send only data that StackDoctor's engine has redacted, from fake
-fixture projects with `SD_FAKE_SENTINEL_` credentials. On the Gemini API free
-tier, Google may use the content it receives to improve its products; use a
-paid-tier key if that matters for your own projects.
-
-## Limits of this comparison
-
-- One run per scenario and agent; LLM output varies between runs.
-- Eight small, configuration-only scenarios that StackDoctor's rules already
-  detect.
-- The judged columns are one person's judgement.
+- Token counts are not perfectly comparable: StackDoctor reports thinking
+  tokens separately; for HolmesGPT they are split out of LiteLLM's
+  completion tokens when LiteLLM reports them.
 - HolmesGPT is designed mainly for Kubernetes and cloud observability;
   Compose projects are outside its main focus.
-- Rate limits and overload (429, 503, 504) on a free-tier key can make a run
-  fail or slow down; note re-runs in the results.
+- Term matching can miss a correct answer worded differently, or credit one
+  that mentions the right words for the wrong reason. The structured scoring
+  of StackDoctor's agent has neither problem, which favors it; the report
+  says which scoring each column uses.

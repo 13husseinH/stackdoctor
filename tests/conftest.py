@@ -155,3 +155,16 @@ def _skip_unless(
         return
     for item in marked:
         item.add_marker(pytest.mark.skip(reason=reason))
+
+
+@pytest.fixture(autouse=True)
+def _never_start_holmesgpt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test may start the real HolmesGPT: it would call a model with real keys.
+
+    Benchmark tests pass a fake runner and an explicit path instead.
+    """
+
+    def refuse() -> str:
+        raise AssertionError("a test tried to start the real HolmesGPT")
+
+    monkeypatch.setattr("stackdoctor.benchmark.holmes.find_holmes", refuse)

@@ -16,15 +16,21 @@ so a partial benchmark stays balanced, and a pause per provider spaces the
 runs out for free-tier limits.
 
 StackDoctor's agent runs in-process against an MCP server that serves the
-scenario's captured ``docker compose config``: no Docker, and every agent and
+scenario's captured ``docker compose config``; HolmesGPT gets the same server
+over stdio (`stackdoctor.benchmark.holmes`). No Docker, and every agent and
 run gets identical input. Every setting is the default: the default thinking
 level, no fallback model, the provider's run limits.
+
+The served capture names the project ``compose-project``. The fixtures' own
+project names (``stackdoctor-bench-wrong-service-port``) would give the
+answer away.
 """
 
 import asyncio
 import hashlib
 import inspect
 import json
+import subprocess
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -44,19 +50,23 @@ from stackdoctor.agent.providers.base import (
     LLMProvider,
     Price,
     ProviderError,
+    ProviderUnavailableError,
     Session,
     ToolResult,
     ToolSpec,
     Turn,
 )
+from stackdoctor.benchmark import holmes
 from stackdoctor.benchmark.scenarios import Group, Scenario
 from stackdoctor.benchmark.scoring import Score, score_diagnosis, score_report
 from stackdoctor.discovery import RunResult
 from stackdoctor.mcp_server import create_server
 from stackdoctor.validation import validate_project
 
-Agent = Literal["baseline", "stackdoctor"]
-AGENTS: tuple[Agent, ...] = ("baseline", "stackdoctor")
+Agent = Literal["baseline", "stackdoctor", "holmesgpt"]
+AGENTS: tuple[Agent, ...] = ("baseline", "stackdoctor", "holmesgpt")
+# The project name every agent sees (see the module docstring).
+NEUTRAL_PROJECT = "compose-project"
 DEFAULT_MODELS = (
     "gemini:gemini-3.8-flash",
     "gemini:gemini-3.5-flash-lite",
@@ -188,6 +198,8 @@ async def run_benchmark(
     out: Path,
     *,
     provider_factory: ProviderFactory = default_provider,
+    holmes_path: str | None = None,
+    holmes_runner: holmes.Runner = subprocess.run,
     git_commit: str | None = None,
     pauses: Mapping[str, float] = PAUSES,
     sleep: Sleep = asyncio.sleep,
@@ -198,13 +210,20 @@ async def run_benchmark(
 
     Raises:
         ProviderUnavailableError: before any run, if a model's provider
-            cannot be created (a missing key or SDK).
+            cannot be created (a missing key or SDK), or HolmesGPT is
+            needed and not installed at its pinned version.
     """
-    # Created first, so a missing key stops the benchmark before any run.
+    # Checked first, so a missing key stops the benchmark before any run.
     created = {
         str(spec): provider_factory(spec)
-        for spec in dict.fromkeys(job.model for job in jobs if job.model is not None)
+        for spec in dict.fromkeys(
+            job.model for job in jobs if job.model is not None and job.agent == "stackdoctor"
+        )
     }
+    holmes_jobs = [job for job in jobs if job.agent == "holmesgpt" and job.model is not None]
+    agent = _HolmesAgent(holmes_path, holmes_runner)
+    if holmes_jobs:
+        agent.prepare({job.model.provider for job in holmes_jobs if job.model is not None})
     fingerprint = await prompt_hash()
     outcome = Outcome()
     last_start: dict[str, float] = {}
@@ -224,7 +243,7 @@ async def run_benchmark(
                     await sleep(wait)
             last_start[provider] = clock()
         try:
-            record = await _run(job, created, fingerprint, git_commit, clock, sleep)
+            record = await _run(job, created, agent, fingerprint, git_commit, clock, sleep)
         except Deferred as error:
             outcome.deferred += 1
             outcome.deferred_models.append(str(job.model))
@@ -264,14 +283,21 @@ async def prompt_hash() -> str:
     return hashlib.sha256("\n\x00\n".join(parts).encode()).hexdigest()[:16]
 
 
-def capture_server(scenario: Scenario) -> MCPServer:
-    """StackDoctor's MCP server, serving the scenario's capture instead of running Compose."""
-    captured = RunResult(0, (scenario.directory / "config.json").read_text(encoding="utf-8"), "")
+def served_config(directory: Path) -> str:
+    """The scenario's capture as agents see it: with a neutral project name."""
+    text = (directory / "config.json").read_text(encoding="utf-8")
+    name = json.loads(text)["name"]
+    return text.replace(name, NEUTRAL_PROJECT)
+
+
+def capture_server(directory: Path) -> MCPServer:
+    """StackDoctor's MCP server, serving a scenario's capture instead of running Compose."""
+    captured = RunResult(0, served_config(directory), "")
 
     def runner(args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
         return captured
 
-    return create_server([scenario.directory], runner=runner, live_tools=False)
+    return create_server([directory], runner=runner, live_tools=False, log_level="WARNING")
 
 
 # --- One run ------------------------------------------------------------------------
@@ -280,6 +306,7 @@ def capture_server(scenario: Scenario) -> MCPServer:
 async def _run(
     job: Job,
     created: Mapping[str, LLMProvider],
+    agent: "_HolmesAgent",
     fingerprint: str,
     git_commit: str | None,
     clock: Callable[[], float],
@@ -293,13 +320,13 @@ async def _run(
         "git_commit": git_commit,
         "prompt_hash": fingerprint,
         "agent_version": version("stackdoctor"),
+        "model": str(job.model) if job.model is not None else None,
     }
     started = clock()
     if job.model is None:
         report = validate_project(job.scenario.project)
         return RunRecord(
             **common,
-            model=None,
             finished_at=datetime.now(UTC),
             settings={},
             stop_reason="completed",
@@ -315,11 +342,32 @@ async def _run(
             answer=report.model_dump(mode="json"),
         )
 
+    if job.agent == "holmesgpt":
+        assert job.model is not None  # the baseline returned above
+        try:
+            fields = await holmes.run_holmes(
+                agent.path,
+                job.scenario.directory,
+                job.model.provider,
+                job.model.model,
+                job.scenario.answer,
+                runner=agent.runner,
+                clock=clock,
+            )
+        except holmes.HolmesRateLimited as error:
+            raise Deferred(str(error)) from None
+        return RunRecord(
+            **{**common, "agent_version": holmes.HOLMES_VERSION},
+            finished_at=datetime.now(UTC),
+            settings={"max_steps": str(holmes.MAX_STEPS)},
+            **fields,
+        )
+
     watched = _Watched(created[str(job.model)])
     spec = provider_spec(job.model.provider)
     diagnosis = await run_agent(
         watched,
-        capture_server(job.scenario),
+        capture_server(job.scenario.directory),
         project_dir=str(job.scenario.directory),
         limits=Limits(
             timeout_seconds=spec.max_time_seconds,
@@ -332,7 +380,6 @@ async def _run(
         raise Deferred(run.stop_detail or "rate limited")
     return RunRecord(
         **common,
-        model=str(job.model),
         finished_at=datetime.now(UTC),
         settings=dict(run.settings),
         stop_reason=run.stop_reason,
@@ -347,6 +394,29 @@ async def _run(
         score=score_diagnosis(job.scenario.answer, diagnosis),
         answer=diagnosis.model_dump(mode="json"),
     )
+
+
+@dataclass
+class _HolmesAgent:
+    """Where HolmesGPT is and how to start it; checked once, before any run."""
+
+    configured: str | None
+    runner: holmes.Runner
+    path: str = ""
+
+    def prepare(self, providers: set[str]) -> None:
+        self.path = self.configured or holmes.find_holmes()
+        found = self.runner(
+            [self.path, "version"], capture_output=True, text=True, check=False, timeout=120
+        )
+        installed = (found.stdout or "").strip().splitlines()
+        if not installed or installed[-1].strip() != holmes.HOLMES_VERSION:
+            raise ProviderUnavailableError(
+                f"The benchmark needs HolmesGPT {holmes.HOLMES_VERSION}; found "
+                f"{installed[-1] if installed else 'no version'}. Install it with: {holmes.INSTALL}"
+            )
+        for provider in sorted(providers):
+            holmes.check_key(provider)
 
 
 class _Watched:

@@ -1,7 +1,8 @@
 """Command line for the benchmark: ``uv run python -m stackdoctor.benchmark run|report``.
 
 ``run`` saves what it was asked to run in ``plan.json``, so ``report`` can
-count the runs still missing.
+count the runs still missing. ``mcp DIRECTORY`` is the MCP server HolmesGPT
+starts for one scenario.
 """
 
 import argparse
@@ -31,6 +32,9 @@ class Plan(BaseModel):
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command == "mcp":
+        runner.capture_server(args.directory).run("stdio")
+        return 0
     out: Path = args.out
     try:
         if args.command == "run":
@@ -79,6 +83,10 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--runs", type=_positive, default=runner.DEFAULT_RUNS)
     run.add_argument("--scenarios", nargs="+", metavar="NAME", help="default: all")
     rep = commands.add_parser("report", help="write the report from the saved runs")
+    mcp = commands.add_parser(
+        "mcp", help="serve one scenario's capture over stdio (started by HolmesGPT)"
+    )
+    mcp.add_argument("directory", type=Path, help="the scenario's fixture directory")
     for command in (run, rep):
         command.add_argument("--out", type=Path, default=runner.DEFAULT_OUT)
         command.add_argument("--scenarios-dir", type=Path, default=DEFAULT_ROOT)
