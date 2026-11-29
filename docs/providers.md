@@ -44,7 +44,13 @@ stackdoctor diagnose path/to/project --provider groq --model qwen/qwen3.8-27b
 ```
 
 Both models support tool calling on Groq. `--thinking-level` is sent as the
-request's `reasoning_effort`.
+request's `reasoning_effort`. After a tool call, the model's reasoning is sent
+back with the conversation, as gpt-oss requires (OpenAI's
+[harmony guide](https://developers.openai.com/cookbook/articles/openai-harmony)):
+without it, `openai/gpt-oss-120b` at low effort often names its next tool
+call `json` or `commentary`, which Groq rejects. It is dropped again once the
+model answers without a tool call. The reasoning comes from Groq's own model,
+which saw only redacted data.
 
 **The free tier is slow.** It allows 8,000 tokens per minute, and every
 request carries the whole conversation, so a run waits for the per-minute
@@ -173,8 +179,10 @@ Every provider reports a malformed tool call the same way: arguments that are
 not a JSON object, or a call the provider itself rejected (Groq returns a 400
 with `failed_generation`). A malformed submission gets the single repair
 turn; a malformed call to another tool gets an error result; a call the
-provider rejected is sent again once. None of them is retried with backoff or
-moved to a fallback model.
+provider rejected gets the repair turn too: the same message again, with the
+provider's reason and the exact tool names. A second rejection stops the run
+as `invalid_output`. None of them is retried with backoff or moved to a
+fallback model, and a call that did not run does not count as a tool call.
 
 ## Prices
 

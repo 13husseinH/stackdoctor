@@ -24,9 +24,14 @@ Choices worth knowing:
   agent loop retries itself, so the count stays bounded and visible.
 - **Reasoning.** Groq's reasoning models take ``--thinking-level`` as
   ``reasoning_effort``. Reasoning tokens are reported inside
-  ``completion_tokens`` and are split out as thinking tokens. The model's
-  reasoning text is not sent back in the history, which keeps requests
-  small (the API is stateless, so nothing requires it).
+  ``completion_tokens`` and are split out as thinking tokens. On Groq, the
+  model's reasoning (the response's ``reasoning`` field) is sent back after
+  each tool call, until the model answers without one. gpt-oss needs it:
+  OpenAI's harmony guide says the chain of thought must be passed back after
+  a tool call, and without it gpt-oss-120b at low effort often names its
+  next tool call after a format token (``json``, ``commentary``), which Groq
+  rejects. The reasoning comes from the same provider and saw only redacted
+  data. Other servers get no reasoning back: the field is not standard.
 - **Tool calls.** Arguments arrive as a JSON string. A string that is not a
   JSON object becomes a `ToolCall` with ``error`` set, as for every
   provider. A tool call the server itself rejects (Groq: a 400 with
@@ -285,6 +290,7 @@ class OpenAICompatibleProvider:
             ],
             reasoning_effort=self._thinking_level if self._spec.sends_reasoning_effort else None,
             can_force_tool=self._spec.can_force_tool,
+            returns_reasoning=self._spec.returns_reasoning,
             history=({"role": "system", "content": system},),
         )
 
@@ -299,6 +305,7 @@ class OpenAICompatibleSession:
     tools: list[dict[str, Any]]
     reasoning_effort: str | None
     can_force_tool: bool
+    returns_reasoning: bool = False
     history: tuple[dict[str, Any], ...] = field(default=())
 
     def request(self, messages: Sequence[dict[str, Any]], force_tool: str | None) -> dict[str, Any]:
@@ -335,7 +342,14 @@ class OpenAICompatibleSession:
         reply = choice.message if choice is not None else None
         calls = _tool_calls(reply)
         # Only after success, so a failed call can be sent again unchanged.
-        self.history = (*messages, _assistant_message(reply)) if reply is not None else messages
+        if reply is None:
+            self.history = messages
+        elif calls:
+            self.history = (*messages, _assistant_message(reply, self.returns_reasoning))
+        else:
+            # An answer without a tool call ends the model's chain of
+            # thought: earlier reasoning is not sent again.
+            self.history = (*map(_without_reasoning, messages), _assistant_message(reply, False))
         return Turn(
             text=(reply.content or "") if reply is not None else "",
             tool_calls=calls,
@@ -357,9 +371,13 @@ def _user_messages(message: str | Sequence[ToolResult]) -> list[dict[str, Any]]:
     ]
 
 
-def _assistant_message(reply: Any) -> dict[str, Any]:
-    """The model's turn for the history: its text and tool calls, without reasoning."""
+def _assistant_message(reply: Any, with_reasoning: bool) -> dict[str, Any]:
+    """The model's turn for the history: its text, tool calls, and reasoning if kept."""
     message: dict[str, Any] = {"role": "assistant", "content": reply.content or ""}
+    extra = getattr(reply, "model_extra", None) or {}
+    reasoning = extra.get("reasoning") if with_reasoning else None
+    if isinstance(reasoning, str) and reasoning:
+        message["reasoning"] = reasoning
     calls = [
         {
             "id": call.id,
@@ -372,6 +390,10 @@ def _assistant_message(reply: Any) -> dict[str, Any]:
     if calls:
         message["tool_calls"] = calls
     return message
+
+
+def _without_reasoning(message: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in message.items() if key != "reasoning"}
 
 
 def _tool_calls(reply: Any) -> tuple[ToolCall, ...]:

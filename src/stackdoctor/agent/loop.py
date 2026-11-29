@@ -74,6 +74,7 @@ from stackdoctor.agent.prompts import (
     SYSTEM_PROMPT,
     TEXT_ONLY,
     handover_message,
+    rejected_message,
     repair_message,
 )
 from stackdoctor.agent.providers.base import (
@@ -321,6 +322,8 @@ class _Run:
     # Estimated tokens in the current conversation, for providers with a
     # request-size limit.
     context_tokens: int = 0
+    # The tools offered to the model, named in the repair turn.
+    tool_names: tuple[str, ...] = ()
 
     @property
     def attempt(self) -> _Attempt:
@@ -355,6 +358,7 @@ class _Run:
             *(ToolSpec(tool.name, _summary(tool.description)) for tool in offered.values()),
             ToolSpec(SUBMIT_TOOL, SUBMIT_DESCRIPTION, SUBMIT_PARAMETERS),
         ]
+        self.tool_names = tuple(spec.name for spec in specs)
         for index, provider in enumerate(self.chain):
             self.attempts.append(_Attempt(provider))
             try:
@@ -435,10 +439,9 @@ class _Run:
             if self.tool_calls >= self.limits.max_tool_calls:
                 force = SUBMIT_TOOL
 
-        # A safety net: the tool-call limit and the single repair end the loop first.
-        return _Stopped(  # pragma: no cover
-            "turn_limit", "the model did not finish within the turn limit"
-        )
+        # Reached only by a model that keeps making calls that do not run
+        # (unknown tools, malformed arguments): those do not count as tool calls.
+        return _Stopped("turn_limit", "the model did not finish within the turn limit")
 
     async def _send(
         self, session: Session, message: str | list[ToolResult], force: str | None
@@ -451,12 +454,15 @@ class _Run:
                 detail = self._redact(str(error))
                 if error.kind == "malformed_output":
                     # The provider rejected the model's own output, such as a
-                    # tool call it could not parse. The session's history is
-                    # unchanged, so the same message is sent once more, as
-                    # the repair turn. It is never retried with backoff.
+                    # call to a tool that does not exist. Nothing was run, and
+                    # the session's history is unchanged, so the repair turn
+                    # sends the same message again with what went wrong and
+                    # the tool names. It is never retried with backoff.
                     if self.repairs >= MAX_REPAIRS:
                         raise _OutputRejected(detail) from None
                     self.repairs += 1
+                    note = self._redact(rejected_message(detail, self.tool_names))
+                    message = _with_note(message, note)
                     continue
                 kind = error.kind
                 too_long = (
@@ -486,8 +492,10 @@ class _Run:
     def _track_context(self, message: str | list[ToolResult], turn: Turn) -> None:
         """Update the conversation's size: the provider's count when it reports one."""
         if turn.usage.input_tokens:
-            # The model's reasoning is not sent back; its text and calls are.
-            self.context_tokens = turn.usage.input_tokens + turn.usage.output_tokens
+            # The reply's text and calls are sent back, and on some providers
+            # its reasoning too (Groq, after a tool call): counted, to be safe.
+            usage = turn.usage
+            self.context_tokens = usage.input_tokens + usage.output_tokens + usage.thinking_tokens
             return
         sent = message if isinstance(message, str) else [dict(r.content) for r in message]
         reply = [turn.text, *(dict(call.arguments) for call in turn.tool_calls)]
@@ -593,7 +601,8 @@ class _Run:
     ) -> ToolResult:
         if self.tool_calls >= self.limits.max_tool_calls:
             return ToolResult(call, self._note(LIMIT_REACHED))
-        self.tool_calls += 1
+        # Only a call that runs counts as a tool call. One the model got wrong
+        # gets an error result; the turn limit still bounds the run.
         if call.name not in offered:
             name = _printable(call.name)[:100]
             available = ", ".join([*offered, SUBMIT_TOOL])
@@ -607,6 +616,7 @@ class _Run:
         arguments: dict[str, Any] = {"project_dir": self.project_dir}
         if self.compose_files:
             arguments["compose_files"] = list(self.compose_files)
+        self.tool_calls += 1
         result = await client.call_tool(call.name, arguments)
         wrapped = self._wrap(result)
         self.collected.append((call.name, wrapped))
@@ -753,6 +763,14 @@ class _Run:
     def _redact_json(self, value: JsonValue) -> JsonValue:
         redacted: JsonValue = redact_json(value, self.secrets)
         return redacted
+
+
+def _with_note(message: str | list[ToolResult], note: str) -> str | list[ToolResult]:
+    """The message with a note from StackDoctor added (outside any tool output)."""
+    if isinstance(message, str):
+        return f"{message}\n\n{note}"
+    *earlier, last = message
+    return [*earlier, ToolResult(last.call, {**last.content, "note": note})]
 
 
 def _report(attempt: _Attempt) -> Attempt:
