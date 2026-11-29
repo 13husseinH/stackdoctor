@@ -1,0 +1,501 @@
+"""The benchmark runner, report and command line, with fake providers. No network, no keys.
+
+CI runs these; the real benchmark needs API keys and never runs in CI.
+"""
+
+import asyncio
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_fakes import FLASH_PRICE, Sleeps, call, submission, submit, tools
+from stackdoctor.agent.loop import VALIDATE_TOOL
+from stackdoctor.agent.providers.base import (
+    Price,
+    ProviderError,
+    ProviderUnavailableError,
+    Session,
+    ToolResult,
+    ToolSpec,
+    Turn,
+)
+from stackdoctor.benchmark import __main__ as cli
+from stackdoctor.benchmark import report, runner
+from stackdoctor.benchmark.runner import Job, ModelSpec, RunRecord
+from stackdoctor.benchmark.scenarios import load_scenarios
+
+REPO = Path(__file__).parent.parent
+ROOT = REPO / "tests" / "fixtures" / "compose"
+SCENARIOS = load_scenarios(ROOT, ["unknown-host", "basic", "wrong-service-port"])
+MODEL = ModelSpec("gemini", "fake-flash")
+SENTINEL = re.compile(r"SD_FAKE_SENTINEL_\w+")
+# The prompts are frozen for M6 (docs/benchmark.md). A change to any prompt or
+# tool description changes this hash; update it only in a milestone that
+# re-runs the benchmark.
+M6_PROMPT_HASH = "415f8ec9faa98a43"
+
+
+@dataclass
+class FakeAgentProvider:
+    """Calls validate, then submits: the unknown-host diagnosis there, no problem elsewhere.
+
+    ``errors`` maps a project name to an error raised on every call for it.
+    """
+
+    errors: Mapping[str, ProviderError] = field(default_factory=dict)
+    name: str = "gemini"
+    model: str = "fake-flash"
+    can_force_tool: bool = True
+    max_request_tokens: int | None = None
+    settings: Mapping[str, str] = field(default_factory=lambda: {"thinking_level": "low"})
+    calls: int = 0
+
+    def price(self) -> Price | None:
+        return FLASH_PRICE
+
+    def start(self, system: str, tools: Sequence[ToolSpec]) -> Session:
+        return _FakeSession(self)
+
+
+@dataclass
+class _FakeSession:
+    provider: FakeAgentProvider
+
+    async def send(
+        self, message: str | Sequence[ToolResult], *, force_tool: str | None = None
+    ) -> Turn:
+        self.provider.calls += 1
+        if isinstance(message, str):
+            return tools(call(VALIDATE_TOOL))
+        content = json.dumps([dict(result.content) for result in message])
+        for project, error in self.provider.errors.items():
+            if project in content:
+                raise error
+        if "stackdoctor-fault-unknown-host" in content:
+            return submit(submission())
+        return submit({"status": "no_problem_found", "findings": []})
+
+
+def benchmark(
+    out: Path,
+    provider: FakeAgentProvider,
+    jobs: Sequence[Job] | None = None,
+    **options: Any,
+) -> runner.Outcome:
+    planned = jobs if jobs is not None else runner.plan(SCENARIOS, runner.AGENTS, [MODEL], 2)
+    return asyncio.run(
+        runner.run_benchmark(
+            planned,
+            out,
+            provider_factory=lambda spec: provider,
+            sleep=options.pop("sleep", Sleeps()),
+            log=options.pop("log", lambda line: None),
+            **options,
+        )
+    )
+
+
+def records(out: Path) -> dict[tuple[str, str, int], RunRecord]:
+    return {(r.scenario, r.agent, r.run): r for r in report.load_records(out)}
+
+
+# --- Running and resuming --------------------------------------------------------------
+
+
+def test_the_plan_interleaves_runs_and_runs_the_baseline_once() -> None:
+    other = ModelSpec("groq", "m")
+
+    jobs = runner.plan(SCENARIOS[:2], runner.AGENTS, [MODEL, other], 2)
+
+    assert [(j.scenario.name, j.agent, str(j.model), j.run) for j in jobs] == [
+        ("unknown-host", "baseline", "None", 1),
+        ("unknown-host", "stackdoctor", "gemini:fake-flash", 1),
+        ("unknown-host", "stackdoctor", "groq:m", 1),
+        ("basic", "baseline", "None", 1),
+        ("basic", "stackdoctor", "gemini:fake-flash", 1),
+        ("basic", "stackdoctor", "groq:m", 1),
+        ("unknown-host", "stackdoctor", "gemini:fake-flash", 2),
+        ("unknown-host", "stackdoctor", "groq:m", 2),
+        ("basic", "stackdoctor", "gemini:fake-flash", 2),
+        ("basic", "stackdoctor", "groq:m", 2),
+    ]
+
+
+def test_a_benchmark_runs_every_job_and_scores_it(tmp_path: Path) -> None:
+    outcome = benchmark(tmp_path, FakeAgentProvider(), git_commit="abc1234")
+
+    assert (outcome.done, outcome.skipped, outcome.deferred) == (9, 0, 0)
+    saved = records(tmp_path)
+    found = saved[("unknown-host", "stackdoctor", 2)]
+    assert found.model == "gemini:fake-flash"
+    assert found.score.bugs_found == ("unknown-host",)
+    assert found.score.root_cause_correct is True
+    assert (found.stop_reason, found.tool_calls, found.model_calls) == ("submitted", 1, 2)
+    assert found.git_commit == "abc1234"
+    assert found.prompt_hash == M6_PROMPT_HASH
+    assert found.settings == {"thinking_level": "low"}
+    assert found.answer["status"] == "diagnosed"
+    assert saved[("basic", "stackdoctor", 1)].score.status_correct
+    missed = saved[("wrong-service-port", "stackdoctor", 1)]
+    assert missed.score.false_alarm is False
+    assert missed.score.bugs_found == ()
+    baseline = saved[("unknown-host", "baseline", 1)]
+    assert (baseline.model, baseline.stop_reason, baseline.tool_calls) == (None, "completed", None)
+    assert baseline.score.bugs_found == ("unknown-host",)
+    assert baseline.answer["findings"]
+    path = Job(SCENARIOS[0], "stackdoctor", MODEL, 1).path(tmp_path)
+    assert path == tmp_path / "runs/unknown-host/stackdoctor/gemini__fake-flash/run-1.json"
+
+
+def test_a_rate_limit_defers_the_model_and_a_later_run_resumes(tmp_path: Path) -> None:
+    limited = ProviderError("quota", kind="transient", status=429)
+    lines: list[str] = []
+
+    first = benchmark(
+        tmp_path,
+        FakeAgentProvider(errors={"stackdoctor-bench-wrong-service-port": limited}),
+        log=lines.append,
+    )
+
+    # wrong-service-port is the last job of run 1: after it is rate-limited,
+    # the model's three run-2 jobs wait too. The baseline runs every time.
+    assert (first.done, first.deferred, first.deferred_models) == (5, 4, ["gemini:fake-flash"])
+    assert not Job(SCENARIOS[2], "stackdoctor", MODEL, 1).path(tmp_path).exists()
+    assert any(line.startswith("deferred gemini:fake-flash: ") for line in lines)
+
+    second = benchmark(tmp_path, FakeAgentProvider())
+
+    assert (second.done, second.skipped, second.deferred) == (4, 5, 0)
+    assert len(records(tmp_path)) == 9
+
+
+def test_a_quota_the_provider_calls_exhausted_is_deferred(tmp_path: Path) -> None:
+    exhausted = ProviderError("Limit reached on tokens per day", kind="exhausted", status=429)
+    jobs = runner.plan(SCENARIOS[1:2], ["stackdoctor"], [MODEL], 1)
+
+    outcome = benchmark(
+        tmp_path, FakeAgentProvider(errors={"stackdoctor-fixture-basic": exhausted}), jobs
+    )
+
+    assert (outcome.done, outcome.deferred) == (0, 1)
+
+
+def test_other_provider_failures_are_saved_and_reported_apart(tmp_path: Path) -> None:
+    broken = ProviderError("unavailable", kind="transient", status=503)
+    jobs = runner.plan(SCENARIOS[1:2], ["stackdoctor"], [MODEL], 1)
+
+    outcome = benchmark(
+        tmp_path, FakeAgentProvider(errors={"stackdoctor-fixture-basic": broken}), jobs
+    )
+
+    assert outcome.done == 1
+    (record,) = records(tmp_path).values()
+    assert record.stop_reason == "provider_error"
+    assert record.failed
+    report.write_report(tmp_path, SCENARIOS[1:2], jobs)
+    text = (tmp_path / report.RESULTS_FILE).read_text(encoding="utf-8")
+    assert "| `basic` | healthy | 0/0 (1 failed) |" in text
+
+
+def test_a_missing_key_stops_before_any_run(tmp_path: Path) -> None:
+    def unavailable(spec: ModelSpec) -> FakeAgentProvider:
+        raise ProviderUnavailableError("Set GEMINI_API_KEY")
+
+    with pytest.raises(ProviderUnavailableError):
+        asyncio.run(
+            runner.run_benchmark(
+                runner.plan(SCENARIOS, runner.AGENTS, [MODEL], 1),
+                tmp_path,
+                provider_factory=unavailable,
+            )
+        )
+
+    assert not (tmp_path / runner.RUNS_DIR).exists()
+
+
+def test_runs_on_one_provider_are_spaced_out(tmp_path: Path) -> None:
+    sleeps = Sleeps()
+    jobs = runner.plan(SCENARIOS[:2], ["stackdoctor"], [MODEL], 1)
+
+    benchmark(
+        tmp_path,
+        FakeAgentProvider(),
+        jobs,
+        sleep=sleeps,
+        pauses={"gemini": 10.0},
+        clock=lambda: 100.0,
+    )
+
+    assert sleeps.delays == [10.0]
+
+
+def test_a_finished_run_is_written_whole(tmp_path: Path) -> None:
+    benchmark(tmp_path, FakeAgentProvider())
+
+    assert not list(tmp_path.rglob("*.partial"))
+
+
+# --- The report -------------------------------------------------------------------------
+
+
+def test_the_report_has_totals_groups_scenarios_and_stop_reasons(tmp_path: Path) -> None:
+    jobs = runner.plan(SCENARIOS, runner.AGENTS, [MODEL], 2)
+    benchmark(tmp_path, FakeAgentProvider(), jobs)
+
+    report.write_report(tmp_path, SCENARIOS, jobs)
+
+    text = (tmp_path / report.RESULTS_FILE).read_text(encoding="utf-8")
+    assert "Finished runs: 9 of 9 planned." in text
+    assert f"Prompt version: `{M6_PROMPT_HASH}`." in text
+    assert "| validate (rules only) | 2/3 (67%) | 1/2 (50%) | - | 0/1 (0%) |" in text
+    assert (
+        "| stackdoctor: gemini:fake-flash | 4/6 (67%) | 2/4 (50%) | 2/4 (50%) | 0/2 (0%) |" in text
+    )
+    assert "| Faults no rule detects | 0/1 | 0/2 |" in text
+    assert "| `unknown-host` | rule | 1/1 | 2/2 |" in text
+    assert "| stackdoctor: gemini:fake-flash | submitted 6 |" in text
+    summary = json.loads((tmp_path / report.SUMMARY_FILE).read_text(encoding="utf-8"))
+    assert (summary["planned_runs"], summary["finished_runs"]) == (9, 9)
+    agent = summary["columns"][1]
+    assert (agent["model"], agent["bugs_found"], agent["bugs_total"]) == ("gemini:fake-flash", 2, 4)
+    assert agent["median_tokens"] == 254
+
+
+def test_a_report_without_runs_has_empty_cells(tmp_path: Path) -> None:
+    jobs = runner.plan(SCENARIOS[:1], ["stackdoctor"], [MODEL], 1)
+
+    text = report.render([], SCENARIOS[:1], jobs)
+
+    assert "Finished runs: 0 of 1 planned." in text
+    assert "| stackdoctor: gemini:fake-flash | - | - | - | - | n/a | 0 | 0 | - | - | - |" in text
+    assert "| `unknown-host` | rule | - |" in text
+
+
+def test_mixed_prompt_versions_are_flagged(tmp_path: Path) -> None:
+    benchmark(tmp_path, FakeAgentProvider())
+    saved = report.load_records(tmp_path)
+    changed = [saved[0].model_copy(update={"prompt_hash": "0000"}), *saved[1:]]
+
+    text = report.render(changed, SCENARIOS, runner.plan(SCENARIOS, runner.AGENTS, [MODEL], 2))
+
+    assert "**Warning:** these results mix 2 prompt versions" in text
+
+
+# --- Secrets and frozen prompts -------------------------------------------------------------
+
+
+def test_result_files_contain_no_fixture_secret(tmp_path: Path) -> None:
+    benchmark(tmp_path, FakeAgentProvider())
+    report.write_report(tmp_path, SCENARIOS, runner.plan(SCENARIOS, runner.AGENTS, [MODEL], 2))
+
+    files = [path for path in tmp_path.rglob("*") if path.is_file()]
+    assert len(files) == 11
+    for path in files:
+        assert not SENTINEL.search(path.read_text(encoding="utf-8")), path
+
+
+def test_committed_benchmark_results_contain_no_fixture_secret() -> None:
+    for path in (REPO / "benchmarks").rglob("*"):
+        if path.is_file():
+            assert not SENTINEL.search(path.read_text(encoding="utf-8")), path
+
+
+def test_prompts_are_frozen_for_m6() -> None:
+    assert asyncio.run(runner.prompt_hash()) == M6_PROMPT_HASH
+
+
+# --- The command line --------------------------------------------------------------------
+
+
+def test_model_specs() -> None:
+    spec = ModelSpec.parse("groq:openai/gpt-oss-120b")
+
+    assert (spec.provider, spec.model, str(spec)) == (
+        "groq",
+        "openai/gpt-oss-120b",
+        "groq:openai/gpt-oss-120b",
+    )
+    assert spec.slug == "groq__openai_gpt-oss-120b"
+    for bad in ("groq", ":m", "groq:"):
+        with pytest.raises(ValueError, match="PROVIDER:MODEL"):
+            ModelSpec.parse(bad)
+
+
+def test_cli_runs_the_baseline_then_reports(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = ["--out", str(tmp_path), "--scenarios-dir", str(ROOT)]
+
+    assert (
+        cli.main(["run", "--agents", "baseline", "--scenarios", "basic", "unknown-host", *args])
+        == 0
+    )
+    assert "2 runs finished now, 0 earlier, 0 left." in capsys.readouterr().out
+    assert cli.main(["report", *args]) == 0
+
+    plan = json.loads((tmp_path / runner.PLAN_FILE).read_text(encoding="utf-8"))
+    assert plan["scenarios"] == ["basic", "unknown-host"]
+    assert "Finished runs: 2 of 2 planned." in (tmp_path / report.RESULTS_FILE).read_text(
+        encoding="utf-8"
+    )
+
+
+def test_cli_prints_the_resume_command_when_runs_are_left(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limited = ProviderError("quota", kind="transient", status=429)
+    provider = FakeAgentProvider(errors={"stackdoctor-fixture-basic": limited})
+    original = runner.run_benchmark
+
+    async def run(jobs: Sequence[Job], out: Path, **options: Any) -> runner.Outcome:
+        return await original(jobs, out, provider_factory=provider_for, sleep=Sleeps(), **options)
+
+    def provider_for(spec: ModelSpec) -> FakeAgentProvider:
+        return provider
+
+    monkeypatch.setattr(runner, "run_benchmark", run)
+
+    code = cli.main(
+        [
+            "run",
+            "--agents",
+            "stackdoctor",
+            "--models",
+            "gemini:fake-flash",
+            "--runs",
+            "1",
+            "--scenarios",
+            "basic",
+            "--out",
+            str(tmp_path),
+            "--scenarios-dir",
+            str(ROOT),
+        ]
+    )
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "0 runs finished now, 0 earlier, 1 left." in out
+    assert "Rate-limited for now: gemini:fake-flash." in out
+    assert f"Resume later with: {cli.RESUME}" in out
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["run", "--scenarios", "nope"], "unknown scenario"),
+        (["run", "--models", "gemini"], "PROVIDER:MODEL"),
+        (["report"], "run the benchmark first"),
+    ],
+)
+def test_cli_usage_errors(
+    argv: list[str], message: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = cli.main([*argv, "--out", str(tmp_path), "--scenarios-dir", str(ROOT)])
+
+    assert code == 2
+    assert message in capsys.readouterr().err
+
+
+def test_cli_reports_a_missing_key(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    code = cli.main(
+        [
+            "run",
+            "--agents",
+            "stackdoctor",
+            "--models",
+            "gemini:gemini-3.8-flash",
+            "--scenarios",
+            "basic",
+            "--out",
+            str(tmp_path),
+            "--scenarios-dir",
+            str(ROOT),
+        ]
+    )
+
+    assert code == 2
+    assert "GEMINI_API_KEY" in capsys.readouterr().err
+
+
+def test_cli_rejects_zero_runs(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["run", "--runs", "0"])
+
+    assert "must be at least 1" in capsys.readouterr().err
+
+
+def test_the_commit_is_recorded_and_marked_dirty(monkeypatch: pytest.MonkeyPatch) -> None:
+    results = iter(
+        [
+            subprocess.CompletedProcess([], 0, stdout="abc1234\n"),
+            subprocess.CompletedProcess([], 1),
+        ]
+    )
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: next(results))
+
+    assert cli._commit() == "abc1234-dirty"
+
+
+def test_no_commit_without_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(*args: Any, **kwargs: Any) -> None:
+        raise OSError("git not found")
+
+    monkeypatch.setattr(subprocess, "run", missing)
+
+    assert cli._commit() is None
+
+
+def test_the_benchmark_module_runs_as_a_script() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "stackdoctor.benchmark", "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=REPO,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "run" in result.stdout
+
+
+def test_no_pause_when_the_last_run_on_a_provider_was_long_ago(tmp_path: Path) -> None:
+    sleeps = Sleeps()
+    ticks = iter(range(0, 10_000, 100))
+    jobs = runner.plan(SCENARIOS[:2], ["stackdoctor"], [MODEL], 1)
+
+    benchmark(
+        tmp_path,
+        FakeAgentProvider(),
+        jobs,
+        sleep=sleeps,
+        pauses={"gemini": 10.0},
+        clock=lambda: float(next(ticks)),
+    )
+
+    assert sleeps.delays == []
+
+
+def test_the_watched_provider_passes_everything_through() -> None:
+    fake = FakeAgentProvider(can_force_tool=False, max_request_tokens=6000)
+    watched = runner._Watched(fake)
+
+    assert (watched.name, watched.model, dict(watched.settings)) == (
+        "gemini",
+        "fake-flash",
+        {"thinking_level": "low"},
+    )
+    assert (watched.can_force_tool, watched.max_request_tokens) == (False, 6000)
+    assert watched.price() == FLASH_PRICE
+    assert not watched.rate_limited

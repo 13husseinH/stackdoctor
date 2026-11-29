@@ -1,0 +1,417 @@
+"""Run the benchmark: every scenario, agent, model and run, one result file each.
+
+The runner is resumable. Each run is written to its own file as soon as it
+finishes (``runs/<scenario>/<agent>/<model>/run-<n>.json``) and skipped when
+it already exists, so an interrupted benchmark, or one spread over several
+days of free-tier limits, continues where it stopped.
+
+A run that ends on a rate limit or quota (HTTP 429, or a quota the provider
+calls exhausted) is not saved: it was not the model's fault, and the next
+invocation runs it again. That model is skipped for the rest of the
+invocation; the other models go on. Any other provider failure is saved and
+reported apart from wrong answers.
+
+The order interleaves runs, scenarios and models (run 1 of everything first),
+so a partial benchmark stays balanced, and a pause per provider spaces the
+runs out for free-tier limits.
+
+StackDoctor's agent runs in-process against an MCP server that serves the
+scenario's captured ``docker compose config``: no Docker, and every agent and
+run gets identical input. Every setting is the default: the default thinking
+level, no fallback model, the provider's run limits.
+"""
+
+import asyncio
+import hashlib
+import json
+import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from importlib.metadata import version
+from pathlib import Path
+from typing import Any, Literal
+
+from mcp.server.mcpserver import MCPServer
+from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue
+
+from stackdoctor.agent import prompts
+from stackdoctor.agent.diagnosis import SUBMIT_DESCRIPTION, SUBMIT_PARAMETERS
+from stackdoctor.agent.loop import Limits, run_agent
+from stackdoctor.agent.providers import create_provider, provider_spec
+from stackdoctor.agent.providers.base import (
+    LLMProvider,
+    Price,
+    ProviderError,
+    Session,
+    ToolResult,
+    ToolSpec,
+    Turn,
+)
+from stackdoctor.benchmark.scenarios import Group, Scenario
+from stackdoctor.benchmark.scoring import Score, score_diagnosis, score_report
+from stackdoctor.discovery import RunResult
+from stackdoctor.mcp_server import create_server
+from stackdoctor.validation import validate_project
+
+Agent = Literal["baseline", "stackdoctor"]
+AGENTS: tuple[Agent, ...] = ("baseline", "stackdoctor")
+DEFAULT_MODELS = (
+    "gemini:gemini-3.8-flash",
+    "gemini:gemini-3.5-flash-lite",
+    "groq:openai/gpt-oss-120b",
+    "groq:qwen/qwen3.8-27b",
+)
+DEFAULT_RUNS = 3
+DEFAULT_OUT = Path("benchmarks") / "results" / "m6"
+RUNS_DIR = "runs"
+PLAN_FILE = "plan.json"
+# Seconds between the starts of two runs on one provider, for free-tier limits.
+PAUSES: Mapping[str, float] = {"gemini": 10.0, "groq": 15.0}
+# Stop reasons that are the provider's or the server's failure, not the agent's.
+FAILURE_REASONS = frozenset({"provider_error", "server_error"})
+RATE_LIMITED = 429
+
+Sleep = Callable[[float], Awaitable[None]]
+Log = Callable[[str], None]
+
+
+class RunRecord(BaseModel):
+    """One finished run: what was run, how it went, and its score."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    scenario: str
+    group: Group
+    agent: str
+    # "provider:model"; None for the baseline, which uses no model.
+    model: str | None
+    run: int
+    finished_at: AwareDatetime
+    git_commit: str | None
+    prompt_hash: str
+    agent_version: str
+    settings: dict[str, str]
+    stop_reason: str
+    stop_detail: str | None
+    duration_seconds: float
+    input_tokens: int
+    output_tokens: int
+    thinking_tokens: int
+    estimated_cost_usd: float | None
+    tool_calls: int | None
+    model_calls: int | None
+    score: Score
+    # The full answer: the Diagnosis, the validation report, or free text.
+    answer: dict[str, JsonValue]
+
+    @property
+    def failed(self) -> bool:
+        """The provider or the server failed, so the run says nothing about the agent."""
+        return self.stop_reason in FAILURE_REASONS
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    provider: str
+    model: str
+
+    @classmethod
+    def parse(cls, text: str) -> "ModelSpec":
+        provider, colon, model = text.partition(":")
+        if not colon or not provider or not model:
+            raise ValueError(f"expected PROVIDER:MODEL, got {text!r}")
+        return cls(provider, model)
+
+    def __str__(self) -> str:
+        return f"{self.provider}:{self.model}"
+
+    @property
+    def slug(self) -> str:
+        """A directory name: ':' and '/' are not allowed in file names everywhere."""
+        return f"{self.provider}__{self.model.replace('/', '_')}"
+
+
+@dataclass(frozen=True)
+class Job:
+    scenario: Scenario
+    agent: str
+    model: ModelSpec | None
+    run: int
+
+    def path(self, out: Path) -> Path:
+        model = self.model.slug if self.model is not None else "rules"
+        return out / RUNS_DIR / self.scenario.name / self.agent / model / f"run-{self.run}.json"
+
+
+def plan(
+    scenarios: Sequence[Scenario],
+    agents: Sequence[str],
+    models: Sequence[ModelSpec],
+    runs: int,
+) -> list[Job]:
+    """Every job, run 1 of everything first. The deterministic baseline runs once."""
+    jobs = []
+    for run in range(1, runs + 1):
+        for scenario in scenarios:
+            for agent in agents:
+                if agent == "baseline":
+                    if run == 1:
+                        jobs.append(Job(scenario, agent, None, 1))
+                    continue
+                jobs.extend(Job(scenario, agent, model, run) for model in models)
+    return jobs
+
+
+class Deferred(Exception):
+    """A rate limit or quota stopped the run: run it again later."""
+
+
+@dataclass
+class Outcome:
+    done: int = 0
+    skipped: int = 0
+    deferred: int = 0
+    deferred_models: list[str] = field(default_factory=list)
+
+
+ProviderFactory = Callable[[ModelSpec], LLMProvider]
+
+
+def default_provider(spec: ModelSpec) -> LLMProvider:
+    return create_provider(spec.provider, model=spec.model)
+
+
+async def run_benchmark(
+    jobs: Sequence[Job],
+    out: Path,
+    *,
+    provider_factory: ProviderFactory = default_provider,
+    git_commit: str | None = None,
+    pauses: Mapping[str, float] = PAUSES,
+    sleep: Sleep = asyncio.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    log: Log = print,
+) -> Outcome:
+    """Run every job whose result file does not exist yet.
+
+    Raises:
+        ProviderUnavailableError: before any run, if a model's provider
+            cannot be created (a missing key or SDK).
+    """
+    # Created first, so a missing key stops the benchmark before any run.
+    created = {
+        str(spec): provider_factory(spec)
+        for spec in dict.fromkeys(job.model for job in jobs if job.model is not None)
+    }
+    fingerprint = await prompt_hash()
+    outcome = Outcome()
+    last_start: dict[str, float] = {}
+    for job in jobs:
+        path = job.path(out)
+        if path.exists():
+            outcome.skipped += 1
+            continue
+        if job.model is not None and str(job.model) in outcome.deferred_models:
+            outcome.deferred += 1
+            continue
+        if job.model is not None:
+            provider = job.model.provider
+            if provider in last_start:
+                wait = last_start[provider] + pauses.get(provider, 0.0) - clock()
+                if wait > 0:
+                    await sleep(wait)
+            last_start[provider] = clock()
+        try:
+            record = await _run(job, created, fingerprint, git_commit, clock, sleep)
+        except Deferred as error:
+            outcome.deferred += 1
+            outcome.deferred_models.append(str(job.model))
+            log(f"deferred {job.model}: {error}; its remaining runs wait for the next invocation")
+            continue
+        _write(path, record)
+        outcome.done += 1
+        log(_line(record))
+    return outcome
+
+
+async def prompt_hash() -> str:
+    """A fingerprint of everything the model is told: prompts and tool descriptions.
+
+    The prompts are frozen for M6; every result records this, and a test
+    pins it, so results from different prompts are never mixed by accident.
+    """
+    server = create_server([Path()], live_tools=False)
+    tools = await server.list_tools()
+    parts = [
+        prompts.SYSTEM_PROMPT,
+        prompts.INITIAL_MESSAGE,
+        prompts.LIMIT_REACHED,
+        prompts.TEXT_ONLY,
+        prompts.handover_message("{collected}"),
+        prompts.repair_message(["{problem}"]),
+        prompts.rejected_message("{problem}", ["{tool}"]),
+        SUBMIT_DESCRIPTION,
+        json.dumps(SUBMIT_PARAMETERS, sort_keys=True),
+        *(f"{tool.name}: {tool.description}" for tool in sorted(tools, key=lambda t: t.name)),
+    ]
+    return hashlib.sha256("\n\x00\n".join(parts).encode()).hexdigest()[:16]
+
+
+def capture_server(scenario: Scenario) -> MCPServer:
+    """StackDoctor's MCP server, serving the scenario's capture instead of running Compose."""
+    captured = RunResult(0, (scenario.directory / "config.json").read_text(encoding="utf-8"), "")
+
+    def runner(args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+        return captured
+
+    return create_server([scenario.directory], runner=runner, live_tools=False)
+
+
+# --- One run ------------------------------------------------------------------------
+
+
+async def _run(
+    job: Job,
+    created: Mapping[str, LLMProvider],
+    fingerprint: str,
+    git_commit: str | None,
+    clock: Callable[[], float],
+    sleep: Sleep,
+) -> RunRecord:
+    common: dict[str, Any] = {
+        "scenario": job.scenario.name,
+        "group": job.scenario.answer.group,
+        "agent": job.agent,
+        "run": job.run,
+        "git_commit": git_commit,
+        "prompt_hash": fingerprint,
+        "agent_version": version("stackdoctor"),
+    }
+    started = clock()
+    if job.model is None:
+        report = validate_project(job.scenario.project)
+        return RunRecord(
+            **common,
+            model=None,
+            finished_at=datetime.now(UTC),
+            settings={},
+            stop_reason="completed",
+            stop_detail=None,
+            duration_seconds=round(clock() - started, 3),
+            input_tokens=0,
+            output_tokens=0,
+            thinking_tokens=0,
+            estimated_cost_usd=0.0,
+            tool_calls=None,
+            model_calls=None,
+            score=score_report(job.scenario.answer, report),
+            answer=report.model_dump(mode="json"),
+        )
+
+    watched = _Watched(created[str(job.model)])
+    spec = provider_spec(job.model.provider)
+    diagnosis = await run_agent(
+        watched,
+        capture_server(job.scenario),
+        project_dir=str(job.scenario.directory),
+        limits=Limits(
+            timeout_seconds=spec.max_time_seconds,
+            max_backoff_seconds=spec.max_backoff_seconds,
+        ),
+        sleep=sleep,
+    )
+    run = diagnosis.run
+    if run.stop_reason == "provider_error" and watched.rate_limited:
+        raise Deferred(run.stop_detail or "rate limited")
+    return RunRecord(
+        **common,
+        model=str(job.model),
+        finished_at=datetime.now(UTC),
+        settings=dict(run.settings),
+        stop_reason=run.stop_reason,
+        stop_detail=run.stop_detail,
+        duration_seconds=run.duration_seconds,
+        input_tokens=run.input_tokens,
+        output_tokens=run.output_tokens,
+        thinking_tokens=run.thinking_tokens,
+        estimated_cost_usd=run.estimated_cost_usd,
+        tool_calls=run.tool_calls,
+        model_calls=run.model_calls,
+        score=score_diagnosis(job.scenario.answer, diagnosis),
+        answer=diagnosis.model_dump(mode="json"),
+    )
+
+
+class _Watched:
+    """A provider that remembers the last error its sessions raised."""
+
+    def __init__(self, provider: LLMProvider) -> None:
+        self._provider = provider
+        self.last_error: ProviderError | None = None
+
+    @property
+    def rate_limited(self) -> bool:
+        error = self.last_error
+        return error is not None and (error.kind == "exhausted" or error.status == RATE_LIMITED)
+
+    @property
+    def name(self) -> str:
+        return self._provider.name
+
+    @property
+    def model(self) -> str:
+        return self._provider.model
+
+    @property
+    def settings(self) -> Mapping[str, str]:
+        return self._provider.settings
+
+    @property
+    def can_force_tool(self) -> bool:
+        return self._provider.can_force_tool
+
+    @property
+    def max_request_tokens(self) -> int | None:
+        return self._provider.max_request_tokens
+
+    def price(self) -> Price | None:
+        return self._provider.price()
+
+    def start(self, system: str, tools: Sequence[ToolSpec]) -> Session:
+        return _WatchedSession(self, self._provider.start(system, tools))
+
+
+@dataclass
+class _WatchedSession:
+    owner: _Watched
+    session: Session
+
+    async def send(
+        self, message: str | Sequence[ToolResult], *, force_tool: str | None = None
+    ) -> Turn:
+        try:
+            turn = await self.session.send(message, force_tool=force_tool)
+        except ProviderError as error:
+            self.owner.last_error = error
+            raise
+        self.owner.last_error = None
+        return turn
+
+
+def _write(path: Path, record: RunRecord) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_suffix(".partial")
+    partial.write_text(record.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    # A whole file or none: an interrupted write is never mistaken for a run.
+    partial.replace(path)
+
+
+def _line(record: RunRecord) -> str:
+    score = record.score
+    bugs = f"bugs {len(score.bugs_found)}/{score.bugs_total}" if score.bugs_total else ""
+    verdict = "ok" if score.status_correct else "wrong"
+    return (
+        f"{record.scenario} | {record.agent} {record.model or ''} #{record.run} | "
+        f"{record.stop_reason}, verdict {verdict} {bugs} | {record.duration_seconds:.1f}s"
+    )
