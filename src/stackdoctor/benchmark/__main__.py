@@ -35,6 +35,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "mcp":
         runner.capture_server(args.directory).run("stdio")
         return 0
+    # Provider and HolmesGPT messages can contain characters a Windows
+    # console (cp1252) cannot show; printing one must not end the benchmark.
+    for stream in (sys.stdout, sys.stderr):
+        _replace_unprintable(stream)
     out: Path = args.out
     try:
         if args.command == "run":
@@ -91,6 +95,12 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--out", type=Path, default=runner.DEFAULT_OUT)
         command.add_argument("--scenarios-dir", type=Path, default=DEFAULT_ROOT)
     return parser
+
+
+def _replace_unprintable(stream: object) -> None:
+    reconfigure = getattr(stream, "reconfigure", None)
+    if callable(reconfigure):
+        reconfigure(errors="replace")
 
 
 def _positive(text: str) -> int:
