@@ -39,7 +39,7 @@ SENTINEL = re.compile(r"SD_FAKE_SENTINEL_\w+")
 # The prompts are frozen for M6 (docs/benchmark.md). A change to any prompt or
 # tool description changes this hash; update it only in a milestone that
 # re-runs the benchmark.
-M6_PROMPT_HASH = "415f8ec9faa98a43"
+M6_PROMPT_HASH = "9d17edadc490dfbb"
 
 
 @dataclass

@@ -23,6 +23,7 @@ level, no fallback model, the provider's run limits.
 
 import asyncio
 import hashlib
+import inspect
 import json
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -253,7 +254,12 @@ async def prompt_hash() -> str:
         prompts.rejected_message("{problem}", ["{tool}"]),
         SUBMIT_DESCRIPTION,
         json.dumps(SUBMIT_PARAMETERS, sort_keys=True),
-        *(f"{tool.name}: {tool.description}" for tool in sorted(tools, key=lambda t: t.name)),
+        # Normalized as the agent normalizes them: Python 3.13 strips
+        # docstring indentation itself, and the hash must not depend on it.
+        *(
+            f"{tool.name}: {inspect.cleandoc(tool.description or '')}"
+            for tool in sorted(tools, key=lambda t: t.name)
+        ),
     ]
     return hashlib.sha256("\n\x00\n".join(parts).encode()).hexdigest()[:16]
 
