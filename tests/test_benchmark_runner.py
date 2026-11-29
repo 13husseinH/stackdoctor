@@ -35,6 +35,8 @@ REPO = Path(__file__).parent.parent
 ROOT = REPO / "tests" / "fixtures" / "compose"
 SCENARIOS = load_scenarios(ROOT, ["unknown-host", "basic", "wrong-service-port"])
 MODEL = ModelSpec("gemini", "fake-flash")
+# HolmesGPT runs are tested with a fake runner, never through the defaults.
+LOCAL_AGENTS = ("baseline", "stackdoctor")
 SENTINEL = re.compile(r"SD_FAKE_SENTINEL_\w+")
 # The prompts are frozen for M6 (docs/benchmark.md). A change to any prompt or
 # tool description changes this hash; update it only in a milestone that
@@ -46,7 +48,7 @@ M6_PROMPT_HASH = "9d17edadc490dfbb"
 class FakeAgentProvider:
     """Calls validate, then submits: the unknown-host diagnosis there, no problem elsewhere.
 
-    ``errors`` maps a project name to an error raised on every call for it.
+    ``errors`` maps text in a tool result to an error raised whenever it appears.
     """
 
     errors: Mapping[str, ProviderError] = field(default_factory=dict)
@@ -75,10 +77,10 @@ class _FakeSession:
         if isinstance(message, str):
             return tools(call(VALIDATE_TOOL))
         content = json.dumps([dict(result.content) for result in message])
-        for project, error in self.provider.errors.items():
-            if project in content:
+        for marker, error in self.provider.errors.items():
+            if marker in content:
                 raise error
-        if "stackdoctor-fault-unknown-host" in content:
+        if "postgress" in content:
             return submit(submission())
         return submit({"status": "no_problem_found", "findings": []})
 
@@ -89,7 +91,7 @@ def benchmark(
     jobs: Sequence[Job] | None = None,
     **options: Any,
 ) -> runner.Outcome:
-    planned = jobs if jobs is not None else runner.plan(SCENARIOS, runner.AGENTS, [MODEL], 2)
+    planned = jobs if jobs is not None else runner.plan(SCENARIOS, LOCAL_AGENTS, [MODEL], 2)
     return asyncio.run(
         runner.run_benchmark(
             planned,
@@ -112,7 +114,7 @@ def records(out: Path) -> dict[tuple[str, str, int], RunRecord]:
 def test_the_plan_interleaves_runs_and_runs_the_baseline_once() -> None:
     other = ModelSpec("groq", "m")
 
-    jobs = runner.plan(SCENARIOS[:2], runner.AGENTS, [MODEL, other], 2)
+    jobs = runner.plan(SCENARIOS[:2], LOCAL_AGENTS, [MODEL, other], 2)
 
     assert [(j.scenario.name, j.agent, str(j.model), j.run) for j in jobs] == [
         ("unknown-host", "baseline", "None", 1),
@@ -160,7 +162,7 @@ def test_a_rate_limit_defers_the_model_and_a_later_run_resumes(tmp_path: Path) -
 
     first = benchmark(
         tmp_path,
-        FakeAgentProvider(errors={"stackdoctor-bench-wrong-service-port": limited}),
+        FakeAgentProvider(errors={"http://api:8080": limited}),
         log=lines.append,
     )
 
@@ -180,9 +182,7 @@ def test_a_quota_the_provider_calls_exhausted_is_deferred(tmp_path: Path) -> Non
     exhausted = ProviderError("Limit reached on tokens per day", kind="exhausted", status=429)
     jobs = runner.plan(SCENARIOS[1:2], ["stackdoctor"], [MODEL], 1)
 
-    outcome = benchmark(
-        tmp_path, FakeAgentProvider(errors={"stackdoctor-fixture-basic": exhausted}), jobs
-    )
+    outcome = benchmark(tmp_path, FakeAgentProvider(errors={"Db_Password": exhausted}), jobs)
 
     assert (outcome.done, outcome.deferred) == (0, 1)
 
@@ -191,9 +191,7 @@ def test_other_provider_failures_are_saved_and_reported_apart(tmp_path: Path) ->
     broken = ProviderError("unavailable", kind="transient", status=503)
     jobs = runner.plan(SCENARIOS[1:2], ["stackdoctor"], [MODEL], 1)
 
-    outcome = benchmark(
-        tmp_path, FakeAgentProvider(errors={"stackdoctor-fixture-basic": broken}), jobs
-    )
+    outcome = benchmark(tmp_path, FakeAgentProvider(errors={"Db_Password": broken}), jobs)
 
     assert outcome.done == 1
     (record,) = records(tmp_path).values()
@@ -211,7 +209,7 @@ def test_a_missing_key_stops_before_any_run(tmp_path: Path) -> None:
     with pytest.raises(ProviderUnavailableError):
         asyncio.run(
             runner.run_benchmark(
-                runner.plan(SCENARIOS, runner.AGENTS, [MODEL], 1),
+                runner.plan(SCENARIOS, LOCAL_AGENTS, [MODEL], 1),
                 tmp_path,
                 provider_factory=unavailable,
             )
@@ -246,7 +244,7 @@ def test_a_finished_run_is_written_whole(tmp_path: Path) -> None:
 
 
 def test_the_report_has_totals_groups_scenarios_and_stop_reasons(tmp_path: Path) -> None:
-    jobs = runner.plan(SCENARIOS, runner.AGENTS, [MODEL], 2)
+    jobs = runner.plan(SCENARIOS, LOCAL_AGENTS, [MODEL], 2)
     benchmark(tmp_path, FakeAgentProvider(), jobs)
 
     report.write_report(tmp_path, SCENARIOS, jobs)
@@ -283,7 +281,7 @@ def test_mixed_prompt_versions_are_flagged(tmp_path: Path) -> None:
     saved = report.load_records(tmp_path)
     changed = [saved[0].model_copy(update={"prompt_hash": "0000"}), *saved[1:]]
 
-    text = report.render(changed, SCENARIOS, runner.plan(SCENARIOS, runner.AGENTS, [MODEL], 2))
+    text = report.render(changed, SCENARIOS, runner.plan(SCENARIOS, LOCAL_AGENTS, [MODEL], 2))
 
     assert "**Warning:** these results mix 2 prompt versions" in text
 
@@ -293,7 +291,7 @@ def test_mixed_prompt_versions_are_flagged(tmp_path: Path) -> None:
 
 def test_result_files_contain_no_fixture_secret(tmp_path: Path) -> None:
     benchmark(tmp_path, FakeAgentProvider())
-    report.write_report(tmp_path, SCENARIOS, runner.plan(SCENARIOS, runner.AGENTS, [MODEL], 2))
+    report.write_report(tmp_path, SCENARIOS, runner.plan(SCENARIOS, LOCAL_AGENTS, [MODEL], 2))
 
     files = [path for path in tmp_path.rglob("*") if path.is_file()]
     assert len(files) == 11
@@ -351,7 +349,7 @@ def test_cli_prints_the_resume_command_when_runs_are_left(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     limited = ProviderError("quota", kind="transient", status=429)
-    provider = FakeAgentProvider(errors={"stackdoctor-fixture-basic": limited})
+    provider = FakeAgentProvider(errors={"Db_Password": limited})
     original = runner.run_benchmark
 
     async def run(jobs: Sequence[Job], out: Path, **options: Any) -> runner.Outcome:

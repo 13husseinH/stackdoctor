@@ -21,8 +21,8 @@ As of M4 (complete), the following exist:
   a bounded, hand-written loop over the same MCP tools, with Gemini, Groq,
   Anthropic, Ollama and any OpenAI-compatible API as providers, a fallback
   chain, and every citation resolved by the engine. A
-  [comparison with HolmesGPT](holmesgpt-comparison.md) is planned for M6
-  benchmarking; its tooling is ready.
+  [comparison with HolmesGPT](holmesgpt-comparison.md) is part of the M6
+  [benchmark](benchmark.md).
 
 Unit tests run without Docker. Live tests against a real `docker compose` run
 in a separate Ubuntu-only workflow (`.github/workflows/docker-integration.yml`).

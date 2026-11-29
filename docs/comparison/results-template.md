@@ -1,8 +1,8 @@
 # M4 agent comparison: results
 
-> Template. Copy the table from a run's `comparison-results/<time>/results.md`
-> (written by `scripts/compare_agents.py`), fill in the judged columns, and
-> replace this note with the run details below. Method and scoring:
+> **Superseded.** This was the template for M4's hand-scored comparison,
+> whose script (`scripts/compare_agents.py`) was replaced in M6 by the
+> benchmark, which scores every run itself and writes its own report. See
 > [holmesgpt-comparison.md](../holmesgpt-comparison.md).
 
 ## Run details

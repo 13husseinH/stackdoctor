@@ -439,8 +439,11 @@ in CI: `--run-gemini`, `--run-groq`, `--run-anthropic` (each needs its key),
 `--run-ollama` (a local server) and `--run-openai-compatible`; see
 [docs/providers.md](docs/providers.md#live-tests).
 
-`scripts/compare_agents.py` runs StackDoctor's agent and HolmesGPT on the
-fault scenarios; see [docs/holmesgpt-comparison.md](docs/holmesgpt-comparison.md).
+`uv run python -m stackdoctor.benchmark run` benchmarks StackDoctor's agent,
+`validate` alone and HolmesGPT on 19 scenarios with several models (it needs
+API keys, never runs in CI, and resumes where it stopped); see
+[docs/benchmark.md](docs/benchmark.md) and
+[docs/holmesgpt-comparison.md](docs/holmesgpt-comparison.md).
 `scripts/render_demo.py` regenerates the terminal demo at the top of this
 README from a real `validate` run.
 

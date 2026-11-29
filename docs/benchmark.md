@@ -96,7 +96,8 @@ uv run python -m stackdoctor.benchmark report  # the report from the saved runs
 ```
 
 By default `run` runs every scenario with `validate` alone (once: it is
-deterministic) and with StackDoctor's agent on four models, three runs each:
+deterministic), and with StackDoctor's agent and HolmesGPT on four models,
+three runs each:
 
 | Model | Provider |
 |---|---|
@@ -123,8 +124,14 @@ level, no fallback model, and the provider's own run limits.
   or 15 (Groq).
 - **Balanced while partial.** The order is run 1 of every scenario and model
   first, then run 2, then run 3.
-- **No Docker.** The agent talks to StackDoctor's MCP server in-process, and
-  the server serves each scenario's captured configuration.
+- **No Docker.** StackDoctor's agent talks to StackDoctor's MCP server
+  in-process, and HolmesGPT to the same server over stdio. The server serves
+  each scenario's captured configuration, with the project named
+  `compose-project`: the fixtures' own names would give the answer away.
+- **HolmesGPT** must be installed separately at version 0.48.0
+  (`uv tool install holmesgpt==0.48.0 --python 3.12`); see
+  [holmesgpt-comparison.md](holmesgpt-comparison.md). `--agents baseline
+  stackdoctor` runs without it.
 
 Output goes to `benchmarks/results/m6/`:
 
