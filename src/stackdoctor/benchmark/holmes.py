@@ -247,17 +247,24 @@ async def run_holmes(
         except subprocess.TimeoutExpired as error:
             check_toolsets(status_file)
             partial = _text(error.stdout) + _text(error.stderr)
-            # Out of time because the provider kept failing (LiteLLM retries
-            # 503s), not because of the agent.
+            keys = [os.environ[v] for v in key_variables() if os.environ.get(v)]
+            tail = redact_text(_tail(partial), keys)
+            # LiteLLM retries rate limits and 503s itself until the time is
+            # up: a quota is resumed later, an outage is the provider's fault.
+            if _rate_limited(partial):
+                raise HolmesRateLimited(tail) from None
             if _provider_failed(partial):
                 return _stopped(
                     answer_key,
                     "provider_error",
-                    "HolmesGPT ran out of time while the provider failed",
+                    f"HolmesGPT ran out of time while the provider failed: {tail}",
                     clock() - started,
                 )
             return _stopped(
-                answer_key, "timeout", "HolmesGPT did not finish in time", clock() - started
+                answer_key,
+                "timeout",
+                f"HolmesGPT did not finish in time: {tail}",
+                clock() - started,
             )
         duration = clock() - started
     check_toolsets(status_file)
@@ -279,7 +286,7 @@ def _fields(
     text = redact_text(str(result.get("result") or ""), keys) if result else ""
     if not text:
         tail = redact_text(_tail(log), keys)
-        if any(sign.lower() in log.lower() for sign in RATE_LIMIT_SIGNS):
+        if _rate_limited(log):
             raise HolmesRateLimited(tail)
         reason = "provider_error" if _provider_failed(log) else "agent_error"
         return _stopped(answer_key, reason, f"exit {returncode}: {tail}", duration)
@@ -323,6 +330,10 @@ def _stopped(answer_key: AnswerKey, reason: str, detail: str, duration: float) -
         "score": score_text(answer_key, ""),
         "answer": {"text": ""},
     }
+
+
+def _rate_limited(log: str) -> bool:
+    return any(sign.lower() in log.lower() for sign in RATE_LIMIT_SIGNS)
 
 
 def _provider_failed(log: str) -> bool:
