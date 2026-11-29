@@ -27,6 +27,7 @@ answer away.
 """
 
 import asyncio
+import functools
 import hashlib
 import inspect
 import json
@@ -77,8 +78,16 @@ DEFAULT_RUNS = 3
 DEFAULT_OUT = Path("benchmarks") / "results" / "m6"
 RUNS_DIR = "runs"
 PLAN_FILE = "plan.json"
-# Seconds between the starts of two runs on one provider, for free-tier limits.
-PAUSES: Mapping[str, float] = {"gemini": 10.0, "groq": 15.0}
+# Seconds between the starts of two runs on one provider, for free-tier limits
+# (Groq's free tier allows 8K tokens per minute per model; Gemini's a few
+# requests per minute).
+PAUSES: Mapping[str, float] = {"gemini": 20.0, "groq": 30.0}
+# Seconds to wait before trying a rate-limited HolmesGPT run once more.
+RATE_LIMIT_WAIT = 65.0
+# Tries for a run that ends in a provider failure, over all invocations.
+MAX_ATTEMPTS = 3
+# Progress lines, flushed so a redirected log shows each run as it ends.
+_print = functools.partial(print, flush=True)
 # Stop reasons that are the provider's or the server's failure, not the agent's.
 FAILURE_REASONS = frozenset({"provider_error", "server_error"})
 RATE_LIMITED = 429
@@ -115,11 +124,21 @@ class RunRecord(BaseModel):
     score: Score
     # The full answer: the Diagnosis, the validation report, or free text.
     answer: dict[str, JsonValue]
+    # Provider errors during the run, retried or not.
+    provider_errors: int = 0
+    # Which try this is: a provider failure is tried again, up to MAX_ATTEMPTS.
+    attempts: int = 1
 
     @property
     def failed(self) -> bool:
-        """The provider or the server failed, so the run says nothing about the agent."""
-        return self.stop_reason in FAILURE_REASONS
+        """The provider or the server failed, so the run says nothing about the agent.
+
+        A timeout counts too when the provider kept failing during the run:
+        the time went to retries, not to the agent.
+        """
+        if self.stop_reason in FAILURE_REASONS:
+            return True
+        return self.stop_reason == "timeout" and self.provider_errors > 0
 
 
 @dataclass(frozen=True)
@@ -204,7 +223,7 @@ async def run_benchmark(
     pauses: Mapping[str, float] = PAUSES,
     sleep: Sleep = asyncio.sleep,
     clock: Callable[[], float] = time.monotonic,
-    log: Log = print,
+    log: Log = _print,
 ) -> Outcome:
     """Run every job whose result file does not exist yet.
 
@@ -229,30 +248,96 @@ async def run_benchmark(
     last_start: dict[str, float] = {}
     for job in jobs:
         path = job.path(out)
+        attempts = 1
         if path.exists():
-            outcome.skipped += 1
-            continue
-        if job.model is not None and str(job.model) in outcome.deferred_models:
+            previous = _read(path)
+            if not previous.failed or previous.attempts >= MAX_ATTEMPTS:
+                outcome.skipped += 1
+                continue
+            # A provider failure is tried again, up to MAX_ATTEMPTS in all.
+            attempts = previous.attempts + 1
+        label = _label(job)
+        if label in outcome.deferred_models:
             outcome.deferred += 1
             continue
-        if job.model is not None:
-            provider = job.model.provider
-            if provider in last_start:
-                wait = last_start[provider] + pauses.get(provider, 0.0) - clock()
-                if wait > 0:
-                    await sleep(wait)
-            last_start[provider] = clock()
-        try:
-            record = await _run(job, created, agent, fingerprint, git_commit, clock, sleep)
-        except Deferred as error:
+        context = _Context(created, agent, fingerprint, git_commit, clock, sleep, attempts)
+        result = await _attempt(job, context, last_start, pauses)
+        if isinstance(result, Deferred) and job.agent == "holmesgpt":
+            # HolmesGPT has no backoff of its own for a per-minute limit:
+            # wait for it to reset and try once more.
+            log(f"rate-limited: {label}; waiting {RATE_LIMIT_WAIT:.0f} s to try again")
+            await sleep(RATE_LIMIT_WAIT)
+            result = await _attempt(job, context, last_start, pauses)
+        if isinstance(result, Deferred):
             outcome.deferred += 1
-            outcome.deferred_models.append(str(job.model))
-            log(f"deferred {job.model}: {error}; its remaining runs wait for the next invocation")
+            outcome.deferred_models.append(label)
+            log(f"deferred {label}: {result}; its remaining runs wait for the next invocation")
             continue
+        record = result
         _write(path, record)
         outcome.done += 1
         log(_line(record))
     return outcome
+
+
+def remaining(jobs: Sequence[Job], out: Path) -> int:
+    """Jobs without a final result: not run yet, or a provider failure to try again."""
+    left = 0
+    for job in jobs:
+        path = job.path(out)
+        if not path.exists():
+            left += 1
+            continue
+        record = _read(path)
+        if record.failed and record.attempts < MAX_ATTEMPTS:
+            left += 1
+    return left
+
+
+async def _pace(
+    provider: str,
+    last_start: dict[str, float],
+    pauses: Mapping[str, float],
+    sleep: Sleep,
+    clock: Callable[[], float],
+) -> None:
+    if provider in last_start:
+        wait = last_start[provider] + pauses.get(provider, 0.0) - clock()
+        if wait > 0:
+            await sleep(wait)
+    last_start[provider] = clock()
+
+
+@dataclass(frozen=True)
+class _Context:
+    """What every run of one invocation shares."""
+
+    created: Mapping[str, LLMProvider]
+    agent: "_HolmesAgent"
+    fingerprint: str
+    git_commit: str | None
+    clock: Callable[[], float]
+    sleep: Sleep
+    attempts: int
+
+
+async def _attempt(
+    job: Job, context: _Context, last_start: dict[str, float], pauses: Mapping[str, float]
+) -> "RunRecord | Deferred":
+    if job.model is not None:
+        await _pace(job.model.provider, last_start, pauses, context.sleep, context.clock)
+    try:
+        return await _run(job, context)
+    except Deferred as error:
+        return error
+
+
+def _label(job: Job) -> str:
+    return f"{job.agent} {job.model}"
+
+
+def _read(path: Path) -> RunRecord:
+    return RunRecord.model_validate_json(path.read_text(encoding="utf-8"))
 
 
 async def prompt_hash() -> str:
@@ -303,22 +388,16 @@ def capture_server(directory: Path) -> MCPServer:
 # --- One run ------------------------------------------------------------------------
 
 
-async def _run(
-    job: Job,
-    created: Mapping[str, LLMProvider],
-    agent: "_HolmesAgent",
-    fingerprint: str,
-    git_commit: str | None,
-    clock: Callable[[], float],
-    sleep: Sleep,
-) -> RunRecord:
+async def _run(job: Job, context: _Context) -> RunRecord:
+    created, agent, clock, sleep = context.created, context.agent, context.clock, context.sleep
     common: dict[str, Any] = {
         "scenario": job.scenario.name,
         "group": job.scenario.answer.group,
         "agent": job.agent,
         "run": job.run,
-        "git_commit": git_commit,
-        "prompt_hash": fingerprint,
+        "git_commit": context.git_commit,
+        "prompt_hash": context.fingerprint,
+        "attempts": context.attempts,
         "agent_version": version("stackdoctor"),
         "model": str(job.model) if job.model is not None else None,
     }
@@ -393,6 +472,7 @@ async def _run(
         model_calls=run.model_calls,
         score=score_diagnosis(job.scenario.answer, diagnosis),
         answer=diagnosis.model_dump(mode="json"),
+        provider_errors=watched.errors,
     )
 
 
@@ -425,6 +505,7 @@ class _Watched:
     def __init__(self, provider: LLMProvider) -> None:
         self._provider = provider
         self.last_error: ProviderError | None = None
+        self.errors = 0
 
     @property
     def rate_limited(self) -> bool:
@@ -470,6 +551,7 @@ class _WatchedSession:
             turn = await self.session.send(message, force_tool=force_tool)
         except ProviderError as error:
             self.owner.last_error = error
+            self.owner.errors += 1
             raise
         self.owner.last_error = None
         return turn

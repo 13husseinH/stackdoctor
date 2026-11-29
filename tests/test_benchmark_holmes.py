@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 from mcp.client import Client
 
+from agent_fakes import Sleeps
 from stackdoctor.agent.providers.base import ProviderUnavailableError
 from stackdoctor.benchmark import __main__ as cli
 from stackdoctor.benchmark import holmes, report, runner
@@ -271,7 +272,12 @@ def holmes_benchmark(
     monkeypatch.setattr(holmes, "run_holmes", with_status)
     return asyncio.run(
         runner.run_benchmark(
-            jobs, tmp_path / "out", holmes_path="holmes", holmes_runner=fake, log=lambda line: None
+            jobs,
+            tmp_path / "out",
+            holmes_path="holmes",
+            holmes_runner=fake,
+            log=lambda line: None,
+            sleep=Sleeps(),
         )
     )
 
@@ -356,3 +362,30 @@ def test_cli_mcp_serves_over_stdio(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert cli.main(["mcp", str(UNKNOWN_HOST.directory)]) == 0
     assert served == [(UNKNOWN_HOST.directory, "stdio")]
+
+
+def test_a_rate_limited_holmesgpt_run_waits_and_tries_once_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class LimitedOnce(FakeHolmes):
+        def __call__(self, args: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            asked = [a for a, _ in self.calls if a[1] == "ask"]
+            self.result = RESULT if asked else None
+            self.log = "" if asked else "RateLimitError: 429"
+            self.returncode = 0 if asked else 1
+            return super().__call__(args, **kwargs)
+
+    outcome = holmes_benchmark(tmp_path, LimitedOnce(), monkeypatch)
+
+    assert (outcome.done, outcome.deferred) == (1, 0)
+
+
+def test_a_timeout_while_the_provider_failed_is_a_provider_error(status: Path) -> None:
+    class SlowProvider(FakeHolmes):
+        def __call__(self, args: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            self.calls.append((list(args), kwargs))
+            raise subprocess.TimeoutExpired(args, 1.0, output=b"ServiceUnavailableError 503")
+
+    fields = run(SlowProvider(), status)
+
+    assert fields["stop_reason"] == "provider_error"

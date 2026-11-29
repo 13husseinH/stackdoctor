@@ -58,7 +58,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         except ProviderUnavailableError as error:
             print(f"error: {error}", file=sys.stderr)
             return 2
-        left = len(jobs) - outcome.skipped - outcome.done
+        left = runner.remaining(jobs, out)
         print(f"\n{outcome.done} runs finished now, {outcome.skipped} earlier, {left} left.")
         if outcome.deferred_models:
             print(f"Rate-limited for now: {', '.join(outcome.deferred_models)}.")

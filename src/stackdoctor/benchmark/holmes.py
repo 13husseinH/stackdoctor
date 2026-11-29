@@ -244,8 +244,18 @@ async def run_holmes(
             )
             log = (completed.stdout or "") + (completed.stderr or "")
             result = json.loads(output.read_text(encoding="utf-8")) if output.exists() else None
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as error:
             check_toolsets(status_file)
+            partial = _text(error.stdout) + _text(error.stderr)
+            # Out of time because the provider kept failing (LiteLLM retries
+            # 503s), not because of the agent.
+            if _provider_failed(partial):
+                return _stopped(
+                    answer_key,
+                    "provider_error",
+                    "HolmesGPT ran out of time while the provider failed",
+                    clock() - started,
+                )
             return _stopped(
                 answer_key, "timeout", "HolmesGPT did not finish in time", clock() - started
             )
@@ -271,11 +281,7 @@ def _fields(
         tail = redact_text(_tail(log), keys)
         if any(sign.lower() in log.lower() for sign in RATE_LIMIT_SIGNS):
             raise HolmesRateLimited(tail)
-        reason = (
-            "provider_error"
-            if any(sign in log for sign in PROVIDER_FAILURE_SIGNS)
-            else "agent_error"
-        )
+        reason = "provider_error" if _provider_failed(log) else "agent_error"
         return _stopped(answer_key, reason, f"exit {returncode}: {tail}", duration)
     assert result is not None
     reasoning = int(result.get("reasoning_tokens") or 0)
@@ -317,6 +323,16 @@ def _stopped(answer_key: AnswerKey, reason: str, detail: str, duration: float) -
         "score": score_text(answer_key, ""),
         "answer": {"text": ""},
     }
+
+
+def _provider_failed(log: str) -> bool:
+    return any(sign in log for sign in PROVIDER_FAILURE_SIGNS)
+
+
+def _text(output: str | bytes | None) -> str:
+    if isinstance(output, bytes):
+        return output.decode("utf-8", errors="replace")
+    return output or ""
 
 
 def _tail(log: str, lines: int = 3, chars: int = 400) -> str:

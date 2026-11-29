@@ -114,14 +114,18 @@ level, no fallback model, and the provider's own run limits.
   and `run` skips runs already saved. Interrupting it loses at most the run
   in progress.
 - **Rate limits and quotas.** A run that ends on a rate limit or quota (HTTP
-  429) is not saved, because it says nothing about the model. That model's
-  other runs wait for the next invocation, and the other models go on. So on
-  the free tiers the benchmark is spread over several days: run the same
-  command again each day until it reports no runs left.
-- **Other provider failures** (a server error after the retries) are saved,
-  but left out of the accuracy counts and shown on their own.
-- **Pacing.** Runs on one provider start at least 10 seconds apart (Gemini)
-  or 15 (Groq).
+  429) is not saved, because it says nothing about the model. That agent's
+  other runs on that model wait for the next invocation; everything else
+  goes on. HolmesGPT, which has no backoff of its own for a per-minute
+  limit, first waits 65 seconds and tries once more. On the free tiers the
+  benchmark is spread over several days: run the same command again each
+  day until it reports no runs left.
+- **Other provider failures** (a server error after the retries, or a
+  timeout while the provider kept failing) are saved, left out of the
+  accuracy counts and shown on their own. A later invocation tries such a
+  run again, up to three tries in all.
+- **Pacing.** Runs on one provider start at least 20 seconds apart (Gemini)
+  or 30 (Groq): Groq's free tier allows 8,000 tokens per minute per model.
 - **Balanced while partial.** The order is run 1 of every scenario and model
   first, then run 2, then run 3.
 - **No Docker.** StackDoctor's agent talks to StackDoctor's MCP server
