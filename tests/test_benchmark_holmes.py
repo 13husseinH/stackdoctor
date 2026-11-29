@@ -408,3 +408,27 @@ def test_the_saved_error_detail_skips_startup_noise(status: Path) -> None:
     assert detail.endswith("line 19 | IndexError: list index out of range")
     assert "line 6 |" in detail and "line 5 |" not in detail
     assert "Toolset" not in detail and "\u2502" not in detail
+
+
+def test_a_timeout_on_a_quota_is_deferred(status: Path) -> None:
+    class Quota(FakeHolmes):
+        def __call__(self, args: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            self.calls.append((list(args), kwargs))
+            raise subprocess.TimeoutExpired(
+                args, 1.0, output="litellm.RateLimitError: 429 RESOURCE_EXHAUSTED", stderr=None
+            )
+
+    with pytest.raises(holmes.HolmesRateLimited, match="RESOURCE_EXHAUSTED"):
+        run(Quota(), status)
+
+
+def test_a_plain_timeout_keeps_the_end_of_the_output(status: Path) -> None:
+    class Slow(FakeHolmes):
+        def __call__(self, args: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            self.calls.append((list(args), kwargs))
+            raise subprocess.TimeoutExpired(args, 1.0, output=None, stderr=b"still thinking")
+
+    fields = run(Slow(), status)
+
+    assert fields["stop_reason"] == "timeout"
+    assert fields["stop_detail"] == "HolmesGPT did not finish in time: still thinking"
