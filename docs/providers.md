@@ -27,6 +27,32 @@ everything sent to any provider. A key is never given on the command line.
 Gemini's key is read from `STACKDOCTOR_GEMINI_API_KEY` first, then from
 `GEMINI_API_KEY`, the name Google's tools use; both are removed and redacted.
 
+## Keeping keys in a `.env` file
+
+StackDoctor itself never reads a `.env` file; uv can load one into the
+environment of the command it runs. The repository has a template:
+
+```bash
+cp .env.example .env               # then fill in the keys you have
+uv run --env-file .env stackdoctor diagnose path/to/project
+uv run --env-file .env python -m stackdoctor.benchmark run
+```
+
+Or set `UV_ENV_FILE` once per device, to the file's absolute path, and every
+`uv run` loads it. A relative path is resolved against the current directory,
+and uv stops with an error if the file is missing there.
+
+- `.env` is gitignored; `.env.example` is committed and holds no values.
+- Empty values count as unset. A variable already set in the shell wins over
+  the file.
+- Keep this `.env` out of any Compose project folder (a folder you pass to
+  `scan`, `validate` or `diagnose`): Compose reads `.env` from the project
+  folder to fill in `${...}` variables, so the keys could end up in the
+  configuration StackDoctor collects. The repository root is not a Compose
+  project.
+- `OPENAI_BASE_URL` is ignored on purpose (see below); give the endpoint with
+  `--base-url`.
+
 ## Gemini
 
 ```bash

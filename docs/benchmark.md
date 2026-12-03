@@ -95,6 +95,12 @@ uv run python -m stackdoctor.benchmark run     # everything; run it again to res
 uv run python -m stackdoctor.benchmark report  # the report from the saved runs
 ```
 
+To keep the keys in a file instead of exporting them, copy `.env.example` to
+`.env` and run `uv run --env-file .env python -m stackdoctor.benchmark run`,
+or set `UV_ENV_FILE` (see
+[Keeping keys in a `.env` file](providers.md#keeping-keys-in-a-env-file)).
+HolmesGPT gets the key from these same variables.
+
 By default `run` runs every scenario with `validate` alone (once: it is
 deterministic), and with StackDoctor's agent and HolmesGPT on four models.
 M6 trims the runs to fit the free tiers' daily quotas: gemini-3.8-flash
