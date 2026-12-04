@@ -457,7 +457,7 @@ def test_unavailable_openai_compatible_provider_exits_6(monkeypatch: pytest.Monk
         ],
     )
 
-    assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE
+    assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE, result.stderr
     assert "Plain http is only allowed" in result.stderr
 
 
