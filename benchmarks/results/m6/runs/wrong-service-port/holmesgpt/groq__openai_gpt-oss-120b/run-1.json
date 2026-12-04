@@ -1,0 +1,43 @@
+{
+  "scenario": "wrong-service-port",
+  "group": "no_rule",
+  "agent": "holmesgpt",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 1,
+  "finished_at": "2026-12-04T18:41:01.459999Z",
+  "git_commit": "3066d7f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 46.844,
+  "input_tokens": 9756,
+  "output_tokens": 112,
+  "thinking_tokens": 134,
+  "estimated_cost_usd": 0.001611,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "no_problem_found",
+    "status_correct": false,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 1,
+    "root_cause_correct": false,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "The validation run reported **no findings** and zero warnings. All declared and inferred dependencies (web → api, api → db) resolve to reachable services via the Docker network, and the environment variables reference existing containers with correct schemes and ports.\n\n**Verdict:** no integration problems detected.\n\nVERDICT: no_problem_found",
+    "tool_calls": [
+      "validate_compose_project"
+    ]
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}
