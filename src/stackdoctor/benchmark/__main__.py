@@ -29,11 +29,13 @@ class Plan(BaseModel):
     runs: int = Field(ge=1)
     # Runs per scenario for particular models ("provider:model").
     runs_for: dict[str, int] = Field(default_factory=dict)
-
-    def notes(self, models: list[runner.ModelSpec]) -> list[str]:
-        return runner.trim_notes(self.agents, models, self.runs, self.runs_for)
-
     scenarios: tuple[str, ...] | None = None
+    # Models taken out of the plan, and why ("provider:model": reason).
+    dropped: dict[str, str] = Field(default_factory=dict)
+
+    def notes(self, models: list[runner.ModelSpec], out: Path) -> list[str]:
+        trim = runner.trim_notes(self.agents, models, self.runs, self.runs_for)
+        return [*trim, *report.dropped_notes(self.dropped, report.load_records(out))]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -54,6 +56,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 runs=args.runs,
                 runs_for={**runner.DEFAULT_RUNS_FOR, **dict(args.runs_for or [])},
                 scenarios=args.scenarios,
+                # A dropped model given with --models is run again, so not dropped.
+                dropped={
+                    model: reason
+                    for model, reason in runner.DROPPED_MODELS.items()
+                    if model not in args.models
+                },
             )
         else:
             plan = _saved_plan(out)
@@ -86,7 +94,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         elif left:
             print(f"Resume later with: {RESUME}")
-    report.write_report(out, scenarios, jobs, plan.notes(models))
+    report.write_report(out, scenarios, jobs, plan.notes(models, out))
     print(f"Report: {out / report.RESULTS_FILE}")
     return 1 if stopped else 0
 

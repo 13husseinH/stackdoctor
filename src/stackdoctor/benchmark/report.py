@@ -11,7 +11,7 @@ they are left out of every accuracy count and shown on their own.
 import json
 import statistics
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -70,6 +70,34 @@ def write_report(
     (out / RESULTS_FILE).write_text(text, encoding="utf-8")
     summary = json.dumps(summarize(records, jobs), indent=2)
     (out / SUMMARY_FILE).write_text(summary + "\n", encoding="utf-8")
+
+
+def dropped_notes(dropped: Mapping[str, str], records: Sequence[RunRecord]) -> list[str]:
+    """What the report says about each model taken out of the plan, from its saved runs.
+
+    Runs that a rate limit or quota stopped are never saved, so they are not
+    in these counts.
+    """
+    notes = []
+    for model, reason in dropped.items():
+        runs = [r for r in records if r.model == model]
+        note = f"**Dropped:** `{model}`, {reason}."
+        if runs:
+            failed = [r for r in runs if r.failed]
+            stops = ", ".join(
+                f"{k} {v}" for k, v in sorted(Counter(r.stop_reason for r in runs).items())
+            )
+            errors = sum(r.provider_errors for r in runs)
+            note += (
+                f" Its {len(runs)} saved {'run' if len(runs) == 1 else 'runs'}, not counted: "
+                f"{len(runs) - len(failed)} finished, {len(failed)} failed ({stops}), with "
+                f"{errors} provider {'error' if errors == 1 else 'errors'} in all. Runs a rate "
+                "limit or quota stopped are not saved, so they are not in these counts."
+            )
+        else:
+            note += " None of its runs were saved."
+        notes.append(note)
+    return notes
 
 
 def in_plan(records: Sequence[RunRecord], jobs: Sequence[Job]) -> list[RunRecord]:

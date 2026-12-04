@@ -855,7 +855,7 @@ def test_cli_uses_the_m6_trim_by_default_and_takes_runs_for(
     assert "Report:" in capsys.readouterr().out
 
 
-def test_the_m6_plan_has_209_runs() -> None:
+def test_the_m6_plan_has_190_runs() -> None:
     models = [ModelSpec.parse(m) for m in runner.DEFAULT_MODELS]
     jobs = runner.plan(
         load_scenarios(ROOT), runner.AGENTS, models, runner.DEFAULT_RUNS, runner.DEFAULT_RUNS_FOR
@@ -864,14 +864,76 @@ def test_the_m6_plan_has_209_runs() -> None:
     counts = {f"{c.agent}: {c.model}": c.runs for c in report.columns(jobs)}
     assert counts == {
         "baseline: None": 1,
-        "stackdoctor: gemini:gemini-3.8-flash": 1,
         "stackdoctor: gemini:gemini-3.5-flash-lite": 3,
         "stackdoctor: groq:openai/gpt-oss-120b": 3,
         "stackdoctor: groq:qwen/qwen3.8-27b": 1,
         "holmesgpt: gemini:gemini-3.5-flash-lite": 1,
         "holmesgpt: groq:openai/gpt-oss-120b": 1,
     }
-    assert len(jobs) == 209
+    assert len(jobs) == 190
+    # Dropped models are not in the plan at all, for any agent.
+    assert not set(runner.DROPPED_MODELS) & set(runner.DEFAULT_MODELS)
+    assert not any(
+        model in key for key in runner.DEFAULT_RUNS_FOR for model in runner.DROPPED_MODELS
+    )
+
+
+def _one_run(out: Path) -> RunRecord:
+    benchmark(out, FakeAgentProvider(), [Job(SCENARIOS[0], "stackdoctor", MODEL, 1)])
+    [record] = report.load_records(out)
+    return record
+
+
+def test_a_dropped_model_is_explained_with_its_saved_runs(tmp_path: Path) -> None:
+    answered = _one_run(tmp_path)
+    saved = [
+        answered.model_copy(update={"stop_reason": "timeout", "provider_errors": 3}),
+        answered.model_copy(update={"stop_reason": "timeout", "provider_errors": 3}),
+        answered.model_copy(update={"stop_reason": "provider_error", "provider_errors": 4}),
+        answered,
+        answered.model_copy(update={"model": "groq:kept"}),
+    ]
+
+    notes = report.dropped_notes({str(MODEL): "too often unavailable", "groq:other": "gone"}, saved)
+
+    assert notes == [
+        f"**Dropped:** `{MODEL}`, too often unavailable. Its 4 saved runs, not counted: "
+        "1 finished, 3 failed (provider_error 1, submitted 1, timeout 2), with 10 provider "
+        "errors in all. Runs a rate limit or quota stopped are not saved, so they are not in "
+        "these counts.",
+        "**Dropped:** `groq:other`, gone. None of its runs were saved.",
+    ]
+
+
+def test_one_saved_run_and_one_error_are_singular(tmp_path: Path) -> None:
+    record = _one_run(tmp_path).model_copy(update={"provider_errors": 1})
+
+    [note] = report.dropped_notes({str(MODEL): "gone"}, [record])
+
+    assert "Its 1 saved run, not counted: 1 finished, 0 failed (submitted 1)" in note
+    assert "with 1 provider error in all" in note
+
+
+def test_cli_drops_the_m6_dropped_models_unless_asked_for(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = ["--out", str(tmp_path), "--scenarios-dir", str(ROOT), "--scenarios", "basic"]
+    [dropped] = runner.DROPPED_MODELS
+
+    assert cli.main(["run", "--agents", "baseline", *args]) == 0
+    plan = json.loads((tmp_path / runner.PLAN_FILE).read_text(encoding="utf-8"))
+    assert plan["dropped"] == dict(runner.DROPPED_MODELS)
+    assert dropped not in plan["models"]
+    text = (tmp_path / report.RESULTS_FILE).read_text(encoding="utf-8")
+    assert f"**Dropped:** `{dropped}`, {runner.DROPPED_MODELS[dropped]}." in text
+
+    assert cli.main(["run", "--agents", "baseline", "--models", dropped, *args]) == 0
+    plan = json.loads((tmp_path / runner.PLAN_FILE).read_text(encoding="utf-8"))
+    assert plan["dropped"] == {}
+    # `report` uses the saved plan, so it keeps what `run` decided.
+    assert cli.main(["report", *args[:4]]) == 0
+    assert "**Dropped:**" not in (tmp_path / report.RESULTS_FILE).read_text(encoding="utf-8")
+    capsys.readouterr()
 
 
 @pytest.mark.parametrize("value", ["groq:m", "=2", "groq:m=-1", "nomodel=2", "groq:m=x"])

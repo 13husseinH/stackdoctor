@@ -71,28 +71,29 @@ AGENTS: tuple[Agent, ...] = ("baseline", "stackdoctor", "holmesgpt")
 # The project name every agent sees (see the module docstring).
 NEUTRAL_PROJECT = "compose-project"
 DEFAULT_MODELS = (
-    "gemini:gemini-3.8-flash",
     "gemini:gemini-3.5-flash-lite",
     "groq:openai/gpt-oss-120b",
     "groq:qwen/qwen3.8-27b",
 )
+# Models taken out of the M6 plan, and why. Their saved runs stay on disk, and
+# the report says how they ended (report.dropped_notes).
+DROPPED_MODELS: Mapping[str, str] = {
+    "gemini:gemini-3.8-flash": "too often unavailable on the free tier to benchmark",
+}
 DEFAULT_RUNS = 3
 # Runs per scenario where M6 runs fewer than DEFAULT_RUNS, to fit the free
-# tiers' daily quotas (gemini-3.8-flash: 20 requests a day; Groq: 200,000
-# tokens a day per model). A key is "provider:model" (every agent) or
-# "agent:provider:model" (one agent, which wins); 0 means not run at all.
-# The report shows the runs per scenario of every column and lists the trim.
+# tiers' daily quotas (Groq: 200,000 tokens a day per model). A key is
+# "provider:model" (every agent) or "agent:provider:model" (one agent, which
+# wins); 0 means not run at all. The report shows the runs per scenario of
+# every column and lists the trim.
 DEFAULT_RUNS_FOR: Mapping[str, int] = {
-    "gemini:gemini-3.8-flash": 1,
     "groq:qwen/qwen3.8-27b": 1,
     "holmesgpt:groq:openai/gpt-oss-120b": 1,
     "holmesgpt:gemini:gemini-3.5-flash-lite": 1,
-    "holmesgpt:gemini:gemini-3.8-flash": 0,
     "holmesgpt:groq:qwen/qwen3.8-27b": 0,
 }
 TRIM_REASON = (
-    "to fit the free tiers' daily quotas (gemini-3.8-flash allows 20 requests a day, "
-    "Groq 200,000 tokens a day per model)"
+    "to fit the free tiers' daily quotas (Groq, for one, allows 200,000 tokens a day per model)"
 )
 DEFAULT_OUT = Path("benchmarks") / "results" / "m6"
 RUNS_DIR = "runs"

@@ -441,24 +441,19 @@ def test_groq_has_longer_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_unavailable_openai_compatible_provider_exits_6(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Discovery is replaced (CI must not need Docker: a real `docker compose
+    # config` on a cold Windows runner can take longer than its timeout), but
+    # the provider is the real one, whose check this test is about.
+    setup = Setup(monkeypatch, ScriptedProvider([]))
     monkeypatch.setattr(providers, "create_provider", REAL_CREATE_PROVIDER)
 
-    result = runner.invoke(
-        cli.app,
-        [
-            "diagnose",
-            str(UNKNOWN_HOST),
-            "--provider",
-            "openai-compatible",
-            "--model",
-            "m",
-            "--base-url",
-            "http://example.com/v1",
-        ],
+    result = setup.invoke(
+        "--provider", "openai-compatible", "--model", "m", "--base-url", "http://example.com/v1"
     )
 
-    assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE
+    assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE, result.stderr
     assert "Plain http is only allowed" in result.stderr
+    assert setup.discovered_files == [[]]
 
 
 @pytest.mark.parametrize(
