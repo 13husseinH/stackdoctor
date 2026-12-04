@@ -1,0 +1,45 @@
+{
+  "scenario": "wrong-backing-service",
+  "group": "no_rule",
+  "agent": "holmesgpt",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-11-29T05:55:05.504379Z",
+  "git_commit": "0f68e02",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 34.719,
+  "input_tokens": 11491,
+  "output_tokens": 196,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.003937,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "redis-host"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "Root cause: The `worker` service has its `REDIS_URL` environment variable pointing to the `queue` service (RabbitMQ) on port `6379` instead of pointing to the `cache` service (Redis) which runs on port `6379`.\n\n**Evidence:**\n- Evidence item `config` (`/services/worker/environment/REDIS_URL`): `\"redis://queue:6379/0\"`\n\n**Fix:**\nUpdate `worker`'s `REDIS_URL` environment variable to point to the `cache` service instead of `queue`:\n```yaml\nREDIS_URL: redis://cache:6379/0\n```\n\nVERDICT: problem_found",
+    "tool_calls": [
+      "validate_compose_project",
+      "discover_compose_project"
+    ]
+  },
+  "provider_errors": 0,
+  "attempts": 1
+}

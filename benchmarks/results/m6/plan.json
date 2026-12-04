@@ -1,0 +1,23 @@
+{
+  "agents": [
+    "baseline",
+    "stackdoctor",
+    "holmesgpt"
+  ],
+  "models": [
+    "gemini:gemini-3.5-flash-lite",
+    "groq:openai/gpt-oss-120b",
+    "groq:qwen/qwen3.8-27b"
+  ],
+  "runs": 3,
+  "runs_for": {
+    "groq:qwen/qwen3.8-27b": 1,
+    "holmesgpt:groq:openai/gpt-oss-120b": 1,
+    "holmesgpt:gemini:gemini-3.5-flash-lite": 1,
+    "holmesgpt:groq:qwen/qwen3.8-27b": 0
+  },
+  "scenarios": null,
+  "dropped": {
+    "gemini:gemini-3.8-flash": "too often unavailable on the free tier to benchmark"
+  }
+}

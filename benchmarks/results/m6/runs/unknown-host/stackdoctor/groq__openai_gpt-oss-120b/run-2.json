@@ -1,0 +1,218 @@
+{
+  "scenario": "unknown-host",
+  "group": "rule",
+  "agent": "stackdoctor",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 2,
+  "finished_at": "2026-12-04T07:04:12.124905Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 2.828,
+  "input_tokens": 4598,
+  "output_tokens": 839,
+  "thinking_tokens": 10,
+  "estimated_cost_usd": 0.0011990999999999998,
+  "tool_calls": 1,
+  "model_calls": 3,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "unknown-host"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 4,
+    "citations_on_key": 3,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "Typo in DATABASE_URL hostname: \"postgress\" instead of the correct service name \"postgres\", leading to DNS resolution failure for the database.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "environment",
+            "DATABASE_URL"
+          ],
+          "excerpt": "postgres://app:[REDACTED]@postgress:5432/app"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "Unknown host \"postgress\" in DATABASE_URL",
+        "explanation": "The api service's DATABASE_URL points to host \"postgress\", which does not correspond to any service, network alias, or container name in the compose project. This prevents the api container from resolving the database host.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "DATABASE_URL"
+            ],
+            "excerpt": "postgres://app:[REDACTED]@postgress:5432/app"
+          }
+        ]
+      },
+      {
+        "title": "Dependency declared but host mismatch",
+        "explanation": "The api service declares a depends_on relationship to the postgres service, confirming the intended database, yet the connection string uses the misspelled hostname, causing a runtime failure.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "depends_on",
+              "postgres"
+            ],
+            "excerpt": "{\"condition\": \"service_started\", \"required\": true, \"service\": \"postgres\"}"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "DATABASE_URL"
+            ],
+            "excerpt": "postgres://app:[REDACTED]@postgress:5432/app"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Correct the hostname in the DATABASE_URL for the api service to use \"postgres\" (e.g., DATABASE_URL=postgres://app:[REDACTED]@postgres:5432/app) and redeploy the stack.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "postgres": {
+                  "service": "postgres",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@postgress:5432/app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "postgres": {
+              "name": "postgres",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 3,
+      "retries": 0,
+      "repairs": 1,
+      "duration_seconds": 2.828,
+      "input_tokens": 4598,
+      "output_tokens": 839,
+      "thinking_tokens": 10,
+      "estimated_cost_usd": 0.0011990999999999998,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 3,
+          "retries": 0,
+          "input_tokens": 4598,
+          "output_tokens": 839,
+          "thinking_tokens": 10,
+          "estimated_cost_usd": 0.0011990999999999998,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

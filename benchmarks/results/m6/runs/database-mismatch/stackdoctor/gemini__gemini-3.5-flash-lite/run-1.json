@@ -1,0 +1,212 @@
+{
+  "scenario": "database-mismatch",
+  "group": "rule",
+  "agent": "stackdoctor",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-12-04T06:48:04.654495Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "thinking_level": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 8.5,
+  "input_tokens": 3175,
+  "output_tokens": 301,
+  "thinking_tokens": 97,
+  "estimated_cost_usd": 0.0019475,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "database-name"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 4,
+    "citations_on_key": 4,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "The api service attempts to connect to a database named 'orders', whereas the db service only provisions a database named 'app'.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "environment",
+            "DATABASE_URL"
+          ],
+          "excerpt": "postgres://app:[REDACTED]@db:5432/orders"
+        },
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "db",
+            "environment",
+            "POSTGRES_DB"
+          ],
+          "excerpt": "app"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "Database name mismatch between api and db",
+        "explanation": "The api service connects to the database name 'orders', but the db service is configured via POSTGRES_DB to create the database 'app'.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "DATABASE_URL"
+            ],
+            "excerpt": "postgres://app:[REDACTED]@db:5432/orders"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "db",
+              "environment",
+              "POSTGRES_DB"
+            ],
+            "excerpt": "app"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Update the DATABASE_URL environment variable in the api service to connect to the 'app' database, or update the POSTGRES_DB environment variable in the db service to 'orders'.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/orders"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_DB": "app",
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "settings": {
+        "thinking_level": "low"
+      },
+      "live": false,
+      "tool_calls": 2,
+      "model_calls": 2,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 8.5,
+      "input_tokens": 3175,
+      "output_tokens": 301,
+      "thinking_tokens": 97,
+      "estimated_cost_usd": 0.0019475,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "settings": {
+            "thinking_level": "low"
+          },
+          "model_calls": 2,
+          "retries": 0,
+          "input_tokens": 3175,
+          "output_tokens": 301,
+          "thinking_tokens": 97,
+          "estimated_cost_usd": 0.0019475,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

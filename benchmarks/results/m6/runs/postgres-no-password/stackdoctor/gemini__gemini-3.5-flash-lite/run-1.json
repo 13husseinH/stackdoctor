@@ -1,0 +1,189 @@
+{
+  "scenario": "postgres-no-password",
+  "group": "rule",
+  "agent": "stackdoctor",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-12-04T06:50:17.964532Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "thinking_level": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 6.828,
+  "input_tokens": 3097,
+  "output_tokens": 246,
+  "thinking_tokens": 192,
+  "estimated_cost_usd": 0.0020241,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "no-password"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 2,
+    "citations_on_key": 2,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "The db service has an empty POSTGRES_PASSWORD environment variable, causing the Postgres container to refuse initialization and exit when starting with a fresh data directory.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "db",
+            "environment",
+            "POSTGRES_PASSWORD"
+          ],
+          "excerpt": "\"\""
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "Empty Postgres Superuser Password",
+        "explanation": "The POSTGRES_PASSWORD environment variable for the db service is empty. The official postgres Docker image requires a superuser password to initialize a new database and will refuse to start if it is not provided.",
+        "service": "db",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "db",
+              "environment",
+              "POSTGRES_PASSWORD"
+            ],
+            "excerpt": "\"\""
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Set a non-empty POSTGRES_PASSWORD environment variable for the db service, or use POSTGRES_PASSWORD_FILE.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_PASSWORD": "",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "settings": {
+        "thinking_level": "low"
+      },
+      "live": false,
+      "tool_calls": 2,
+      "model_calls": 2,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 6.828,
+      "input_tokens": 3097,
+      "output_tokens": 246,
+      "thinking_tokens": 192,
+      "estimated_cost_usd": 0.0020241,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "settings": {
+            "thinking_level": "low"
+          },
+          "model_calls": 2,
+          "retries": 0,
+          "input_tokens": 3097,
+          "output_tokens": 246,
+          "thinking_tokens": 192,
+          "estimated_cost_usd": 0.0020241,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

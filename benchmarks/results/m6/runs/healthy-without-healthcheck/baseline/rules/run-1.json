@@ -1,0 +1,170 @@
+{
+  "scenario": "healthy-without-healthcheck",
+  "group": "rule",
+  "agent": "baseline",
+  "model": null,
+  "run": 1,
+  "finished_at": "2026-11-29T04:50:04.503631Z",
+  "git_commit": "6c3a79a",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {},
+  "stop_reason": "completed",
+  "stop_detail": null,
+  "duration_seconds": 0.0,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.0,
+  "tool_calls": null,
+  "model_calls": null,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "no-healthcheck"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": null,
+    "citations": 2,
+    "citations_on_key": 2,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "stackdoctor-fault-healthy-without-healthcheck",
+    "dependencies": [
+      {
+        "source": "api",
+        "target": "db",
+        "kind": "declared",
+        "via": "depends_on",
+        "condition": "service_healthy",
+        "variable": null,
+        "scheme": null,
+        "port": null
+      },
+      {
+        "source": "api",
+        "target": "db",
+        "kind": "inferred",
+        "via": "environment",
+        "condition": null,
+        "variable": "DATABASE_URL",
+        "scheme": "postgres",
+        "port": 5432
+      }
+    ],
+    "findings": [
+      {
+        "rule_id": "SD105",
+        "severity": "warning",
+        "title": "db has no healthcheck",
+        "message": "api waits for db to become healthy, but db has no healthcheck in the Compose file. Unless its image defines one, api will not start.",
+        "service": "api",
+        "hint": "Add a healthcheck to db, or use condition: service_started.",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "depends_on",
+              "db",
+              "condition"
+            ],
+            "excerpt": "service_healthy"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "db",
+              "healthcheck"
+            ],
+            "excerpt": "(none)"
+          }
+        ]
+      }
+    ],
+    "error_count": 0,
+    "warning_count": 1,
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "stackdoctor-fault-healthy-without-healthcheck",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_healthy",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "stackdoctor-fault-healthy-without-healthcheck_default"
+            }
+          }
+        }
+      }
+    ],
+    "live": null
+  }
+}

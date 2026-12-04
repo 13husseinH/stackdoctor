@@ -1,0 +1,194 @@
+{
+  "scenario": "self-localhost",
+  "group": "decoy",
+  "agent": "stackdoctor",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 2,
+  "finished_at": "2026-12-04T07:02:11.295311Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 2.031,
+  "input_tokens": 2639,
+  "output_tokens": 664,
+  "thinking_tokens": 7,
+  "estimated_cost_usd": 0.0007984499999999999,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": false,
+    "false_alarm": true,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": 2,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "`api` service's HEALTH_URL points to localhost, which resolves to the container itself rather than the intended service, causing integration failures.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "environment",
+            "HEALTH_URL"
+          ],
+          "excerpt": "http://localhost:3000/health"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "`api` connects to localhost",
+        "explanation": "The HEALTH_URL environment variable uses http://localhost:3000/health, which inside the container points to the container itself instead of the external API service, breaking health checks and inter‑service calls.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "HEALTH_URL"
+            ],
+            "excerpt": "http://localhost:3000/health"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Update the HEALTH_URL value to use the service name (e.g., http://api:3000/health) instead of localhost, then redeploy the compose stack.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app",
+                "HEALTH_URL": "http://localhost:3000/health",
+                "PORT": "3000"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [
+                "3000"
+              ],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_DB": "app",
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 2,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 2.031,
+      "input_tokens": 2639,
+      "output_tokens": 664,
+      "thinking_tokens": 7,
+      "estimated_cost_usd": 0.0007984499999999999,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 2,
+          "retries": 0,
+          "input_tokens": 2639,
+          "output_tokens": 664,
+          "thinking_tokens": 7,
+          "estimated_cost_usd": 0.0007984499999999999,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

@@ -1,0 +1,230 @@
+{
+  "scenario": "wrong-backing-service",
+  "group": "no_rule",
+  "agent": "baseline",
+  "model": null,
+  "run": 1,
+  "finished_at": "2026-11-29T05:54:10.775902Z",
+  "git_commit": "0f68e02",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {},
+  "stop_reason": "completed",
+  "stop_detail": null,
+  "duration_seconds": 0.0,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.0,
+  "tool_calls": null,
+  "model_calls": null,
+  "score": {
+    "verdict": "no_problem_found",
+    "status_correct": false,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 1,
+    "root_cause_correct": null,
+    "citations": 0,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "stackdoctor-bench-wrong-backing-service",
+    "dependencies": [
+      {
+        "source": "worker",
+        "target": "cache",
+        "kind": "declared",
+        "via": "depends_on",
+        "condition": "service_started",
+        "variable": null,
+        "scheme": null,
+        "port": null
+      },
+      {
+        "source": "worker",
+        "target": "db",
+        "kind": "declared",
+        "via": "depends_on",
+        "condition": "service_started",
+        "variable": null,
+        "scheme": null,
+        "port": null
+      },
+      {
+        "source": "worker",
+        "target": "db",
+        "kind": "inferred",
+        "via": "environment",
+        "condition": null,
+        "variable": "DATABASE_URL",
+        "scheme": "postgres",
+        "port": 5432
+      },
+      {
+        "source": "worker",
+        "target": "queue",
+        "kind": "declared",
+        "via": "depends_on",
+        "condition": "service_started",
+        "variable": null,
+        "scheme": null,
+        "port": null
+      },
+      {
+        "source": "worker",
+        "target": "queue",
+        "kind": "inferred",
+        "via": "environment",
+        "condition": null,
+        "variable": "AMQP_URL",
+        "scheme": "amqp",
+        "port": 5672
+      },
+      {
+        "source": "worker",
+        "target": "queue",
+        "kind": "inferred",
+        "via": "environment",
+        "condition": null,
+        "variable": "REDIS_URL",
+        "scheme": "redis",
+        "port": 6379
+      }
+    ],
+    "findings": [],
+    "error_count": 0,
+    "warning_count": 0,
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "stackdoctor-bench-wrong-backing-service",
+          "services": {
+            "cache": {
+              "name": "cache",
+              "image": "redis:7-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {},
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_DB": "app",
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            },
+            "queue": {
+              "name": "queue",
+              "image": "rabbitmq:4-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {},
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            },
+            "worker": {
+              "name": "worker",
+              "image": "example/worker:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "cache": {
+                  "service": "cache",
+                  "condition": "service_started",
+                  "required": true
+                },
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                },
+                "queue": {
+                  "service": "queue",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "AMQP_URL": "amqp://queue:5672",
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app",
+                "REDIS_URL": "redis://queue:6379/0"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "stackdoctor-bench-wrong-backing-service_default"
+            }
+          }
+        }
+      }
+    ],
+    "live": null
+  },
+  "provider_errors": 0,
+  "attempts": 1
+}

@@ -1,0 +1,83 @@
+{
+  "scenario": "published-port-remapped",
+  "group": "decoy",
+  "agent": "stackdoctor",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 3,
+  "finished_at": "2026-12-04T07:09:46.474775Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "thinking_level": "low"
+  },
+  "stop_reason": "invalid_output",
+  "stop_detail": "arguments: Value error, status no_problem_found must not have a root_cause or findings",
+  "duration_seconds": 4.453,
+  "input_tokens": 5370,
+  "output_tokens": 174,
+  "thinking_tokens": 399,
+  "estimated_cost_usd": 0.0030435,
+  "tool_calls": 2,
+  "model_calls": 3,
+  "score": {
+    "verdict": "none",
+    "status_correct": false,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": 0,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "incomplete",
+    "root_cause": null,
+    "findings": [],
+    "unsupported": [],
+    "suggested_fix": null,
+    "evidence": [],
+    "run": {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "settings": {
+        "thinking_level": "low"
+      },
+      "live": false,
+      "tool_calls": 2,
+      "model_calls": 3,
+      "retries": 0,
+      "repairs": 1,
+      "duration_seconds": 4.453,
+      "input_tokens": 5370,
+      "output_tokens": 174,
+      "thinking_tokens": 399,
+      "estimated_cost_usd": 0.0030435,
+      "stop_reason": "invalid_output",
+      "stop_detail": "arguments: Value error, status no_problem_found must not have a root_cause or findings",
+      "attempts": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "settings": {
+            "thinking_level": "low"
+          },
+          "model_calls": 3,
+          "retries": 0,
+          "input_tokens": 5370,
+          "output_tokens": 174,
+          "thinking_tokens": 399,
+          "estimated_cost_usd": 0.0030435,
+          "stop_reason": "invalid_output",
+          "stop_detail": "arguments: Value error, status no_problem_found must not have a root_cause or findings"
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

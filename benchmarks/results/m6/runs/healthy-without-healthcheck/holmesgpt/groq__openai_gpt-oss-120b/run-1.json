@@ -1,0 +1,44 @@
+{
+  "scenario": "healthy-without-healthcheck",
+  "group": "rule",
+  "agent": "holmesgpt",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 1,
+  "finished_at": "2026-11-29T17:36:45.524873Z",
+  "git_commit": "0f68e02",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 32.0,
+  "input_tokens": 9643,
+  "output_tokens": 352,
+  "thinking_tokens": 261,
+  "estimated_cost_usd": 0.001814,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "no-healthcheck"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "**Root cause**  \nThe `api` service is configured with `depends_on: db` → `condition: service_healthy`, but the `db` service has no `healthcheck` defined. Without a healthcheck, Docker Compose cannot evaluate `service_healthy`, so `api` will wait indefinitely and never start.\n\n**Evidence**  \n- Evidence item **id = `config`**, path **`[\"services\",\"api\",\"depends_on\",\"db\",\"condition\"]`** – shows `api` waiting for `service_healthy`.  \n- Evidence item **id = `config`**, path **`[\"services\",\"db\",\"healthcheck\"]`** – shows the `db` service’s healthcheck is absent (`(none)`).\n\n**Fix**  \nAdd a healthcheck to the `db` service (e.g., using `pg_isready`), or change the dependency condition to `service_started` if a healthcheck is not needed.\n\n```\nservices:\n  db:\n    image: postgres:17-alpine\n    healthcheck:\n      test: [\"CMD\", \"pg_isready\", \"-U\", \"app\"]\n      interval: 10s\n      timeout: 5s\n      retries: 5\n```\n\n*or*  \n\n```\nservices:\n  api:\n    depends_on:\n      db:\n        condition: service_started\n```\n\nThese changes will allow `api` to start as soon as the database container is up.\n\nVERDICT: problem_found",
+    "tool_calls": [
+      "validate_compose_project"
+    ]
+  },
+  "provider_errors": 0,
+  "attempts": 1
+}

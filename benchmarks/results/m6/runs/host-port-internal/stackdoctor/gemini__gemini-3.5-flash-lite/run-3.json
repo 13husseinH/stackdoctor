@@ -1,0 +1,212 @@
+{
+  "scenario": "host-port-internal",
+  "group": "rule",
+  "agent": "stackdoctor",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 3,
+  "finished_at": "2026-12-04T07:07:48.538552Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "thinking_level": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 6.547,
+  "input_tokens": 2809,
+  "output_tokens": 318,
+  "thinking_tokens": 101,
+  "estimated_cost_usd": 0.0018901999999999999,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "host-port"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 4,
+    "citations_on_key": 4,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "The api service's DATABASE_URL environment variable uses port 5433, which is the host-published port for the db service instead of the internal container port 5432.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "environment",
+            "DATABASE_URL"
+          ],
+          "excerpt": "postgres://app:[REDACTED]@db:5433/app"
+        },
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "db",
+            "ports",
+            0
+          ],
+          "excerpt": "{\"host_ip\": null, \"protocol\": \"tcp\", \"published\": \"5433\", \"target\": 5432}"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "Incorrect database port in DATABASE_URL",
+        "explanation": "The API service connects to db:5433, but 5433 is the port published on the host machine. Within the Docker network, other containers must connect to the database container's internal port, which is 5432.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "DATABASE_URL"
+            ],
+            "excerpt": "postgres://app:[REDACTED]@db:5433/app"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "db",
+              "ports",
+              0
+            ],
+            "excerpt": "{\"host_ip\": null, \"protocol\": \"tcp\", \"published\": \"5433\", \"target\": 5432}"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Update the DATABASE_URL environment variable in the api service to use port 5432 instead of 5433 (e.g., postgres://app:[REDACTED]@db:5432/app).",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5433/app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 5432,
+                  "published": "5433",
+                  "protocol": "tcp",
+                  "host_ip": null
+                }
+              ],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "settings": {
+        "thinking_level": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 2,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 6.547,
+      "input_tokens": 2809,
+      "output_tokens": 318,
+      "thinking_tokens": 101,
+      "estimated_cost_usd": 0.0018901999999999999,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "settings": {
+            "thinking_level": "low"
+          },
+          "model_calls": 2,
+          "retries": 0,
+          "input_tokens": 2809,
+          "output_tokens": 318,
+          "thinking_tokens": 101,
+          "estimated_cost_usd": 0.0018901999999999999,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

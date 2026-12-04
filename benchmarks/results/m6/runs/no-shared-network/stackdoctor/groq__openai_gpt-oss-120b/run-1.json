@@ -1,0 +1,217 @@
+{
+  "scenario": "no-shared-network",
+  "group": "rule",
+  "agent": "stackdoctor",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 1,
+  "finished_at": "2026-12-04T06:50:11.120728Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 2.062,
+  "input_tokens": 2628,
+  "output_tokens": 670,
+  "thinking_tokens": 7,
+  "estimated_cost_usd": 0.0008003999999999999,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "no-network"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 5,
+    "citations_on_key": 5,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "Services are on different Docker networks, preventing `api` from resolving the hostname `db`.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "networks"
+          ],
+          "excerpt": "frontend"
+        },
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "db",
+            "networks"
+          ],
+          "excerpt": "backend"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "api cannot reach db",
+        "explanation": "The `api` service uses a DATABASE_URL that points to host name `db`, but `api` is attached only to the `frontend` network while `db` is attached only to the `backend` network, so they share no common network and the hostname cannot be resolved.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "DATABASE_URL"
+            ],
+            "excerpt": "postgres://app:[REDACTED]@db:5432/app"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "networks"
+            ],
+            "excerpt": "frontend"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "db",
+              "networks"
+            ],
+            "excerpt": "backend"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Attach both services to a shared network (e.g., add the `backend` network to `api` or the `frontend` network to `db`, or create a new common network and list it under both services) so that the hostname `db` can be resolved.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "frontend"
+              ],
+              "depends_on": {},
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "backend"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "backend": {
+              "name": "backend",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_backend"
+            },
+            "frontend": {
+              "name": "frontend",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_frontend"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 2,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 2.062,
+      "input_tokens": 2628,
+      "output_tokens": 670,
+      "thinking_tokens": 7,
+      "estimated_cost_usd": 0.0008003999999999999,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 2,
+          "retries": 0,
+          "input_tokens": 2628,
+          "output_tokens": 670,
+          "thinking_tokens": 7,
+          "estimated_cost_usd": 0.0008003999999999999,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

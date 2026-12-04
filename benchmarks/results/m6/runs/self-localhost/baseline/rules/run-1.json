@@ -1,0 +1,163 @@
+{
+  "scenario": "self-localhost",
+  "group": "decoy",
+  "agent": "baseline",
+  "model": null,
+  "run": 1,
+  "finished_at": "2026-11-29T04:54:07.235265Z",
+  "git_commit": "6c3a79a",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {},
+  "stop_reason": "completed",
+  "stop_detail": null,
+  "duration_seconds": 0.0,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.0,
+  "tool_calls": null,
+  "model_calls": null,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": false,
+    "false_alarm": true,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": 1,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "stackdoctor-bench-self-localhost",
+    "dependencies": [
+      {
+        "source": "api",
+        "target": "db",
+        "kind": "declared",
+        "via": "depends_on",
+        "condition": "service_started",
+        "variable": null,
+        "scheme": null,
+        "port": null
+      },
+      {
+        "source": "api",
+        "target": "db",
+        "kind": "inferred",
+        "via": "environment",
+        "condition": null,
+        "variable": "DATABASE_URL",
+        "scheme": "postgres",
+        "port": 5432
+      }
+    ],
+    "findings": [
+      {
+        "rule_id": "SD104",
+        "severity": "warning",
+        "title": "api connects to localhost",
+        "message": "HEALTH_URL points at localhost. Inside the api container that is api itself, not another service.",
+        "service": "api",
+        "hint": "Use the target service's name instead of localhost.",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "HEALTH_URL"
+            ],
+            "excerpt": "http://localhost:3000/health"
+          }
+        ]
+      }
+    ],
+    "error_count": 0,
+    "warning_count": 1,
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "stackdoctor-bench-self-localhost",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app",
+                "HEALTH_URL": "http://localhost:3000/health",
+                "PORT": "3000"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [
+                "3000"
+              ],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_DB": "app",
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "stackdoctor-bench-self-localhost_default"
+            }
+          }
+        }
+      }
+    ],
+    "live": null
+  }
+}

@@ -1,0 +1,212 @@
+{
+  "scenario": "host-port-internal",
+  "group": "rule",
+  "agent": "stackdoctor",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 2,
+  "finished_at": "2026-12-04T06:58:41.654802Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 2.454,
+  "input_tokens": 2636,
+  "output_tokens": 841,
+  "thinking_tokens": 7,
+  "estimated_cost_usd": 0.0009042,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "host-port"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 4,
+    "citations_on_key": 4,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "api's DATABASE_URL points to the host‑published port (5433) instead of the db container's internal port (5432), preventing inter‑service connectivity.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "environment",
+            "DATABASE_URL"
+          ],
+          "excerpt": "postgres://app:[REDACTED]@db:5433/app"
+        },
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "db",
+            "ports",
+            0
+          ],
+          "excerpt": "{\"host_ip\": null, \"protocol\": \"tcp\", \"published\": \"5433\", \"target\": 5432}"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "db:5433 is a host port",
+        "explanation": "The api service's DATABASE_URL uses port 5433, which is the host‑published port for the db service. Within the Docker network the db container listens on its internal port 5432, so other containers should connect to db:5432. Using db:5433 causes connection failures.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "DATABASE_URL"
+            ],
+            "excerpt": "postgres://app:[REDACTED]@db:5433/app"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "db",
+              "ports",
+              0
+            ],
+            "excerpt": "{\"host_ip\": null, \"protocol\": \"tcp\", \"published\": \"5433\", \"target\": 5432}"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Change the DATABASE_URL in the api service to use db:5432 (the container port), e.g., DATABASE_URL=postgres://app:[REDACTED]@db:5432/app.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5433/app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 5432,
+                  "published": "5433",
+                  "protocol": "tcp",
+                  "host_ip": null
+                }
+              ],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 2,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 2.454,
+      "input_tokens": 2636,
+      "output_tokens": 841,
+      "thinking_tokens": 7,
+      "estimated_cost_usd": 0.0009042,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 2,
+          "retries": 0,
+          "input_tokens": 2636,
+          "output_tokens": 841,
+          "thinking_tokens": 7,
+          "estimated_cost_usd": 0.0009042,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

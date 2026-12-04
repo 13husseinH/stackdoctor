@@ -1,0 +1,263 @@
+{
+  "scenario": "basic",
+  "group": "healthy",
+  "agent": "stackdoctor",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 2,
+  "finished_at": "2026-12-04T06:56:00.438059Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "thinking_level": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 18.735,
+  "input_tokens": 5499,
+  "output_tokens": 345,
+  "thinking_tokens": 820,
+  "estimated_cost_usd": 0.0045622,
+  "tool_calls": 2,
+  "model_calls": 3,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": false,
+    "false_alarm": true,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": 3,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "The db service healthcheck configuration is missing the required test command, preventing the service from ever becoming healthy and blocking the api service from starting due to its service_healthy dependency condition.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "db",
+            "healthcheck"
+          ],
+          "excerpt": "{\"interval\": \"5s\", \"retries\": 5, \"timeout\": \"3s\"}"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "Missing healthcheck test command",
+        "explanation": "The db service defines healthcheck timing options (interval, timeout, retries) but does not specify a test command. As a result, the database container will not run health checks and can never reach a healthy state.",
+        "service": "db",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "db",
+              "healthcheck"
+            ],
+            "excerpt": "{\"interval\": \"5s\", \"retries\": 5, \"timeout\": \"3s\"}"
+          }
+        ]
+      },
+      {
+        "title": "API service depends on database health without a valid healthcheck",
+        "explanation": "The api service depends on the db service with condition service_healthy. Because db lacks a healthcheck test command, it will never report as healthy, causing api to hang indefinitely on startup.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "depends_on",
+              "db",
+              "condition"
+            ],
+            "excerpt": "service_healthy"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Add a test command to the db service healthcheck, for example: `test: [\"CMD-SHELL\", \"pg_isready -U app\"]`.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 8000,
+                  "published": "8000",
+                  "protocol": "tcp",
+                  "host_ip": "127.0.0.1"
+                }
+              ],
+              "networks": [
+                "backend",
+                "frontend"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_healthy",
+                  "required": true
+                }
+              },
+              "environment": {
+                "API_TOKEN": "[REDACTED]",
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app",
+                "Db_Password": "[REDACTED]",
+                "LOG_LEVEL": "info",
+                "STRIPE_KEY": "[REDACTED]"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "API_TOKEN": "secret-1",
+                "DATABASE_URL": "secret-2",
+                "Db_Password": "secret-3",
+                "STRIPE_KEY": "secret-4"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "backend"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_DB": "app",
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": {
+                "interval": "5s",
+                "timeout": "3s",
+                "retries": 5
+              },
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-2"
+              }
+            },
+            "web": {
+              "name": "web",
+              "image": "nginx:1.27-alpine",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 80,
+                  "published": "8080",
+                  "protocol": "tcp",
+                  "host_ip": null
+                }
+              ],
+              "networks": [
+                "frontend"
+              ],
+              "depends_on": {
+                "api": {
+                  "service": "api",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {},
+              "restart": "unless-stopped",
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            }
+          },
+          "networks": {
+            "backend": {
+              "name": "backend",
+              "driver": "bridge",
+              "external": false,
+              "resource_name": "compose-project_backend"
+            },
+            "frontend": {
+              "name": "frontend",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_frontend"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "settings": {
+        "thinking_level": "low"
+      },
+      "live": false,
+      "tool_calls": 2,
+      "model_calls": 3,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 18.735,
+      "input_tokens": 5499,
+      "output_tokens": 345,
+      "thinking_tokens": 820,
+      "estimated_cost_usd": 0.0045622,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "settings": {
+            "thinking_level": "low"
+          },
+          "model_calls": 3,
+          "retries": 0,
+          "input_tokens": 5499,
+          "output_tokens": 345,
+          "thinking_tokens": 820,
+          "estimated_cost_usd": 0.0045622,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

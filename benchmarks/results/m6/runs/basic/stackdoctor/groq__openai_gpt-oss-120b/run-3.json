@@ -1,0 +1,309 @@
+{
+  "scenario": "basic",
+  "group": "healthy",
+  "agent": "stackdoctor",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 3,
+  "finished_at": "2026-12-04T07:05:44.074756Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 4.781,
+  "input_tokens": 5465,
+  "output_tokens": 1268,
+  "thinking_tokens": 23,
+  "estimated_cost_usd": 0.0015943499999999998,
+  "tool_calls": 1,
+  "model_calls": 3,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": false,
+    "false_alarm": true,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": 7,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "Network mismatch between api and db services prevents reliable connectivity.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "networks"
+          ],
+          "excerpt": "backend, frontend"
+        },
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "db",
+            "networks"
+          ],
+          "excerpt": "backend"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "Network mismatch between api and db",
+        "explanation": "The api service is attached to both backend and frontend networks, while the db service is only on backend. This can cause hostname resolution failures when api tries to reach db over the frontend network.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "networks"
+            ],
+            "excerpt": "backend, frontend"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "db",
+              "networks"
+            ],
+            "excerpt": "backend"
+          }
+        ]
+      },
+      {
+        "title": "Possible password env var typo in api",
+        "explanation": "The api service defines environment variable Db_Password with mixed case, which may not be read by the application expecting DB_PASSWORD, leading to authentication failures.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "Db_Password"
+            ],
+            "excerpt": "[REDACTED]"
+          }
+        ]
+      },
+      {
+        "title": "web depends on api before api is healthy",
+        "explanation": "web depends on api with condition service_started, while api only becomes healthy after db is healthy, causing possible race condition.",
+        "service": "web",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "web",
+              "depends_on",
+              "api",
+              "condition"
+            ],
+            "excerpt": "service_started"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "depends_on",
+              "db",
+              "condition"
+            ],
+            "excerpt": "service_healthy"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Add the frontend network to the db service (or remove frontend from api) so both services share the same network, ensuring the hostname 'db' resolves correctly.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 8000,
+                  "published": "8000",
+                  "protocol": "tcp",
+                  "host_ip": "127.0.0.1"
+                }
+              ],
+              "networks": [
+                "backend",
+                "frontend"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_healthy",
+                  "required": true
+                }
+              },
+              "environment": {
+                "API_TOKEN": "[REDACTED]",
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app",
+                "Db_Password": "[REDACTED]",
+                "LOG_LEVEL": "info",
+                "STRIPE_KEY": "[REDACTED]"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "API_TOKEN": "secret-1",
+                "DATABASE_URL": "secret-2",
+                "Db_Password": "secret-3",
+                "STRIPE_KEY": "secret-4"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "backend"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_DB": "app",
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": {
+                "interval": "5s",
+                "timeout": "3s",
+                "retries": 5
+              },
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-2"
+              }
+            },
+            "web": {
+              "name": "web",
+              "image": "nginx:1.27-alpine",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 80,
+                  "published": "8080",
+                  "protocol": "tcp",
+                  "host_ip": null
+                }
+              ],
+              "networks": [
+                "frontend"
+              ],
+              "depends_on": {
+                "api": {
+                  "service": "api",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {},
+              "restart": "unless-stopped",
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            }
+          },
+          "networks": {
+            "backend": {
+              "name": "backend",
+              "driver": "bridge",
+              "external": false,
+              "resource_name": "compose-project_backend"
+            },
+            "frontend": {
+              "name": "frontend",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_frontend"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 3,
+      "retries": 0,
+      "repairs": 1,
+      "duration_seconds": 4.781,
+      "input_tokens": 5465,
+      "output_tokens": 1268,
+      "thinking_tokens": 23,
+      "estimated_cost_usd": 0.0015943499999999998,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 3,
+          "retries": 0,
+          "input_tokens": 5465,
+          "output_tokens": 1268,
+          "thinking_tokens": 23,
+          "estimated_cost_usd": 0.0015943499999999998,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

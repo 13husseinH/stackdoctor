@@ -1,0 +1,41 @@
+{
+  "scenario": "reused-secret-different-names",
+  "group": "decoy",
+  "agent": "holmesgpt",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-11-29T04:53:28.198519Z",
+  "git_commit": "6c3a79a",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 15.234,
+  "input_tokens": 10604,
+  "output_tokens": 160,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.003581,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "no_problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "No integration problems were found in the Docker Compose project configuration. All services (`api` and `db`) are correctly configured with valid dependencies (`api` depends on `db`) and matching environment variables (`DB_HOST=db`, `DB_NAME=app`, `DB_USER=app`, matching `db` service configuration).\n\nEvidence: item `config` (`services.api.depends_on.db`, `services.api.environment`, `services.db.environment`).\n\nVERDICT: no_problem_found",
+    "tool_calls": [
+      "discover_compose_project",
+      "validate_compose_project"
+    ]
+  }
+}

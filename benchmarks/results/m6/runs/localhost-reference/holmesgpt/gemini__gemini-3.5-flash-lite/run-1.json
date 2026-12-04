@@ -1,0 +1,43 @@
+{
+  "scenario": "localhost-reference",
+  "group": "rule",
+  "agent": "holmesgpt",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-11-29T04:51:32.445264Z",
+  "git_commit": "6c3a79a",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 15.203,
+  "input_tokens": 10427,
+  "output_tokens": 216,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.003668,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "localhost"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "Root cause: The `api` service environment variable `DATABASE_URL` is configured to point at `localhost:5432` instead of the `db` service. Inside the `api` container, `localhost` refers to the `api` container itself rather than the database container.\n\nEvidence:\n- Rule ID: `SD104`\n- Path: `services.api.environment.DATABASE_URL` (evidence item `config`)\n- Excerpt: `postgres://app:[REDACTED]@localhost:5432/app`\n\nFix:\nUpdate the `DATABASE_URL` environment variable for the `api` service to use `db:5432` instead of `localhost:5432`.\n\nVERDICT: problem_found",
+    "tool_calls": [
+      "discover_compose_project",
+      "validate_compose_project"
+    ]
+  }
+}

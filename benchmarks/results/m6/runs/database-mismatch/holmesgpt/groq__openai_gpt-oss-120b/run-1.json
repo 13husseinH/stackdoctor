@@ -1,0 +1,44 @@
+{
+  "scenario": "database-mismatch",
+  "group": "rule",
+  "agent": "holmesgpt",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 1,
+  "finished_at": "2026-11-29T17:34:00.420864Z",
+  "git_commit": "0f68e02",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 15.593,
+  "input_tokens": 9666,
+  "output_tokens": 289,
+  "thinking_tokens": 247,
+  "estimated_cost_usd": 0.001771,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "database-name"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "**Root cause**  \nThe `api` service tries to connect to PostgreSQL database **orders** (`postgres://app:[REDACTED]@db:5432/orders`), but the `db` service only creates the database **app** (`POSTGRES_DB=app`). The mismatch causes connection failures (`database does not exist`).\n\n**Evidence**  \n- Evidence item **config**, path `[\"services\",\"api\",\"environment\",\"DATABASE_URL\"]` → `postgres://app:[REDACTED]@db:5432/orders`  \n- Evidence item **config**, path `[\"services\",\"db\",\"environment\",\"POSTGRES_DB\"]` → `app`\n\n**Fix**  \nEither:\n1. Change the `api` environment variable to use the existing database:  \n   ```yaml\n   services:\n     api:\n       environment:\n         DATABASE_URL: postgres://app:[REDACTED]@db:5432/app\n   ```\n2. Or configure the `db` service to create the required database:  \n   ```yaml\n   services:\n     db:\n       environment:\n         POSTGRES_DB: orders\n   ```\n\nApply one of the above adjustments and redeploy the compose stack.\n\nVERDICT: problem_found",
+    "tool_calls": [
+      "validate_compose_project"
+    ]
+  },
+  "provider_errors": 0,
+  "attempts": 1
+}

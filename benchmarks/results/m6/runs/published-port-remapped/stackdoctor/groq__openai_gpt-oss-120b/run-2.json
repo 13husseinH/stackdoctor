@@ -1,0 +1,219 @@
+{
+  "scenario": "published-port-remapped",
+  "group": "decoy",
+  "agent": "stackdoctor",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 2,
+  "finished_at": "2026-12-04T07:00:42.806289Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 3.594,
+  "input_tokens": 2531,
+  "output_tokens": 947,
+  "thinking_tokens": 7,
+  "estimated_cost_usd": 0.00095205,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": false,
+    "false_alarm": true,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": 4,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "Port‑mapping mismatch: db publishes host port 5433 while api connects to db:5432",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "db",
+            "ports",
+            0,
+            "published"
+          ],
+          "excerpt": "5433"
+        },
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "environment",
+            "DATABASE_URL"
+          ],
+          "excerpt": "postgres://app:[REDACTED]@db:5432/app"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "API service cannot reach the database because the DB port is not published on the Docker network",
+        "explanation": "The api service expects to connect to db on port 5432, but the db service maps its internal port 5432 to host port 5433. This mismatch can cause connection failures for clients using the host port.",
+        "service": null,
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "db",
+              "ports",
+              0,
+              "published"
+            ],
+            "excerpt": "5433"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "DATABASE_URL"
+            ],
+            "excerpt": "postgres://app:[REDACTED]@db:5432/app"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Expose the database on its default port or adjust the DATABASE_URL to use the published host port. For example, change db ports to \"5432:5432\" (or remove the mapping) or change the api DATABASE_URL to use port 5433.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 5432,
+                  "published": "5433",
+                  "protocol": "tcp",
+                  "host_ip": null
+                }
+              ],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_DB": "app",
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 2,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 3.594,
+      "input_tokens": 2531,
+      "output_tokens": 947,
+      "thinking_tokens": 7,
+      "estimated_cost_usd": 0.00095205,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 2,
+          "retries": 0,
+          "input_tokens": 2531,
+          "output_tokens": 947,
+          "thinking_tokens": 7,
+          "estimated_cost_usd": 0.00095205,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

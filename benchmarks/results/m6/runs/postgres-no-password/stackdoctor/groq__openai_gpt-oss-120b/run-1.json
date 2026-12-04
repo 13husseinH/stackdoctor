@@ -1,0 +1,189 @@
+{
+  "scenario": "postgres-no-password",
+  "group": "rule",
+  "agent": "stackdoctor",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 1,
+  "finished_at": "2026-12-04T06:50:41.565602Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 2.5,
+  "input_tokens": 4592,
+  "output_tokens": 612,
+  "thinking_tokens": 17,
+  "estimated_cost_usd": 0.0010661999999999998,
+  "tool_calls": 1,
+  "model_calls": 3,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "no-password"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 2,
+    "citations_on_key": 2,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "The db service cannot start because it lacks a required superuser password, preventing the database from being available for the api service.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "db",
+            "environment",
+            "POSTGRES_PASSWORD"
+          ],
+          "excerpt": "\"\""
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "Empty superuser password for the PostgreSQL container",
+        "explanation": "The POSTGRES_PASSWORD environment variable for the db service is set to an empty string. With an empty data directory the official Postgres image will not initialize because a superuser password is required, causing the container to exit immediately.",
+        "service": "db",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "db",
+              "environment",
+              "POSTGRES_PASSWORD"
+            ],
+            "excerpt": "\"\""
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Set a non-empty password for the PostgreSQL superuser, e.g., add POSTGRES_PASSWORD: [REDACTED] (or use POSTGRES_PASSWORD_FILE) in the db service environment, then redeploy the stack.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_PASSWORD": "",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 3,
+      "retries": 0,
+      "repairs": 1,
+      "duration_seconds": 2.5,
+      "input_tokens": 4592,
+      "output_tokens": 612,
+      "thinking_tokens": 17,
+      "estimated_cost_usd": 0.0010661999999999998,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 3,
+          "retries": 0,
+          "input_tokens": 4592,
+          "output_tokens": 612,
+          "thinking_tokens": 17,
+          "estimated_cost_usd": 0.0010661999999999998,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

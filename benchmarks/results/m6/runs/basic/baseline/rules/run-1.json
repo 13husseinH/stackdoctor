@@ -1,0 +1,205 @@
+{
+  "scenario": "basic",
+  "group": "healthy",
+  "agent": "baseline",
+  "model": null,
+  "run": 1,
+  "finished_at": "2026-11-29T04:43:42.370799Z",
+  "git_commit": "6c3a79a",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {},
+  "stop_reason": "completed",
+  "stop_detail": null,
+  "duration_seconds": 0.0,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.0,
+  "tool_calls": null,
+  "model_calls": null,
+  "score": {
+    "verdict": "no_problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": 0,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "stackdoctor-fixture-basic",
+    "dependencies": [
+      {
+        "source": "api",
+        "target": "db",
+        "kind": "declared",
+        "via": "depends_on",
+        "condition": "service_healthy",
+        "variable": null,
+        "scheme": null,
+        "port": null
+      },
+      {
+        "source": "api",
+        "target": "db",
+        "kind": "inferred",
+        "via": "environment",
+        "condition": null,
+        "variable": "DATABASE_URL",
+        "scheme": "postgres",
+        "port": 5432
+      },
+      {
+        "source": "web",
+        "target": "api",
+        "kind": "declared",
+        "via": "depends_on",
+        "condition": "service_started",
+        "variable": null,
+        "scheme": null,
+        "port": null
+      }
+    ],
+    "findings": [],
+    "error_count": 0,
+    "warning_count": 0,
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "stackdoctor-fixture-basic",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 8000,
+                  "published": "8000",
+                  "protocol": "tcp",
+                  "host_ip": "127.0.0.1"
+                }
+              ],
+              "networks": [
+                "backend",
+                "frontend"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_healthy",
+                  "required": true
+                }
+              },
+              "environment": {
+                "API_TOKEN": "[REDACTED]",
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app",
+                "Db_Password": "[REDACTED]",
+                "LOG_LEVEL": "info",
+                "STRIPE_KEY": "[REDACTED]"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "API_TOKEN": "secret-1",
+                "DATABASE_URL": "secret-2",
+                "Db_Password": "secret-3",
+                "STRIPE_KEY": "secret-4"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "backend"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_DB": "app",
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": {
+                "interval": "5s",
+                "timeout": "3s",
+                "retries": 5
+              },
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-2"
+              }
+            },
+            "web": {
+              "name": "web",
+              "image": "nginx:1.27-alpine",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 80,
+                  "published": "8080",
+                  "protocol": "tcp",
+                  "host_ip": null
+                }
+              ],
+              "networks": [
+                "frontend"
+              ],
+              "depends_on": {
+                "api": {
+                  "service": "api",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {},
+              "restart": "unless-stopped",
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            }
+          },
+          "networks": {
+            "backend": {
+              "name": "backend",
+              "driver": "bridge",
+              "external": false,
+              "resource_name": "stackdoctor-fixture-basic_backend"
+            },
+            "frontend": {
+              "name": "frontend",
+              "driver": null,
+              "external": false,
+              "resource_name": "stackdoctor-fixture-basic_frontend"
+            }
+          }
+        }
+      }
+    ],
+    "live": null
+  }
+}

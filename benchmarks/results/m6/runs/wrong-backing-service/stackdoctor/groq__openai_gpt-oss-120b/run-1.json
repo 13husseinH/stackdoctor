@@ -1,0 +1,269 @@
+{
+  "scenario": "wrong-backing-service",
+  "group": "no_rule",
+  "agent": "stackdoctor",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 1,
+  "finished_at": "2026-12-04T06:55:11.437352Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 2.313,
+  "input_tokens": 2956,
+  "output_tokens": 338,
+  "thinking_tokens": 81,
+  "estimated_cost_usd": 0.0006948,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "redis-host"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 5,
+    "citations_on_key": 4,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "Incorrect REDIS_URL host in worker configuration",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "worker",
+            "environment",
+            "REDIS_URL"
+          ],
+          "excerpt": "redis://queue:6379/0"
+        },
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "queue",
+            "image"
+          ],
+          "excerpt": "rabbitmq:4-alpine"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "Worker service uses incorrect Redis host",
+        "explanation": "The worker's REDIS_URL points to the queue service (rabbitmq) on port 6379, but Redis is provided by the cache service. This mismatch will cause connection failures when the worker attempts to use Redis.",
+        "service": "worker",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "worker",
+              "environment",
+              "REDIS_URL"
+            ],
+            "excerpt": "redis://queue:6379/0"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "queue",
+              "image"
+            ],
+            "excerpt": "rabbitmq:4-alpine"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "cache",
+              "image"
+            ],
+            "excerpt": "redis:7-alpine"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Update the worker service's REDIS_URL to point to the cache service, e.g., REDIS_URL=redis://cache:6379/0",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "cache": {
+              "name": "cache",
+              "image": "redis:7-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {},
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_DB": "app",
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            },
+            "queue": {
+              "name": "queue",
+              "image": "rabbitmq:4-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {},
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            },
+            "worker": {
+              "name": "worker",
+              "image": "example/worker:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "cache": {
+                  "service": "cache",
+                  "condition": "service_started",
+                  "required": true
+                },
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                },
+                "queue": {
+                  "service": "queue",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "AMQP_URL": "amqp://queue:5672",
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app",
+                "REDIS_URL": "redis://queue:6379/0"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 2,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 2.313,
+      "input_tokens": 2956,
+      "output_tokens": 338,
+      "thinking_tokens": 81,
+      "estimated_cost_usd": 0.0006948,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 2,
+          "retries": 0,
+          "input_tokens": 2956,
+          "output_tokens": 338,
+          "thinking_tokens": 81,
+          "estimated_cost_usd": 0.0006948,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

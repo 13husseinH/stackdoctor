@@ -1,0 +1,44 @@
+{
+  "scenario": "credential-mismatch",
+  "group": "rule",
+  "agent": "holmesgpt",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 1,
+  "finished_at": "2026-11-29T17:30:25.030358Z",
+  "git_commit": "0f68e02",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 29.875,
+  "input_tokens": 9674,
+  "output_tokens": 303,
+  "thinking_tokens": 255,
+  "estimated_cost_usd": 0.001786,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "password"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "**Root cause**  \nThe API’s `DATABASE_URL` contains a password that differs from the `POSTGRES_PASSWORD` used by the database service, causing authentication failures when the API connects to the DB.\n\n**Evidence**  \n- Evidence item **config**, path `[\"services\",\"api\",\"secret_labels\",\"DATABASE_URL\"]` (excerpt = `secret-1`).  \n- Evidence item **config**, path `[\"services\",\"db\",\"secret_labels\",\"POSTGRES_PASSWORD\"]` (excerpt = `secret-2`).  \n\n**Fix**  \nDefine a single password value and reference it in both services, e.g.:\n\n```yaml\n# .env\nAPP_DB_PASSWORD=[REDACTED]\n```\n\n```yaml\nservices:\n  api:\n    environment:\n      DATABASE_URL: postgres://app:[REDACTED]@db:5432/app\n    secret_labels:\n      [REDACTED] ${APP_DB_PASSWORD}\n  db:\n    environment:\n      POSTGRES_PASSWORD: [REDACTED]\n    secret_labels:\n      [REDACTED] ${APP_DB_PASSWORD}\n```\n\nOr use an `env_file` shared by both services. Ensure the password is set before the DB’s data directory is initialized so the same value is applied on first start.\n\nVERDICT: problem_found",
+    "tool_calls": [
+      "validate_compose_project"
+    ]
+  },
+  "provider_errors": 0,
+  "attempts": 1
+}
