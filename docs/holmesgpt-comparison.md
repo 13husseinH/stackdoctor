@@ -4,7 +4,8 @@
 investigation agent. M6's [benchmark](benchmark.md) runs it as a third agent,
 next to StackDoctor's own agent and `validate` alone, on the same 19
 scenarios, with the same tools and budget. Results are in
-`benchmarks/results/m6/results.md` once the benchmark has run.
+`benchmarks/results/m6/results.md`, and the comparison is written up in
+[comparison/m6-results.md](comparison/m6-results.md).
 
 To fit the free tiers' daily quotas, M6 runs HolmesGPT once per scenario on
 two of the three models, `groq:openai/gpt-oss-120b` and

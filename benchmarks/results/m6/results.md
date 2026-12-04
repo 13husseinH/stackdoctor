@@ -12,6 +12,15 @@ Saved runs no longer in the plan, not counted: 4.
 
 **Dropped:** `gemini:gemini-3.8-flash`, too often unavailable on the free tier to benchmark. Its 4 saved runs, not counted: 0 finished, 4 failed (provider_error 1, timeout 3), with 13 provider errors in all. Runs a rate limit or quota stopped are not saved, so they are not in these counts.
 
+**Pending** (note added by hand; regenerating the report removes it): the 19
+stackdoctor runs on `groq:qwen/qwen3.8-27b`. Groq's free tier allows 200,000
+tokens a day (TPD) per model, refilled continuously at 2.3148 tokens a second.
+On 2026-12-04 every attempt failed with HTTP 429 on that limit: 198,869 used
+when a call requested 5,085, 198,589 used for 1,636, and 197,158 used for
+3,138. No request was too large for the model. A qwen run needs about 10,000
+tokens, so the 19 runs need about 190,000, 95% of a day's quota. Details:
+[docs/comparison/m6-results.md](../../../docs/comparison/m6-results.md#pending-groqqwenqwen38-27b).
+
 ## Totals
 
 | Agent and model | Runs per scenario | Right verdict | Bugs found | Right root cause | False alarms | Citations on the key | Unsupported claims | Provider failures | Median time | Median tokens | Median cost |
