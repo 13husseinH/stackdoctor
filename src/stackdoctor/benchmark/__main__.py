@@ -64,6 +64,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     jobs = runner.plan(scenarios, plan.agents, models, plan.runs, plan.runs_for)
 
+    stopped = False
     if args.command == "run":
         out.mkdir(parents=True, exist_ok=True)
         (out / runner.PLAN_FILE).write_text(plan.model_dump_json(indent=2) + "\n", encoding="utf-8")
@@ -76,11 +77,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"\n{outcome.done} runs finished now, {outcome.skipped} earlier, {left} left.")
         if outcome.deferred_models:
             print(f"Rate-limited for now: {', '.join(outcome.deferred_models)}.")
-        if left:
+        if outcome.stopped:
+            stopped = True
+            print(
+                f"error: the benchmark stopped: {outcome.stopped}. Fix the cause before "
+                f"resuming; the failed runs are tried again (up to {runner.MAX_ATTEMPTS} tries).",
+                file=sys.stderr,
+            )
+        elif left:
             print(f"Resume later with: {RESUME}")
     report.write_report(out, scenarios, jobs, plan.notes(models))
     print(f"Report: {out / report.RESULTS_FILE}")
-    return 0
+    return 1 if stopped else 0
 
 
 def _parser() -> argparse.ArgumentParser:

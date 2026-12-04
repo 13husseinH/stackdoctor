@@ -9,7 +9,9 @@ A run that ends on a rate limit or quota (HTTP 429, or a quota the provider
 calls exhausted) is not saved: it was not the model's fault, and the next
 invocation runs it again. That model is skipped for the rest of the
 invocation; the other models go on. Any other provider failure is saved and
-reported apart from wrong answers.
+reported apart from wrong answers, and so is a StackDoctor run in which every
+tool call returned an error (``tool_failure``): the model never saw the
+project. Two of those in a row stop the benchmark.
 
 The order interleaves runs, scenarios and models (run 1 of everything first),
 so a partial benchmark stays balanced, and a pause per provider spaces the
@@ -105,9 +107,19 @@ RATE_LIMIT_WAIT = 65.0
 MAX_ATTEMPTS = 3
 # Progress lines, flushed so a redirected log shows each run as it ends.
 _print = functools.partial(print, flush=True)
-# Stop reasons that are the provider's or the server's failure, not the agent's.
-FAILURE_REASONS = frozenset({"provider_error", "server_error"})
+# A StackDoctor run in which every tool call returned an error: the model never
+# saw the project. Saved as a failure, not scored as a wrong answer.
+TOOL_FAILURE = "tool_failure"
+# Tool failures in a row (StackDoctor runs) after which the benchmark stops:
+# the capture server is deterministic, so they point at a bug, and every
+# further run would spend quota for nothing.
+MAX_TOOL_FAILURES = 2
+# Stop reasons that are the provider's, the server's or the tools' failure,
+# not the agent's.
+FAILURE_REASONS = frozenset({"provider_error", "server_error", TOOL_FAILURE})
 RATE_LIMITED = 429
+# Characters of a tool error kept in a tool failure's stop detail.
+ERROR_EXCERPT = 200
 
 Sleep = Callable[[float], Awaitable[None]]
 Log = Callable[[str], None]
@@ -145,10 +157,12 @@ class RunRecord(BaseModel):
     provider_errors: int = 0
     # Which try this is: a provider failure is tried again, up to MAX_ATTEMPTS.
     attempts: int = 1
+    # Tool calls whose result was an error (StackDoctor runs).
+    tool_errors: int = 0
 
     @property
     def failed(self) -> bool:
-        """The provider or the server failed, so the run says nothing about the agent.
+        """The provider, the server or the tools failed: the run says nothing about the agent.
 
         A timeout counts too when the provider kept failing during the run:
         the time went to retries, not to the agent.
@@ -266,6 +280,8 @@ class Outcome:
     skipped: int = 0
     deferred: int = 0
     deferred_models: list[str] = field(default_factory=list)
+    # Why the benchmark stopped before the end, if it did.
+    stopped: str | None = None
 
 
 ProviderFactory = Callable[[ModelSpec], LLMProvider]
@@ -290,6 +306,9 @@ async def run_benchmark(
 ) -> Outcome:
     """Run every job whose result file does not exist yet.
 
+    Stops early, with ``Outcome.stopped`` set, after MAX_TOOL_FAILURES
+    StackDoctor runs in a row in which every tool call returned an error.
+
     Raises:
         ProviderUnavailableError: before any run, if a model's provider
             cannot be created (a missing key or SDK), or HolmesGPT is
@@ -309,6 +328,7 @@ async def run_benchmark(
     fingerprint = await prompt_hash()
     outcome = Outcome()
     last_start: dict[str, float] = {}
+    tool_failures = 0
     for job in jobs:
         path = job.path(out)
         attempts = 1
@@ -340,6 +360,15 @@ async def run_benchmark(
         _write(path, record)
         outcome.done += 1
         log(_line(record))
+        if job.agent == "stackdoctor":
+            tool_failures = tool_failures + 1 if record.stop_reason == TOOL_FAILURE else 0
+            if tool_failures >= MAX_TOOL_FAILURES:
+                outcome.stopped = (
+                    f"{tool_failures} StackDoctor runs in a row got only errors from every "
+                    f"tool call, the last: {record.stop_detail}"
+                )
+                log(f"stopping: {outcome.stopped}")
+                break
     return outcome
 
 
@@ -507,10 +536,15 @@ async def _run(job: Job, context: _Context) -> RunRecord:
 
     watched = _Watched(created[str(job.model)])
     spec = provider_spec(job.model.provider)
+    # Absolute: the server resolves a relative project_dir against its root,
+    # which is the scenario directory itself, so a relative path (as the
+    # command line loads scenarios) would point inside it and every tool call
+    # would fail. The model never sees project_dir: the loop passes it.
+    directory = job.scenario.directory.resolve()
     diagnosis = await run_agent(
         watched,
-        capture_server(job.scenario.directory),
-        project_dir=str(job.scenario.directory),
+        capture_server(directory),
+        project_dir=str(directory),
         limits=Limits(
             timeout_seconds=spec.max_time_seconds,
             max_backoff_seconds=spec.max_backoff_seconds,
@@ -520,12 +554,22 @@ async def _run(job: Job, context: _Context) -> RunRecord:
     run = diagnosis.run
     if run.stop_reason == "provider_error" and watched.rate_limited:
         raise Deferred(run.stop_detail or "rate limited")
+    stop_reason: str = run.stop_reason
+    stop_detail = run.stop_detail
+    if watched.tool_results and watched.tool_errors == watched.tool_results:
+        # The model never saw the project, so its answer says nothing about it.
+        stop_reason = TOOL_FAILURE
+        stop_detail = (
+            f"all {watched.tool_errors} tool calls returned an error "
+            f"(first: {watched.first_tool_error}); the run stopped with {run.stop_reason}"
+            + (f": {run.stop_detail}" if run.stop_detail else "")
+        )
     return RunRecord(
         **common,
         finished_at=datetime.now(UTC),
         settings=dict(run.settings),
-        stop_reason=run.stop_reason,
-        stop_detail=run.stop_detail,
+        stop_reason=stop_reason,
+        stop_detail=stop_detail,
         duration_seconds=run.duration_seconds,
         input_tokens=run.input_tokens,
         output_tokens=run.output_tokens,
@@ -536,6 +580,7 @@ async def _run(job: Job, context: _Context) -> RunRecord:
         score=score_diagnosis(job.scenario.answer, diagnosis),
         answer=diagnosis.model_dump(mode="json"),
         provider_errors=watched.errors,
+        tool_errors=watched.tool_errors,
     )
 
 
@@ -563,12 +608,34 @@ class _HolmesAgent:
 
 
 class _Watched:
-    """A provider that remembers the last error its sessions raised."""
+    """A provider that remembers the last error its sessions raised.
+
+    It also counts the tool results the model received, and those that were
+    errors: a result the loop wraps as tool output whose payload is an error.
+    The loop's own notes (an unknown tool, the call limit) are not tool output.
+    """
 
     def __init__(self, provider: LLMProvider) -> None:
         self._provider = provider
         self.last_error: ProviderError | None = None
         self.errors = 0
+        self.tool_results = 0
+        self.tool_errors = 0
+        self.first_tool_error: str | None = None
+
+    def count(self, message: str | Sequence[ToolResult]) -> None:
+        """Count the tool results in a message the provider accepted."""
+        if isinstance(message, str):
+            return
+        for result in message:
+            output = result.content.get("untrusted_tool_output")
+            if output is None:
+                continue
+            self.tool_results += 1
+            if isinstance(output, dict) and "error" in output:
+                self.tool_errors += 1
+                if self.first_tool_error is None:
+                    self.first_tool_error = str(output["error"])[:ERROR_EXCERPT]
 
     @property
     def rate_limited(self) -> bool:
@@ -617,6 +684,9 @@ class _WatchedSession:
             self.owner.errors += 1
             raise
         self.owner.last_error = None
+        # Counted once accepted: a message that failed is sent again, and
+        # would otherwise be counted twice.
+        self.owner.count(message)
         return turn
 
 
