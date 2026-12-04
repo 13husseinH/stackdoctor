@@ -7,9 +7,10 @@ scenarios, with the same tools and budget. Results are in
 `benchmarks/results/m6/results.md` once the benchmark has run.
 
 To fit the free tiers' daily quotas, M6 runs HolmesGPT once per scenario on
-two of the four models, `groq:openai/gpt-oss-120b` and
+two of the three models, `groq:openai/gpt-oss-120b` and
 `gemini:gemini-3.5-flash-lite`, the same models StackDoctor's agent runs
-three times. It is not run on `gemini-3.8-flash` or `qwen3.8-27b` (see
+three times. It is not run on `qwen3.8-27b`, and `gemini-3.8-flash` was
+dropped from the benchmark (see
 [the benchmark's runs table](benchmark.md#running-it)). So HolmesGPT's
 numbers come from one run per scenario and say nothing about how
 consistent it is.

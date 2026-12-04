@@ -102,23 +102,30 @@ or set `UV_ENV_FILE` (see
 HolmesGPT gets the key from these same variables.
 
 By default `run` runs every scenario with `validate` alone (once: it is
-deterministic), and with StackDoctor's agent and HolmesGPT on four models.
-M6 trims the runs to fit the free tiers' daily quotas: gemini-3.8-flash
-allows 20 requests a day, and Groq 200,000 tokens a day per model, so the
-full plan (three runs of everything, 475 runs) would take weeks.
+deterministic), and with StackDoctor's agent and HolmesGPT on three models.
+M6 trims the runs to fit the free tiers' daily quotas: Groq allows 200,000
+tokens a day per model, so the full plan (three runs of everything, 361
+runs) would take weeks.
 
 | Agent | Model | Runs per scenario | Runs |
 |---|---|---|---|
 | `validate` alone | none | 1 | 19 |
 | StackDoctor | `groq:openai/gpt-oss-120b` | 3 | 57 |
 | StackDoctor | `gemini:gemini-3.5-flash-lite` | 3 | 57 |
-| StackDoctor | `gemini:gemini-3.8-flash` | **1** | 19 |
 | StackDoctor | `groq:qwen/qwen3.8-27b` | **1** | 19 |
 | HolmesGPT | `groq:openai/gpt-oss-120b` | **1** | 19 |
 | HolmesGPT | `gemini:gemini-3.5-flash-lite` | **1** | 19 |
-| HolmesGPT | `gemini:gemini-3.8-flash` | not run | 0 |
 | HolmesGPT | `groq:qwen/qwen3.8-27b` | not run | 0 |
-| | | | **209** |
+| | | | **190** |
+
+`gemini:gemini-3.8-flash`, StackDoctor's default model, is **dropped**: it
+was too often unavailable on the free tier to benchmark. Its free tier
+allows 20 requests a day, and during M6 Google's servers kept failing
+(timeouts, 503 and 504 errors) on the runs that did start.
+`runner.DROPPED_MODELS` holds the drop and its reason. The report names it
+and counts its saved runs from the run files: how each one ended and how
+many provider errors it hit. Those runs stay on disk but are not counted.
+Giving the model with `--models` runs it again.
 
 StackDoctor's agent gets three runs on one model per provider, to show how
 consistent it is. The other columns have one run per scenario, so their
