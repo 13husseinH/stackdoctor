@@ -11,13 +11,24 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from mcp.server.mcpserver import MCPServer
 
-from agent_fakes import FLASH_PRICE, Sleeps, call, submission, submit, tools
-from stackdoctor.agent.loop import VALIDATE_TOOL
+from agent_fakes import (
+    FLASH_PRICE,
+    ScriptedProvider,
+    Sleeps,
+    call,
+    results,
+    submission,
+    submit,
+    tools,
+)
+from stackdoctor.agent.loop import DISCOVER_TOOL, VALIDATE_TOOL
 from stackdoctor.agent.providers.base import (
+    LLMProvider,
     Price,
     ProviderError,
     ProviderUnavailableError,
@@ -29,7 +40,9 @@ from stackdoctor.agent.providers.base import (
 from stackdoctor.benchmark import __main__ as cli
 from stackdoctor.benchmark import report, runner
 from stackdoctor.benchmark.runner import Job, ModelSpec, RunRecord
-from stackdoctor.benchmark.scenarios import load_scenarios
+from stackdoctor.benchmark.scenarios import DEFAULT_ROOT, load_scenarios
+from stackdoctor.discovery import RunResult
+from stackdoctor.mcp_server import create_server
 
 REPO = Path(__file__).parent.parent
 ROOT = REPO / "tests" / "fixtures" / "compose"
@@ -87,7 +100,7 @@ class _FakeSession:
 
 def benchmark(
     out: Path,
-    provider: FakeAgentProvider,
+    provider: LLMProvider,
     jobs: Sequence[Job] | None = None,
     **options: Any,
 ) -> runner.Outcome:
@@ -154,6 +167,167 @@ def test_a_benchmark_runs_every_job_and_scores_it(tmp_path: Path) -> None:
     assert baseline.answer["findings"]
     path = Job(SCENARIOS[0], "stackdoctor", MODEL, 1).path(tmp_path)
     assert path == tmp_path / "runs/unknown-host/stackdoctor/gemini__fake-flash/run-1.json"
+
+
+def test_the_agent_sees_the_project_when_scenarios_are_loaded_from_a_relative_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The command line loads scenarios from the relative DEFAULT_ROOT; the
+    # tests above use an absolute root, which hid a bug where every tool call
+    # failed with "Project directory not found inside the allowed roots".
+    monkeypatch.chdir(REPO)
+    [scenario] = load_scenarios(DEFAULT_ROOT, ["unknown-host"])
+    assert not scenario.directory.is_absolute()
+    provider = ScriptedProvider([tools(call(DISCOVER_TOOL), call(VALIDATE_TOOL)), submit()])
+
+    benchmark(tmp_path, provider, [Job(scenario, "stackdoctor", MODEL, 1)])
+
+    outputs = [result.content["untrusted_tool_output"] for result in results(provider.requests[1])]
+    assert all(isinstance(output, dict) for output in outputs)
+    discovered, validated = cast(list[dict[str, Any]], outputs)
+    assert "error" not in discovered
+    assert "error" not in validated
+    assert {service["name"] for service in discovered["services"]} >= {"api", "postgres"}
+    assert [(f["rule_id"], f["service"]) for f in validated["findings"]] == [("SD101", "api")]
+    assert "postgress" in validated["findings"][0]["title"]
+    record = records(tmp_path)[("unknown-host", "stackdoctor", 1)]
+    assert (record.stop_reason, record.tool_calls, record.tool_errors) == ("submitted", 2, 0)
+    assert record.score.bugs_found == ("unknown-host",)
+
+
+def failing_tools(monkeypatch: pytest.MonkeyPatch, *, working_calls: int = 0) -> None:
+    """Serve scenarios whose `docker compose config` fails after ``working_calls`` calls."""
+    left = [working_calls]
+
+    def capture_server(directory: Path) -> MCPServer:
+        captured = RunResult(0, runner.served_config(directory), "")
+
+        def compose(args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+            if left[0] > 0:
+                left[0] -= 1
+                return captured
+            return RunResult(1, "", "compose broke")
+
+        return create_server([directory], runner=compose, live_tools=False)
+
+    monkeypatch.setattr(runner, "capture_server", capture_server)
+
+
+def test_a_run_whose_tool_calls_all_fail_is_a_tool_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failing_tools(monkeypatch)
+    # The unknown tool gets a note from the loop, which is not tool output.
+    provider = ScriptedProvider(
+        [
+            tools(call("no_such_tool"), call(VALIDATE_TOOL), call(DISCOVER_TOOL)),
+            submit({"status": "no_problem_found", "findings": []}),
+        ]
+    )
+    jobs = [Job(SCENARIOS[0], "stackdoctor", MODEL, 1)]
+
+    outcome = benchmark(tmp_path, provider, jobs)
+
+    assert (outcome.done, outcome.stopped) == (1, None)
+    record = records(tmp_path)[("unknown-host", "stackdoctor", 1)]
+    assert (record.stop_reason, record.tool_calls, record.tool_errors) == ("tool_failure", 2, 2)
+    assert record.failed
+    assert record.stop_detail is not None
+    assert record.stop_detail.startswith("all 2 tool calls returned an error (first: ")
+    assert record.stop_detail.endswith("the run stopped with submitted")
+    # Left out of the accuracy counts, shown apart, and tried again later.
+    assert runner.remaining(jobs, tmp_path) == 1
+    report.write_report(tmp_path, SCENARIOS[:1], jobs, [])
+    text = (tmp_path / report.RESULTS_FILE).read_text(encoding="utf-8")
+    assert "tool_failure" in text
+    assert "(1 failed)" in text
+
+
+def test_a_run_with_one_working_tool_call_is_scored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failing_tools(monkeypatch, working_calls=1)
+    provider = ScriptedProvider([tools(call(VALIDATE_TOOL)), tools(call(DISCOVER_TOOL)), submit()])
+
+    benchmark(tmp_path, provider, [Job(SCENARIOS[0], "stackdoctor", MODEL, 1)])
+
+    record = records(tmp_path)[("unknown-host", "stackdoctor", 1)]
+    assert (record.stop_reason, record.tool_calls, record.tool_errors) == ("submitted", 2, 1)
+    assert not record.failed
+
+
+def test_two_tool_failures_in_a_row_stop_the_benchmark(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failing_tools(monkeypatch)
+    lines: list[str] = []
+    jobs = runner.plan(SCENARIOS, LOCAL_AGENTS, [MODEL], 1)
+
+    outcome = benchmark(tmp_path, FakeAgentProvider(), jobs, log=lines.append)
+
+    # Baseline and StackDoctor on the first two scenarios; the third never runs.
+    assert outcome.done == 4
+    assert outcome.stopped is not None
+    assert outcome.stopped.startswith("2 StackDoctor runs in a row got only errors")
+    assert lines[-1] == f"stopping: {outcome.stopped}"
+    assert set(records(tmp_path)) == {
+        ("unknown-host", "baseline", 1),
+        ("unknown-host", "stackdoctor", 1),
+        ("basic", "baseline", 1),
+        ("basic", "stackdoctor", 1),
+    }
+
+
+def test_a_working_run_resets_the_tool_failure_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # One working call: the first run is scored, the next two are tool failures.
+    failing_tools(monkeypatch, working_calls=1)
+    jobs = runner.plan(SCENARIOS, ["stackdoctor"], [MODEL], 1)
+
+    outcome = benchmark(tmp_path, FakeAgentProvider(), jobs)
+
+    assert outcome.done == 3
+    assert outcome.stopped is not None
+    reasons = [records(tmp_path)[(s.name, "stackdoctor", 1)].stop_reason for s in SCENARIOS]
+    assert reasons == ["submitted", "tool_failure", "tool_failure"]
+
+
+def test_cli_reports_a_stopped_benchmark(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failing_tools(monkeypatch)
+    original = runner.run_benchmark
+
+    async def run(jobs: Sequence[Job], out: Path, **options: Any) -> runner.Outcome:
+        return await original(
+            jobs, out, provider_factory=lambda spec: FakeAgentProvider(), sleep=Sleeps(), **options
+        )
+
+    monkeypatch.setattr(runner, "run_benchmark", run)
+
+    code = cli.main(
+        [
+            "run",
+            "--agents",
+            "stackdoctor",
+            "--models",
+            "gemini:fake-flash",
+            "--runs",
+            "1",
+            "--out",
+            str(tmp_path),
+            "--scenarios-dir",
+            str(ROOT),
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "2 runs finished now, 0 earlier," in captured.out
+    assert "Resume later" not in captured.out
+    assert "error: the benchmark stopped: 2 StackDoctor runs in a row" in captured.err
+    assert (tmp_path / report.RESULTS_FILE).exists()
 
 
 def test_a_rate_limit_defers_the_model_and_a_later_run_resumes(tmp_path: Path) -> None:

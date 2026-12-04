@@ -3,7 +3,8 @@
 Counts are raw (2/3): with three runs per cell, a percentage would overstate
 the precision. Totals over all scenarios also show a percentage.
 
-Runs in which the provider or the server failed say nothing about the agent:
+Runs in which the provider, the server or every tool call failed say nothing
+about the agent:
 they are left out of every accuracy count and shown on their own.
 """
 

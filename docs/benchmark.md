@@ -147,6 +147,12 @@ fallback model, and the provider's own run limits.
   timeout while the provider kept failing) are saved, left out of the
   accuracy counts and shown on their own. A later invocation tries such a
   run again, up to three tries in all.
+- **Tool failures.** A StackDoctor run in which every tool call returned an
+  error never saw the project, so its answer is not scored: it is saved with
+  the stop reason `tool_failure` (the agent's own stop reason is kept in the
+  detail) and handled like a provider failure. Each run records its
+  `tool_errors`. The capture server is deterministic, so two such runs in a
+  row point at a bug: the benchmark stops, says why, and exits with code 1.
 - **Pacing.** Runs on one provider start at least 20 seconds apart (Gemini)
   or 30 (Groq): Groq's free tier allows 8,000 tokens per minute per model.
 - **Balanced while partial.** The order is run 1 of every scenario and model
