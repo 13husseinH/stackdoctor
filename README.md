@@ -212,7 +212,7 @@ workflow: findings become annotations on the Compose file, a findings table
 goes to the job summary, and the step fails on findings. No AI and no API key.
 
 ```yaml
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: 13husseinH/stackdoctor@v1.0.0   # or a full commit SHA
