@@ -1,5 +1,5 @@
 {
-  "planned_runs": 190,
+  "planned_runs": 171,
   "finished_runs": 171,
   "prompt_hashes": [
     "9d17edadc490dfbb"
@@ -77,28 +77,6 @@
       "median_tokens": 5239,
       "median_cost_usd": 0.0010603499999999998,
       "total_cost_usd": 0.060985
-    },
-    {
-      "agent": "stackdoctor",
-      "model": "groq:qwen/qwen3.8-27b",
-      "runs_per_scenario": 1,
-      "runs": 0,
-      "scored_runs": 0,
-      "provider_failures": 0,
-      "status_correct": 0,
-      "bugs_found": 0,
-      "bugs_total": 0,
-      "root_cause_correct": 0,
-      "root_cause_runs": 0,
-      "false_alarms": 0,
-      "healthy_runs": 0,
-      "citations": null,
-      "citations_on_key": null,
-      "unsupported_claims": 0,
-      "median_seconds": null,
-      "median_tokens": null,
-      "median_cost_usd": null,
-      "total_cost_usd": 0
     },
     {
       "agent": "holmesgpt",
