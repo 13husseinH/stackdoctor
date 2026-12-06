@@ -51,10 +51,13 @@ MODEL = ModelSpec("gemini", "fake-flash")
 # HolmesGPT runs are tested with a fake runner, never through the defaults.
 LOCAL_AGENTS = ("baseline", "stackdoctor")
 SENTINEL = re.compile(r"SD_FAKE_SENTINEL_\w+")
-# The prompts are frozen for M6 (docs/benchmark.md). A change to any prompt or
-# tool description changes this hash; update it only in a milestone that
-# re-runs the benchmark.
+# The prompts M6 ran with (docs/benchmark.md), kept for the record.
 M6_PROMPT_HASH = "9d17edadc490dfbb"
+# The current prompts: changed after M6 so that no-problem answers are
+# accepted (docs/benchmark.md, "Frozen prompts"). A change to any prompt or
+# tool description changes this hash; update it only with a benchmark run on
+# the new prompts.
+PROMPT_HASH = "d613ec3cf413cd39"
 
 
 @dataclass
@@ -154,7 +157,7 @@ def test_a_benchmark_runs_every_job_and_scores_it(tmp_path: Path) -> None:
     assert found.score.root_cause_correct is True
     assert (found.stop_reason, found.tool_calls, found.model_calls) == ("submitted", 1, 2)
     assert found.git_commit == "abc1234"
-    assert found.prompt_hash == M6_PROMPT_HASH
+    assert found.prompt_hash == PROMPT_HASH
     assert found.settings == {"thinking_level": "low"}
     assert found.answer["status"] == "diagnosed"
     assert saved[("basic", "stackdoctor", 1)].score.status_correct
@@ -429,7 +432,7 @@ def test_the_report_has_totals_groups_scenarios_and_stop_reasons(tmp_path: Path)
 
     text = (tmp_path / report.RESULTS_FILE).read_text(encoding="utf-8")
     assert "Finished runs: 9 of 9 planned." in text
-    assert f"Prompt version: `{M6_PROMPT_HASH}`." in text
+    assert f"Prompt version: `{PROMPT_HASH}`." in text
     assert "| validate (rules only) | 1 | 2/3 (67%) | 1/2 (50%) | - | 0/1 (0%) |" in text
     assert (
         "| stackdoctor: gemini:fake-flash | 2 | 4/6 (67%) | 2/4 (50%) | 2/4 (50%) | 0/2 (0%) |"
@@ -486,8 +489,9 @@ def test_committed_benchmark_results_contain_no_fixture_secret() -> None:
             assert not SENTINEL.search(path.read_text(encoding="utf-8")), path
 
 
-def test_prompts_are_frozen_for_m6() -> None:
-    assert asyncio.run(runner.prompt_hash()) == M6_PROMPT_HASH
+def test_prompts_are_pinned() -> None:
+    assert asyncio.run(runner.prompt_hash()) == PROMPT_HASH
+    assert PROMPT_HASH != M6_PROMPT_HASH  # results from the two are never mixed
 
 
 # --- The command line --------------------------------------------------------------------

@@ -32,8 +32,12 @@ How to work:
 - Findings are claims supported by evidence, not proof. Say what the evidence
   shows; do not overstate it.
 - Suggest a fix a person could apply. Never claim you changed anything.
-- When you are done, call {SUBMIT_TOOL} exactly once. If no problem is
-  found, submit status "no_problem_found".
+- Findings are problems only. Never list checks that passed or things that
+  look fine.
+- When you are done, call {SUBMIT_TOOL} exactly once:
+  - a problem found: status "problem_found", with a root_cause and findings;
+  - no problem found: status "no_problem_found", "findings": [], and no
+    root_cause or suggested_fix.
 """
 
 INITIAL_MESSAGE = (

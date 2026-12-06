@@ -437,8 +437,8 @@ def _read(path: Path) -> RunRecord:
 async def prompt_hash() -> str:
     """A fingerprint of everything the model is told: prompts and tool descriptions.
 
-    The prompts are frozen for M6; every result records this, and a test
-    pins it, so results from different prompts are never mixed by accident.
+    Every result records this, and a test pins it, so results from
+    different prompts are never mixed by accident (docs/benchmark.md).
     """
     server = create_server([Path()], live_tools=False)
     tools = await server.list_tools()
