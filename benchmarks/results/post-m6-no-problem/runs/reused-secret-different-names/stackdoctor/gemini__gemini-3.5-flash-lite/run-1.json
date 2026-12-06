@@ -1,0 +1,83 @@
+{
+  "scenario": "reused-secret-different-names",
+  "group": "decoy",
+  "agent": "stackdoctor",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-12-06T18:06:09.334375Z",
+  "git_commit": "605d4d8",
+  "prompt_hash": "d613ec3cf413cd39",
+  "agent_version": "0.1.0",
+  "settings": {
+    "thinking_level": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 1.875,
+  "input_tokens": 4817,
+  "output_tokens": 47,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.0015626,
+  "tool_calls": 2,
+  "model_calls": 3,
+  "score": {
+    "verdict": "no_problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": 0,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "no_problem_found",
+    "root_cause": null,
+    "findings": [],
+    "unsupported": [],
+    "suggested_fix": null,
+    "evidence": [],
+    "run": {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "settings": {
+        "thinking_level": "low"
+      },
+      "live": false,
+      "tool_calls": 2,
+      "model_calls": 3,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 1.875,
+      "input_tokens": 4817,
+      "output_tokens": 47,
+      "thinking_tokens": 0,
+      "estimated_cost_usd": 0.0015626,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "settings": {
+            "thinking_level": "low"
+          },
+          "model_calls": 3,
+          "retries": 0,
+          "input_tokens": 4817,
+          "output_tokens": 47,
+          "thinking_tokens": 0,
+          "estimated_cost_usd": 0.0015626,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

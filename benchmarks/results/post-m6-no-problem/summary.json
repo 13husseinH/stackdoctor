@@ -1,0 +1,56 @@
+{
+  "planned_runs": 10,
+  "finished_runs": 10,
+  "prompt_hashes": [
+    "d613ec3cf413cd39"
+  ],
+  "git_commits": [
+    "605d4d8"
+  ],
+  "columns": [
+    {
+      "agent": "stackdoctor",
+      "model": "gemini:gemini-3.5-flash-lite",
+      "runs_per_scenario": 1,
+      "runs": 5,
+      "scored_runs": 5,
+      "provider_failures": 0,
+      "status_correct": 4,
+      "bugs_found": 0,
+      "bugs_total": 0,
+      "root_cause_correct": 0,
+      "root_cause_runs": 0,
+      "false_alarms": 1,
+      "healthy_runs": 5,
+      "citations": 2,
+      "citations_on_key": 0,
+      "unsupported_claims": 0,
+      "median_seconds": 2.281,
+      "median_tokens": 5739,
+      "median_cost_usd": 0.0018250999999999999,
+      "total_cost_usd": 0.011309
+    },
+    {
+      "agent": "stackdoctor",
+      "model": "groq:openai/gpt-oss-120b",
+      "runs_per_scenario": 1,
+      "runs": 5,
+      "scored_runs": 5,
+      "provider_failures": 0,
+      "status_correct": 1,
+      "bugs_found": 0,
+      "bugs_total": 0,
+      "root_cause_correct": 0,
+      "root_cause_runs": 0,
+      "false_alarms": 0,
+      "healthy_runs": 5,
+      "citations": 0,
+      "citations_on_key": 0,
+      "unsupported_claims": 0,
+      "median_seconds": 1.625,
+      "median_tokens": 2994,
+      "median_cost_usd": 0.0006167999999999999,
+      "total_cost_usd": 0.003
+    }
+  ]
+}
