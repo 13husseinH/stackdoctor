@@ -31,9 +31,8 @@ tool, not an LLM wrapper.
    stay interchangeable behind hand-written adapters (`agent/providers/base.py`;
    no LiteLLM). Never hard-code one provider.
 
-HolmesGPT is an architectural reference and potential integration partner only.
-Do not fork it, copy its code, or make it a runtime dependency.
-See `docs/architecture.md`.
+Projects used as design references stay references: do not fork them, copy
+their code, or make them runtime dependencies.
 
 ## Security and engineering rules
 

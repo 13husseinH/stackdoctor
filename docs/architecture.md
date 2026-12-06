@@ -144,10 +144,6 @@ SDK's generic `Error executing tool <name>`, with no traceback.
 Any MCP-capable agent, such as HolmesGPT or Claude, can call StackDoctor's
 tools. StackDoctor does not depend on any particular agent.
 
-**HolmesGPT** is an architectural reference and a potential integration
-partner. It is not forked, not copied, and not a runtime dependency.
-StackDoctor contains no HolmesGPT source code.
-
 ## 4. Independent agent loop
 
 StackDoctor has its own lightweight investigation agent
