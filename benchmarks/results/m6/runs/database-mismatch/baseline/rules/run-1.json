@@ -1,0 +1,171 @@
+{
+  "scenario": "database-mismatch",
+  "group": "rule",
+  "agent": "baseline",
+  "model": null,
+  "run": 1,
+  "finished_at": "2026-11-29T04:49:39.360268Z",
+  "git_commit": "6c3a79a",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {},
+  "stop_reason": "completed",
+  "stop_detail": null,
+  "duration_seconds": 0.0,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.0,
+  "tool_calls": null,
+  "model_calls": null,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "database-name"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": null,
+    "citations": 2,
+    "citations_on_key": 2,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "stackdoctor-fault-database-mismatch",
+    "dependencies": [
+      {
+        "source": "api",
+        "target": "db",
+        "kind": "declared",
+        "via": "depends_on",
+        "condition": "service_started",
+        "variable": null,
+        "scheme": null,
+        "port": null
+      },
+      {
+        "source": "api",
+        "target": "db",
+        "kind": "inferred",
+        "via": "environment",
+        "condition": null,
+        "variable": "DATABASE_URL",
+        "scheme": "postgres",
+        "port": 5432
+      }
+    ],
+    "findings": [
+      {
+        "rule_id": "SD108",
+        "severity": "warning",
+        "title": "db does not create the database \"orders\"",
+        "message": "api connects to the database \"orders\", but db only creates \"app\". The connection fails (\"database does not exist\") unless an init script creates it.",
+        "service": "api",
+        "hint": "Use the database \"app\", or set POSTGRES_DB on db.",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "DATABASE_URL"
+            ],
+            "excerpt": "postgres://app:[REDACTED]@db:5432/orders"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "db",
+              "environment",
+              "POSTGRES_DB"
+            ],
+            "excerpt": "app"
+          }
+        ]
+      }
+    ],
+    "error_count": 0,
+    "warning_count": 1,
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "stackdoctor-fault-database-mismatch",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/orders"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_DB": "app",
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "stackdoctor-fault-database-mismatch_default"
+            }
+          }
+        }
+      }
+    ],
+    "live": null
+  }
+}

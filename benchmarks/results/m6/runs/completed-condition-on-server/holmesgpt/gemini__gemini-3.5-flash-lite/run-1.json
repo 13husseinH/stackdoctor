@@ -1,0 +1,43 @@
+{
+  "scenario": "completed-condition-on-server",
+  "group": "no_rule",
+  "agent": "holmesgpt",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-11-29T04:48:53.075460Z",
+  "git_commit": "6c3a79a",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 18.859,
+  "input_tokens": 10578,
+  "output_tokens": 239,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.003771,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "never-completes"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "Root cause: The `worker` service depends on `api` with `condition: service_completed_successfully`, but `api` has `restart: unless-stopped`, meaning it runs indefinitely as a long-running service and never successfully \"completes\" (exits with code 0). As a result, `worker` will never start because its startup condition on `api` can never be met.\n\nEvidence:\n- Evidence item `config`, path `services.worker.depends_on.api.condition`: `service_completed_successfully`\n- Evidence item `config`, path `services.api.restart`: `unless-stopped`\n\nFix: Change `worker`'s dependency condition on `api` from `service_completed_successfully` to `service_started` (or `service_healthy` if a healthcheck is added to `api`).\n\nVERDICT: problem_found",
+    "tool_calls": [
+      "discover_compose_project",
+      "validate_compose_project"
+    ]
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "scenario": "healthy-without-healthcheck",
+  "group": "rule",
+  "agent": "holmesgpt",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-11-29T04:50:29.876221Z",
+  "git_commit": "6c3a79a",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 15.344,
+  "input_tokens": 10706,
+  "output_tokens": 230,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.003787,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "no-healthcheck"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "**Root Cause:**\nThe `api` service depends on `db` with `condition: service_healthy`, but the `db` service does not define a healthcheck in the Compose configuration. Unless the underlying image defines one, `api` will never start because it waits indefinitely for a health status that will never be reported.\n\n**Evidence:**\n- Rule ID: `SD105`\n- Path `['services', 'api', 'depends_on', 'db', 'condition']`: `service_healthy` (config)\n- Path `['services', 'db', `healthcheck`]` : `(none)` (config)\n\n**Fix:**\nAdd a healthcheck to the `db` service in the Docker Compose file, or change the `api` service's dependency condition on `db` from `service_healthy` to `service_started`.\n\nVERDICT: problem_found",
+    "tool_calls": [
+      "validate_compose_project",
+      "discover_compose_project"
+    ]
+  }
+}

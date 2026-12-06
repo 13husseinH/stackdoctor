@@ -1,0 +1,219 @@
+{
+  "scenario": "split-networks-with-proxy",
+  "group": "decoy",
+  "agent": "baseline",
+  "model": null,
+  "run": 1,
+  "finished_at": "2026-11-29T05:51:48.801318Z",
+  "git_commit": "0f68e02",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {},
+  "stop_reason": "completed",
+  "stop_detail": null,
+  "duration_seconds": 0.0,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.0,
+  "tool_calls": null,
+  "model_calls": null,
+  "score": {
+    "verdict": "no_problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": 0,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "stackdoctor-bench-split-networks-with-proxy",
+    "dependencies": [
+      {
+        "source": "api",
+        "target": "db",
+        "kind": "declared",
+        "via": "depends_on",
+        "condition": "service_started",
+        "variable": null,
+        "scheme": null,
+        "port": null
+      },
+      {
+        "source": "api",
+        "target": "db",
+        "kind": "inferred",
+        "via": "environment",
+        "condition": null,
+        "variable": "DATABASE_URL",
+        "scheme": "postgres",
+        "port": 5432
+      },
+      {
+        "source": "proxy",
+        "target": "api",
+        "kind": "inferred",
+        "via": "environment",
+        "condition": null,
+        "variable": "UPSTREAM_URL",
+        "scheme": "http",
+        "port": 8000
+      },
+      {
+        "source": "web",
+        "target": "proxy",
+        "kind": "inferred",
+        "via": "environment",
+        "condition": null,
+        "variable": "API_URL",
+        "scheme": "http",
+        "port": 80
+      }
+    ],
+    "findings": [],
+    "error_count": 0,
+    "warning_count": 0,
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "stackdoctor-bench-split-networks-with-proxy",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "backend"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app",
+                "PORT": "8000"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [
+                "8000"
+              ],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "backend"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_DB": "app",
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            },
+            "proxy": {
+              "name": "proxy",
+              "image": "nginx:1.27-alpine",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 80,
+                  "published": "8080",
+                  "protocol": "tcp",
+                  "host_ip": null
+                }
+              ],
+              "networks": [
+                "backend",
+                "frontend"
+              ],
+              "depends_on": {},
+              "environment": {
+                "UPSTREAM_URL": "http://api:8000"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            },
+            "web": {
+              "name": "web",
+              "image": "example/web:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "frontend"
+              ],
+              "depends_on": {},
+              "environment": {
+                "API_URL": "http://proxy:80/api"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            }
+          },
+          "networks": {
+            "backend": {
+              "name": "backend",
+              "driver": null,
+              "external": false,
+              "resource_name": "stackdoctor-bench-split-networks-with-proxy_backend"
+            },
+            "frontend": {
+              "name": "frontend",
+              "driver": null,
+              "external": false,
+              "resource_name": "stackdoctor-bench-split-networks-with-proxy_frontend"
+            }
+          }
+        }
+      }
+    ],
+    "live": null
+  },
+  "provider_errors": 0,
+  "attempts": 1
+}

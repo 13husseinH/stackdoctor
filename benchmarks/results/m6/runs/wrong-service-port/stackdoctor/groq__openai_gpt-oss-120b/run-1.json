@@ -1,0 +1,83 @@
+{
+  "scenario": "wrong-service-port",
+  "group": "no_rule",
+  "agent": "stackdoctor",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 1,
+  "finished_at": "2026-12-04T06:55:41.682630Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "invalid_output",
+  "stop_detail": "arguments: Value error, status no_problem_found must not have a root_cause or findings",
+  "duration_seconds": 2.547,
+  "input_tokens": 4810,
+  "output_tokens": 402,
+  "thinking_tokens": 45,
+  "estimated_cost_usd": 0.0009897,
+  "tool_calls": 1,
+  "model_calls": 3,
+  "score": {
+    "verdict": "none",
+    "status_correct": false,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 1,
+    "root_cause_correct": false,
+    "citations": 0,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "incomplete",
+    "root_cause": null,
+    "findings": [],
+    "unsupported": [],
+    "suggested_fix": null,
+    "evidence": [],
+    "run": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 3,
+      "retries": 0,
+      "repairs": 1,
+      "duration_seconds": 2.547,
+      "input_tokens": 4810,
+      "output_tokens": 402,
+      "thinking_tokens": 45,
+      "estimated_cost_usd": 0.0009897,
+      "stop_reason": "invalid_output",
+      "stop_detail": "arguments: Value error, status no_problem_found must not have a root_cause or findings",
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 3,
+          "retries": 0,
+          "input_tokens": 4810,
+          "output_tokens": 402,
+          "thinking_tokens": 45,
+          "estimated_cost_usd": 0.0009897,
+          "stop_reason": "invalid_output",
+          "stop_detail": "arguments: Value error, status no_problem_found must not have a root_cause or findings"
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

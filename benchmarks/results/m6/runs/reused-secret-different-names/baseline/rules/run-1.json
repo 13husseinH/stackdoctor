@@ -1,0 +1,142 @@
+{
+  "scenario": "reused-secret-different-names",
+  "group": "decoy",
+  "agent": "baseline",
+  "model": null,
+  "run": 1,
+  "finished_at": "2026-11-29T04:53:02.937666Z",
+  "git_commit": "6c3a79a",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {},
+  "stop_reason": "completed",
+  "stop_detail": null,
+  "duration_seconds": 0.0,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.0,
+  "tool_calls": null,
+  "model_calls": null,
+  "score": {
+    "verdict": "no_problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": 0,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "stackdoctor-bench-reused-secret-different-names",
+    "dependencies": [
+      {
+        "source": "api",
+        "target": "db",
+        "kind": "declared",
+        "via": "depends_on",
+        "condition": "service_started",
+        "variable": null,
+        "scheme": null,
+        "port": null
+      },
+      {
+        "source": "api",
+        "target": "db",
+        "kind": "inferred",
+        "via": "environment",
+        "condition": null,
+        "variable": "DB_HOST",
+        "scheme": null,
+        "port": 5432
+      }
+    ],
+    "findings": [],
+    "error_count": 0,
+    "warning_count": 0,
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "stackdoctor-bench-reused-secret-different-names",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DB_HOST": "db",
+                "DB_NAME": "app",
+                "DB_PASSWORD": "[REDACTED]",
+                "DB_PORT": "5432",
+                "DB_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DB_PASSWORD": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_DB": "app",
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "stackdoctor-bench-reused-secret-different-names_default"
+            }
+          }
+        }
+      }
+    ],
+    "live": null
+  }
+}

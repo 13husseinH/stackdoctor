@@ -1,0 +1,43 @@
+{
+  "scenario": "shared-secret-mismatch",
+  "group": "no_rule",
+  "agent": "holmesgpt",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-11-29T05:51:48.795320Z",
+  "git_commit": "0f68e02",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 20.938,
+  "input_tokens": 10636,
+  "output_tokens": 110,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.003466,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "no_problem_found",
+    "status_correct": false,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 1,
+    "root_cause_correct": false,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "No integration problems were found in the Docker Compose project configuration. \n\nEvidence:\n- Config: `config` (services `api` correctly depends on `identity`, environment variable `IDENTITY_URL=http://identity:9000` matches the identity service port `9000`).\n\nVERDICT: no_problem_found",
+    "tool_calls": [
+      "validate_compose_project",
+      "discover_compose_project"
+    ]
+  },
+  "provider_errors": 0,
+  "attempts": 1
+}

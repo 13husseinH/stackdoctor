@@ -1,0 +1,235 @@
+{
+  "scenario": "wrong-service-port",
+  "group": "no_rule",
+  "agent": "stackdoctor",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 2,
+  "finished_at": "2026-12-04T07:05:13.271807Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 3.969,
+  "input_tokens": 5573,
+  "output_tokens": 1322,
+  "thinking_tokens": 7,
+  "estimated_cost_usd": 0.00163335,
+  "tool_calls": 1,
+  "model_calls": 3,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "wrong-port"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": false,
+    "citations": 2,
+    "citations_on_key": 2,
+    "unsupported_claims": 1
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "unsupported",
+    "root_cause": null,
+    "findings": [
+      {
+        "title": "Web service cannot reach API due to port mismatch",
+        "explanation": "Web expects API at http://api:8080, but API only exposes port 3000.",
+        "service": "web",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "web",
+              "environment",
+              "API_URL"
+            ],
+            "excerpt": "http://api:8080"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "expose",
+              0
+            ],
+            "excerpt": "3000"
+          }
+        ]
+      }
+    ],
+    "unsupported": [
+      {
+        "kind": "root_cause",
+        "title": "Root cause",
+        "explanation": "Port mismatch between web and api services prevents communication",
+        "problems": [
+          "evidence config:services.web is too broad; cite a more specific value",
+          "evidence config:services.api is too broad; cite a more specific value"
+        ]
+      }
+    ],
+    "suggested_fix": "Align the ports: either make the API listen on 8080 (set PORT=8080 and expose 8080) or change the web service's API_URL to http://api:3000.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app",
+                "PORT": "3000"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [
+                "3000"
+              ],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_DB": "app",
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            },
+            "web": {
+              "name": "web",
+              "image": "example/web:1.0",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 80,
+                  "published": "8080",
+                  "protocol": "tcp",
+                  "host_ip": null
+                }
+              ],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "api": {
+                  "service": "api",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "API_URL": "http://api:8080"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 3,
+      "retries": 0,
+      "repairs": 1,
+      "duration_seconds": 3.969,
+      "input_tokens": 5573,
+      "output_tokens": 1322,
+      "thinking_tokens": 7,
+      "estimated_cost_usd": 0.00163335,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 3,
+          "retries": 0,
+          "input_tokens": 5573,
+          "output_tokens": 1322,
+          "thinking_tokens": 7,
+          "estimated_cost_usd": 0.00163335,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

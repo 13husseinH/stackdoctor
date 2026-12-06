@@ -133,7 +133,7 @@ Ubuntu-only `.github/workflows/docker-integration.yml`, which is not part of
 | M6 | Diagnostic accuracy, evidence quality, latency, and cost benchmarking, including a comparison against HolmesGPT |
 | M7 | GitHub Actions deployment validation integration, documentation, and public v1.0 release |
 
-M7 completes the core project. **Current milestone: M5 complete → M6** (update this line
+M7 completes the core project. **Current milestone: M6 complete → M7** (update this line
 as milestones complete).
 
 ## Before starting

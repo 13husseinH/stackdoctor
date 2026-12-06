@@ -1,0 +1,83 @@
+{
+  "scenario": "basic",
+  "group": "healthy",
+  "agent": "stackdoctor",
+  "model": "groq:qwen/qwen3.8-27b",
+  "run": 1,
+  "finished_at": "2026-12-06T06:37:42.816048Z",
+  "git_commit": "f6a7bd5",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "invalid_output",
+  "stop_detail": "findings.0.evidence: List should have at least 1 item after validation, not 0; findings.1.evidence: List should have at least 1 item after validation, not 0; findings.2.evidence: List should have at least 1 item after validation, not 0",
+  "duration_seconds": 19.875,
+  "input_tokens": 4563,
+  "output_tokens": 525,
+  "thinking_tokens": 764,
+  "estimated_cost_usd": 0.008806399999999999,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "none",
+    "status_correct": false,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": 0,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "incomplete",
+    "root_cause": null,
+    "findings": [],
+    "unsupported": [],
+    "suggested_fix": null,
+    "evidence": [],
+    "run": {
+      "provider": "groq",
+      "model": "qwen/qwen3.8-27b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 2,
+      "model_calls": 2,
+      "retries": 0,
+      "repairs": 1,
+      "duration_seconds": 19.875,
+      "input_tokens": 4563,
+      "output_tokens": 525,
+      "thinking_tokens": 764,
+      "estimated_cost_usd": 0.008806399999999999,
+      "stop_reason": "invalid_output",
+      "stop_detail": "findings.0.evidence: List should have at least 1 item after validation, not 0; findings.1.evidence: List should have at least 1 item after validation, not 0; findings.2.evidence: List should have at least 1 item after validation, not 0",
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "qwen/qwen3.8-27b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 2,
+          "retries": 0,
+          "input_tokens": 4563,
+          "output_tokens": 525,
+          "thinking_tokens": 764,
+          "estimated_cost_usd": 0.008806399999999999,
+          "stop_reason": "invalid_output",
+          "stop_detail": "findings.0.evidence: List should have at least 1 item after validation, not 0; findings.1.evidence: List should have at least 1 item after validation, not 0; findings.2.evidence: List should have at least 1 item after validation, not 0"
+        }
+      ]
+    }
+  },
+  "provider_errors": 1,
+  "attempts": 1,
+  "tool_errors": 0
+}

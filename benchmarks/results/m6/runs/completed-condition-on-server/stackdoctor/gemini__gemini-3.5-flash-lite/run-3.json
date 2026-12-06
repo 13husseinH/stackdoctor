@@ -1,0 +1,216 @@
+{
+  "scenario": "completed-condition-on-server",
+  "group": "no_rule",
+  "agent": "stackdoctor",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 3,
+  "finished_at": "2026-12-04T07:05:51.354596Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "thinking_level": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 7.266,
+  "input_tokens": 3001,
+  "output_tokens": 342,
+  "thinking_tokens": 607,
+  "estimated_cost_usd": 0.0032728,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "never-completes"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 4,
+    "citations_on_key": 4,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "The worker service is configured to wait for the api service to complete successfully (service_completed_successfully), but api is a long-running server with restart: unless-stopped that runs indefinitely. Consequently, worker will never start.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "worker",
+            "depends_on",
+            "api",
+            "condition"
+          ],
+          "excerpt": "service_completed_successfully"
+        },
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "restart"
+          ],
+          "excerpt": "unless-stopped"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "Worker depends on API completing successfully, but API is a long-running service",
+        "explanation": "The worker service depends on the api service with the condition service_completed_successfully, but api is a long-running service configured with restart: unless-stopped which runs indefinitely and never exits successfully.",
+        "service": "worker",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "worker",
+              "depends_on",
+              "api",
+              "condition"
+            ],
+            "excerpt": "service_completed_successfully"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "restart"
+            ],
+            "excerpt": "unless-stopped"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Change the worker service's depends_on condition for the api service from service_completed_successfully to service_started (or remove the condition so it defaults to service_started), since api is a long-running service rather than a one-off task.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 8000,
+                  "published": "8000",
+                  "protocol": "tcp",
+                  "host_ip": null
+                }
+              ],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "API_TOKEN": "[REDACTED]",
+                "PORT": "8000"
+              },
+              "restart": "unless-stopped",
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "API_TOKEN": "secret-1"
+              }
+            },
+            "worker": {
+              "name": "worker",
+              "image": "example/worker:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "api": {
+                  "service": "api",
+                  "condition": "service_completed_successfully",
+                  "required": true
+                }
+              },
+              "environment": {
+                "API_URL": "http://api:8000"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "settings": {
+        "thinking_level": "low"
+      },
+      "live": false,
+      "tool_calls": 2,
+      "model_calls": 2,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 7.266,
+      "input_tokens": 3001,
+      "output_tokens": 342,
+      "thinking_tokens": 607,
+      "estimated_cost_usd": 0.0032728,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "settings": {
+            "thinking_level": "low"
+          },
+          "model_calls": 2,
+          "retries": 0,
+          "input_tokens": 3001,
+          "output_tokens": 342,
+          "thinking_tokens": 607,
+          "estimated_cost_usd": 0.0032728,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

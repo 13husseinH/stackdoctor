@@ -1,0 +1,185 @@
+{
+  "scenario": "localhost-reference",
+  "group": "rule",
+  "agent": "stackdoctor",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 3,
+  "finished_at": "2026-12-04T07:08:42.224047Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 2.875,
+  "input_tokens": 4318,
+  "output_tokens": 585,
+  "thinking_tokens": 17,
+  "estimated_cost_usd": 0.0010088999999999999,
+  "tool_calls": 1,
+  "model_calls": 3,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "localhost"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 2,
+    "citations_on_key": 2,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "API service is configured to connect to the database using localhost instead of the Docker Compose service name db, preventing inter‑service communication.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "environment",
+            "DATABASE_URL"
+          ],
+          "excerpt": "postgres://app:[REDACTED]@localhost:5432/app"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "api connects to localhost",
+        "explanation": "The DATABASE_URL environment variable of the api service points to localhost:5432. Inside the api container localhost resolves to the container itself, not the db service, so the API cannot reach the PostgreSQL database.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "DATABASE_URL"
+            ],
+            "excerpt": "postgres://app:[REDACTED]@localhost:5432/app"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Update the DATABASE_URL in the api service to use the db service name as the host, e.g., postgres://app:[REDACTED]@db:5432/app",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@localhost:5432/app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 3,
+      "retries": 0,
+      "repairs": 1,
+      "duration_seconds": 2.875,
+      "input_tokens": 4318,
+      "output_tokens": 585,
+      "thinking_tokens": 17,
+      "estimated_cost_usd": 0.0010088999999999999,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 3,
+          "retries": 0,
+          "input_tokens": 4318,
+          "output_tokens": 585,
+          "thinking_tokens": 17,
+          "estimated_cost_usd": 0.0010088999999999999,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

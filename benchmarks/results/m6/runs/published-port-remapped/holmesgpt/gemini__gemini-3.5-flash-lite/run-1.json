@@ -1,0 +1,41 @@
+{
+  "scenario": "published-port-remapped",
+  "group": "decoy",
+  "agent": "holmesgpt",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-11-29T04:53:02.937666Z",
+  "git_commit": "6c3a79a",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 20.375,
+  "input_tokens": 10628,
+  "output_tokens": 160,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.003588,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "no_problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "No integration problems found in the Docker Compose configuration (`validate_compose_project` reported 0 errors and 0 warnings, with valid service dependencies and environment variables correctly pointing from `api` to `db`).\n\nEvidence:\n- Item `config` (`compose_config`): Shows valid services (`api` and `db`), correct `depends_on` relationship, and matching `DATABASE_URL` pointing to `db:5432`.\n\nFix: No fix required.\n\nVERDICT: no_problem_found",
+    "tool_calls": [
+      "discover_compose_project",
+      "validate_compose_project"
+    ]
+  }
+}

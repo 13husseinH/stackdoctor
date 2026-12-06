@@ -1,0 +1,221 @@
+{
+  "scenario": "shared-secret-mismatch",
+  "group": "no_rule",
+  "agent": "stackdoctor",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 3,
+  "finished_at": "2026-12-04T07:11:51.677710Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "thinking_level": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 8.5,
+  "input_tokens": 4650,
+  "output_tokens": 326,
+  "thinking_tokens": 615,
+  "estimated_cost_usd": 0.0037475,
+  "tool_calls": 2,
+  "model_calls": 3,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "jwt-key"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 4,
+    "citations_on_key": 4,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "The JWT signing key used by the identity service and verification key used by the api service do not match (secret-1 vs secret-2).",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "environment",
+            "JWT_VERIFY_KEY"
+          ],
+          "excerpt": "[REDACTED]"
+        },
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "identity",
+            "environment",
+            "JWT_SIGNING_KEY"
+          ],
+          "excerpt": "[REDACTED]"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "Mismatched JWT signing and verification keys",
+        "explanation": "The API service is configured with JWT_VERIFY_KEY (secret-1) while the identity service is configured with a different JWT_SIGNING_KEY (secret-2). For symmetric JWT verification to succeed, both services must share the same key.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "JWT_VERIFY_KEY"
+            ],
+            "excerpt": "[REDACTED]"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "identity",
+              "environment",
+              "JWT_SIGNING_KEY"
+            ],
+            "excerpt": "[REDACTED]"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Configure both the identity service's JWT_SIGNING_KEY and the api service's JWT_VERIFY_KEY to use the exact same secret value.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 8000,
+                  "published": "8000",
+                  "protocol": "tcp",
+                  "host_ip": null
+                }
+              ],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "identity": {
+                  "service": "identity",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "IDENTITY_URL": "http://identity:9000",
+                "JWT_VERIFY_KEY": "[REDACTED]"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "JWT_VERIFY_KEY": "secret-1"
+              }
+            },
+            "identity": {
+              "name": "identity",
+              "image": "example/identity:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "JWT_SIGNING_KEY": "[REDACTED]",
+                "PORT": "9000"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [
+                "9000"
+              ],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "JWT_SIGNING_KEY": "secret-2"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "settings": {
+        "thinking_level": "low"
+      },
+      "live": false,
+      "tool_calls": 2,
+      "model_calls": 3,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 8.5,
+      "input_tokens": 4650,
+      "output_tokens": 326,
+      "thinking_tokens": 615,
+      "estimated_cost_usd": 0.0037475,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "settings": {
+            "thinking_level": "low"
+          },
+          "model_calls": 3,
+          "retries": 0,
+          "input_tokens": 4650,
+          "output_tokens": 326,
+          "thinking_tokens": 615,
+          "estimated_cost_usd": 0.0037475,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

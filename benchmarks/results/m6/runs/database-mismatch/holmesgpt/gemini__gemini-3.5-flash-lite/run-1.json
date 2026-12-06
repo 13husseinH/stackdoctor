@@ -1,0 +1,43 @@
+{
+  "scenario": "database-mismatch",
+  "group": "rule",
+  "agent": "holmesgpt",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-11-29T04:50:04.495871Z",
+  "git_commit": "6c3a79a",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 15.125,
+  "input_tokens": 10735,
+  "output_tokens": 203,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.003728,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "database-name"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "The `api` service connects to the database `orders`, but the `db` service is configured to create only the database `app`. This causes connection failures (\"database does not exist\").\n\n### Evidence\n- `config` at path `['services', 'api', 'environment', 'DATABASE_URL']`: `postgres://app:[REDACTED]@db:5432/orders`\n- `config` at path `['services', 'db', 'environment', 'POSTGRES_DB']`: `app`\n\n### Suggested Fix\nUpdate `DATABASE_URL` in the `api` service to connect to the `app` database, or set `POSTGRES_DB` to `orders` in the `db` service.\n\nVERDICT: problem_found",
+    "tool_calls": [
+      "validate_compose_project",
+      "discover_compose_project"
+    ]
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "scenario": "self-localhost",
+  "group": "decoy",
+  "agent": "holmesgpt",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-11-29T05:51:07.842256Z",
+  "git_commit": "0f68e02",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 20.61,
+  "input_tokens": 10746,
+  "output_tokens": 228,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.003794,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": false,
+    "false_alarm": true,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "**Root Cause:**\nService `api` has its `HEALTH_URL` environment variable configured to point to `localhost`, which refers to the `api` container itself rather than another service or network interface.\n\n**Evidence:**\n- Finding `SD104` (warning) via configuration analysis.\n- Path: `config` (`services.api.environment.HEALTH_URL`), excerpt: `http://localhost:3000/health`.\n\n**Suggested Fix:**\nUpdate `HEALTH_URL` in the `api` service environment to reference the correct hostname or loopback/port binding, or use the service name if checking externally (e.g. `http://0.0.0.0:3000/health` or `http://api:3000/health`).\n\nVERDICT: problem_found",
+    "tool_calls": [
+      "discover_compose_project",
+      "validate_compose_project"
+    ]
+  },
+  "provider_errors": 0,
+  "attempts": 1
+}

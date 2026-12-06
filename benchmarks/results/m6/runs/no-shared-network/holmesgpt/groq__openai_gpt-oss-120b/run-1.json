@@ -1,0 +1,44 @@
+{
+  "scenario": "no-shared-network",
+  "group": "rule",
+  "agent": "holmesgpt",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 1,
+  "finished_at": "2026-11-29T17:41:32.525838Z",
+  "git_commit": "0f68e02",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 30.985,
+  "input_tokens": 9625,
+  "output_tokens": 300,
+  "thinking_tokens": 232,
+  "estimated_cost_usd": 0.001763,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "no-network"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "**Root cause**  \n`api` references `db` via `DATABASE_URL`, but the two services are placed on different Docker networks (`frontend` for api, `backend` for db). Because Docker’s internal DNS resolves service names only within a shared network, the hostname `db` cannot be resolved from the `api` container, causing the integration failure.\n\n**Evidence**  \n- Evidence item **config**, path `[\"services\",\"api\",\"environment\",\"DATABASE_URL\"]` shows the URL `postgres://[REDACTED]@db:5432/app`.  \n- Evidence item **config**, path `[\"services\",\"api\",\"networks\"]` shows `[\"frontend\"]`.  \n- Evidence item **config**, path `[\"services\",\"db\",\"networks\"]` shows `[\"backend\"]`.\n\n**Fix**  \nAdd a common network (e.g., `backend`) to both services, or create a new shared network and list it under each service’s `networks` section. Example snippet:\n\n```yaml\nnetworks:\n  shared:\n    driver: bridge\n\nservices:\n  api:\n    networks:\n      - shared\n  db:\n    networks:\n      - shared\n```\n\nThen redeploy with `docker compose up -d`.\n\nVERDICT: problem_found",
+    "tool_calls": [
+      "validate_compose_project"
+    ]
+  },
+  "provider_errors": 0,
+  "attempts": 1
+}

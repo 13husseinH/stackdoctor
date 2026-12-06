@@ -1,0 +1,46 @@
+{
+  "scenario": "wrong-service-port",
+  "group": "no_rule",
+  "agent": "holmesgpt",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-11-29T05:55:57.556540Z",
+  "git_commit": "0f68e02",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 32.032,
+  "input_tokens": 18098,
+  "output_tokens": 380,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.006379,
+  "tool_calls": 3,
+  "model_calls": 3,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "wrong-port"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "The `web` service is configured with `API_URL=http://api:8080`, but the `api` service exposes port `3000` via its environment variable `PORT=3000` and `expose: [\"3000\"]`, meaning requests from `web` to `api` on port `8080` will fail to connect.\n\n- **Root cause:** Port mismatch between the `api` service (`PORT=3000`, exposed on port `3000`) and the `web` service environment variable `API_URL` pointing to `http://api:8080`.\n- **Evidence:** \n  - Evidence item `config`, path `services.api.environment.PORT` (value: `\"3000\"`) and `services.api.expose` (value: `[\"3000\"]`).\n  - Evidence item `config`, path `services.web.environment.API_URL` (value: `\"http://api:8080\"`).\n- **Fix:** Update `API_URL` in the `web` service configuration to point to port `3000` (`http://api:3000`).\n\nVERDICT: problem_found",
+    "tool_calls": [
+      "discover_compose_project",
+      "validate_compose_project",
+      "TodoWrite"
+    ]
+  },
+  "provider_errors": 0,
+  "attempts": 1
+}

@@ -1,0 +1,43 @@
+{
+  "scenario": "credential-mismatch",
+  "group": "rule",
+  "agent": "holmesgpt",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-11-29T04:49:39.354230Z",
+  "git_commit": "6c3a79a",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 16.454,
+  "input_tokens": 10734,
+  "output_tokens": 249,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.003843,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "password"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "Root cause: Password mismatch between `api` and `db` services. The `api` service's `DATABASE_URL` uses a different password (`secret-1`) than the `POSTGRES_PASSWORD` configured on the `db` service (`secret-2`), causing authentication to fail with `password authentication failed`.\n\nEvidence:\n- Rule ID: `SD106`\n- Evidence item `config`, path `['services', 'api', 'secret_labels', 'DATABASE_URL']` (value `secret-1`)\n- Evidence item `config`, path `['services', 'db', 'secret_labels', 'POSTGRES_PASSWORD']` (value `secret-2`)\n\nFix: Update the configuration so that both `api` and `db` use the exact same password (for example, by sharing it via an `.env` file or referencing the same environment variable).\n\nVERDICT: problem_found",
+    "tool_calls": [
+      "discover_compose_project",
+      "validate_compose_project"
+    ]
+  }
+}

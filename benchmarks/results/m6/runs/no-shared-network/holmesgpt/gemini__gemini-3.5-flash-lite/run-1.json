@@ -1,0 +1,43 @@
+{
+  "scenario": "no-shared-network",
+  "group": "rule",
+  "agent": "holmesgpt",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-11-29T04:52:07.243603Z",
+  "git_commit": "6c3a79a",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 24.765,
+  "input_tokens": 10635,
+  "output_tokens": 260,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.003841,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "no-network"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "Root cause:\nThe `api` service and the `db` service are attached to different, non-overlapping networks (`frontend` and `backend` respectively), preventing `api` from resolving or connecting to `db` via the hostname `db` specified in its `DATABASE_URL`.\n\nEvidence:\n- `config` at `[\"services\", \"api\", \"environment\", \"DATABASE_URL\"]`: `postgres://app:[REDACTED]@db:5432/app`\n- `config` at `[\"services\", \"api\", \"networks\"]`: `frontend`\n- `config` at `[\"services\", \"db\", \"networks\"]`: `backend`\n\nSuggested fix:\nUpdate the `networks` configuration in `docker-compose.yml` so that both the `api` and `db` services share a common network (for example, by adding `backend` to `api`'s networks or placing both on a shared network).\n\nVERDICT: problem_found",
+    "tool_calls": [
+      "discover_compose_project",
+      "validate_compose_project"
+    ]
+  }
+}

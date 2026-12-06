@@ -1,0 +1,185 @@
+{
+  "scenario": "localhost-reference",
+  "group": "rule",
+  "agent": "stackdoctor",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 2,
+  "finished_at": "2026-12-04T06:58:48.226140Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "thinking_level": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 6.547,
+  "input_tokens": 2623,
+  "output_tokens": 249,
+  "thinking_tokens": 0,
+  "estimated_cost_usd": 0.0014094,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "localhost"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 2,
+    "citations_on_key": 2,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "The DATABASE_URL environment variable in the api service references localhost instead of the db service hostname.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "environment",
+            "DATABASE_URL"
+          ],
+          "excerpt": "postgres://app:[REDACTED]@localhost:5432/app"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "API service connects to localhost instead of the database service",
+        "explanation": "The api service is configured with a DATABASE_URL pointing to localhost:5432. Within Docker Compose, 'localhost' refers to the container itself rather than the database service ('db'), preventing the API from connecting to the database.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "DATABASE_URL"
+            ],
+            "excerpt": "postgres://app:[REDACTED]@localhost:5432/app"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Update the DATABASE_URL environment variable in the api service to use 'db' as the hostname instead of 'localhost' (e.g., postgres://app:[REDACTED]@db:5432/app).",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@localhost:5432/app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "settings": {
+        "thinking_level": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 2,
+      "retries": 2,
+      "repairs": 0,
+      "duration_seconds": 6.547,
+      "input_tokens": 2623,
+      "output_tokens": 249,
+      "thinking_tokens": 0,
+      "estimated_cost_usd": 0.0014094,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "settings": {
+            "thinking_level": "low"
+          },
+          "model_calls": 2,
+          "retries": 2,
+          "input_tokens": 2623,
+          "output_tokens": 249,
+          "thinking_tokens": 0,
+          "estimated_cost_usd": 0.0014094,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 2,
+  "attempts": 1,
+  "tool_errors": 0
+}

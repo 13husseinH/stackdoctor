@@ -1,0 +1,255 @@
+{
+  "scenario": "completed-condition-on-server",
+  "group": "no_rule",
+  "agent": "stackdoctor",
+  "model": "groq:qwen/qwen3.8-27b",
+  "run": 1,
+  "finished_at": "2026-12-06T06:38:06.728745Z",
+  "git_commit": "f6a7bd5",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 13.797,
+  "input_tokens": 3825,
+  "output_tokens": 849,
+  "thinking_tokens": 1046,
+  "estimated_cost_usd": 0.01064,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "never-completes"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 7,
+    "citations_on_key": 3,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "worker depends_on api with condition 'service_completed_successfully', but api is a long-running process (it listens on port 8000 and is configured to restart unless-stopped). This condition only starts worker after the api container exits 0, which a healthy server never does; so worker never starts exactly when the api is up and reachable.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "worker",
+            "depends_on",
+            "api",
+            "condition"
+          ],
+          "excerpt": "service_completed_successfully"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "depends_on uses service_completed_successfully for a long-running service",
+        "explanation": "worker will not be started until the api container has completed successfully and exited. Because api is a persistent server, its running state (the one worker actually needs) is the opposite of what this condition waits for. Result: worker stays unstarted while the dependency is healthy, or, if api should complete, worker starts after api is already gone.",
+        "service": "worker",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "worker",
+              "depends_on",
+              "api",
+              "condition"
+            ],
+            "excerpt": "service_completed_successfully"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "restart"
+            ],
+            "excerpt": "unless-stopped"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "ports",
+              0,
+              "target"
+            ],
+            "excerpt": "8000"
+          }
+        ]
+      },
+      {
+        "title": "API_URL host and port are consistent",
+        "explanation": "The connection URL is not the problem: host 'api' is a valid default network alias, port 8000 matches api's listening port, and both services share the 'default' network. Noted to confirm the failure is in the start-order condition, not the address/port.",
+        "service": "worker",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "worker",
+              "environment",
+              "API_URL"
+            ],
+            "excerpt": "http://api:8000"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "ports",
+              0,
+              "target"
+            ],
+            "excerpt": "8000"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "networks"
+            ],
+            "excerpt": "default"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Change worker's depends_on condition to 'service_started' (or add a healthcheck to api and use 'service_healthy'), so worker starts once api is up rather than waiting for it to finish.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 8000,
+                  "published": "8000",
+                  "protocol": "tcp",
+                  "host_ip": null
+                }
+              ],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "API_TOKEN": "[REDACTED]",
+                "PORT": "8000"
+              },
+              "restart": "unless-stopped",
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "API_TOKEN": "secret-1"
+              }
+            },
+            "worker": {
+              "name": "worker",
+              "image": "example/worker:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "api": {
+                  "service": "api",
+                  "condition": "service_completed_successfully",
+                  "required": true
+                }
+              },
+              "environment": {
+                "API_URL": "http://api:8000"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "groq",
+      "model": "qwen/qwen3.8-27b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 2,
+      "model_calls": 2,
+      "retries": 3,
+      "repairs": 0,
+      "duration_seconds": 13.797,
+      "input_tokens": 3825,
+      "output_tokens": 849,
+      "thinking_tokens": 1046,
+      "estimated_cost_usd": 0.01064,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "qwen/qwen3.8-27b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 2,
+          "retries": 3,
+          "input_tokens": 3825,
+          "output_tokens": 849,
+          "thinking_tokens": 1046,
+          "estimated_cost_usd": 0.01064,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 3,
+  "attempts": 1,
+  "tool_errors": 0
+}

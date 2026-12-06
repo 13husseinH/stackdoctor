@@ -1,0 +1,200 @@
+{
+  "scenario": "healthy-without-healthcheck",
+  "group": "rule",
+  "agent": "stackdoctor",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 2,
+  "finished_at": "2026-12-04T06:57:59.579849Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "thinking_level": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 18.062,
+  "input_tokens": 4855,
+  "output_tokens": 285,
+  "thinking_tokens": 260,
+  "estimated_cost_usd": 0.002819,
+  "tool_calls": 2,
+  "model_calls": 3,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "no-healthcheck"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 3,
+    "citations_on_key": 3,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "The db service lacks a healthcheck definition while the api service depends on it with the service_healthy condition.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "db",
+            "healthcheck"
+          ],
+          "excerpt": "(none)"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "Service api depends on db with service_healthy condition, but db has no healthcheck",
+        "explanation": "The api service specifies a dependency on the db service with condition: service_healthy, but the db service does not define any healthcheck in its configuration. As a result, the api service will wait indefinitely or fail to start because the db service can never reach a healthy state.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "depends_on",
+              "db",
+              "condition"
+            ],
+            "excerpt": "service_healthy"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "db",
+              "healthcheck"
+            ],
+            "excerpt": "(none)"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Add an appropriate healthcheck to the db service in the Docker Compose file, or change the api service's dependency condition on db to service_started.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_healthy",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "settings": {
+        "thinking_level": "low"
+      },
+      "live": false,
+      "tool_calls": 2,
+      "model_calls": 3,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 18.062,
+      "input_tokens": 4855,
+      "output_tokens": 285,
+      "thinking_tokens": 260,
+      "estimated_cost_usd": 0.002819,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "settings": {
+            "thinking_level": "low"
+          },
+          "model_calls": 3,
+          "retries": 0,
+          "input_tokens": 4855,
+          "output_tokens": 285,
+          "thinking_tokens": 260,
+          "estimated_cost_usd": 0.002819,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

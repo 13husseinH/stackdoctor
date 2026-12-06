@@ -1,0 +1,83 @@
+{
+  "scenario": "reused-secret-different-names",
+  "group": "decoy",
+  "agent": "stackdoctor",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 2,
+  "finished_at": "2026-12-04T07:00:48.805471Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "thinking_level": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 5.985,
+  "input_tokens": 7044,
+  "output_tokens": 124,
+  "thinking_tokens": 423,
+  "estimated_cost_usd": 0.0034806999999999998,
+  "tool_calls": 2,
+  "model_calls": 4,
+  "score": {
+    "verdict": "no_problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": 0,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "no_problem_found",
+    "root_cause": null,
+    "findings": [],
+    "unsupported": [],
+    "suggested_fix": null,
+    "evidence": [],
+    "run": {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "settings": {
+        "thinking_level": "low"
+      },
+      "live": false,
+      "tool_calls": 2,
+      "model_calls": 4,
+      "retries": 1,
+      "repairs": 1,
+      "duration_seconds": 5.985,
+      "input_tokens": 7044,
+      "output_tokens": 124,
+      "thinking_tokens": 423,
+      "estimated_cost_usd": 0.0034806999999999998,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "settings": {
+            "thinking_level": "low"
+          },
+          "model_calls": 4,
+          "retries": 1,
+          "input_tokens": 7044,
+          "output_tokens": 124,
+          "thinking_tokens": 423,
+          "estimated_cost_usd": 0.0034806999999999998,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 1,
+  "attempts": 1,
+  "tool_errors": 0
+}

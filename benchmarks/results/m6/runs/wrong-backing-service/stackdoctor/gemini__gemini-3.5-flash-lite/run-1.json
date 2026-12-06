@@ -1,0 +1,242 @@
+{
+  "scenario": "wrong-backing-service",
+  "group": "no_rule",
+  "agent": "stackdoctor",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 1,
+  "finished_at": "2026-12-04T06:54:57.532276Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "thinking_level": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 6.797,
+  "input_tokens": 5617,
+  "output_tokens": 267,
+  "thinking_tokens": 464,
+  "estimated_cost_usd": 0.0035126,
+  "tool_calls": 2,
+  "model_calls": 3,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "redis-host"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 2,
+    "citations_on_key": 2,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "The worker service is configured with REDIS_URL pointing to the RabbitMQ service ('queue') instead of the Redis cache service ('cache').",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "worker",
+            "environment",
+            "REDIS_URL"
+          ],
+          "excerpt": "redis://queue:6379/0"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "REDIS_URL points to the queue service instead of cache",
+        "explanation": "The worker service's REDIS_URL environment variable connects to host 'queue' on port 6379, but 'queue' is running RabbitMQ while the Redis cache is provided by the 'cache' service.",
+        "service": "worker",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "worker",
+              "environment",
+              "REDIS_URL"
+            ],
+            "excerpt": "redis://queue:6379/0"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Update the worker service's REDIS_URL environment variable to point to the 'cache' service instead of 'queue' (e.g., redis://cache:6379/0).",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "cache": {
+              "name": "cache",
+              "image": "redis:7-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {},
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_DB": "app",
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            },
+            "queue": {
+              "name": "queue",
+              "image": "rabbitmq:4-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {},
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            },
+            "worker": {
+              "name": "worker",
+              "image": "example/worker:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "cache": {
+                  "service": "cache",
+                  "condition": "service_started",
+                  "required": true
+                },
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                },
+                "queue": {
+                  "service": "queue",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "AMQP_URL": "amqp://queue:5672",
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app",
+                "REDIS_URL": "redis://queue:6379/0"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "settings": {
+        "thinking_level": "low"
+      },
+      "live": false,
+      "tool_calls": 2,
+      "model_calls": 3,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 6.797,
+      "input_tokens": 5617,
+      "output_tokens": 267,
+      "thinking_tokens": 464,
+      "estimated_cost_usd": 0.0035126,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "settings": {
+            "thinking_level": "low"
+          },
+          "model_calls": 3,
+          "retries": 0,
+          "input_tokens": 5617,
+          "output_tokens": 267,
+          "thinking_tokens": 464,
+          "estimated_cost_usd": 0.0035126,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

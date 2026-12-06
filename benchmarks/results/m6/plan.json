@@ -1,0 +1,21 @@
+{
+  "agents": [
+    "baseline",
+    "stackdoctor",
+    "holmesgpt"
+  ],
+  "models": [
+    "gemini:gemini-3.5-flash-lite",
+    "groq:openai/gpt-oss-120b"
+  ],
+  "runs": 3,
+  "runs_for": {
+    "holmesgpt:groq:openai/gpt-oss-120b": 1,
+    "holmesgpt:gemini:gemini-3.5-flash-lite": 1
+  },
+  "scenarios": null,
+  "dropped": {
+    "gemini:gemini-3.8-flash": "too often unavailable on the free tier to benchmark",
+    "groq:qwen/qwen3.8-27b": "rejected by Groq's free-tier limit of 1,000 output tokens per minute, which it applies to each request's expected output"
+  }
+}

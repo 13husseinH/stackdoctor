@@ -1,0 +1,217 @@
+{
+  "scenario": "shared-secret-mismatch",
+  "group": "no_rule",
+  "agent": "stackdoctor",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 1,
+  "finished_at": "2026-12-04T06:53:12.957490Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 3.843,
+  "input_tokens": 4809,
+  "output_tokens": 1034,
+  "thinking_tokens": 83,
+  "estimated_cost_usd": 0.0013915499999999999,
+  "tool_calls": 1,
+  "model_calls": 3,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 1,
+    "root_cause_correct": false,
+    "citations": 4,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "Identity service has no healthcheck, causing race condition where API starts before Identity is listening.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "identity",
+            "healthcheck"
+          ],
+          "excerpt": "(none)"
+        },
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "environment",
+            "IDENTITY_URL"
+          ],
+          "excerpt": "http://identity:9000"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "API may start before Identity is ready",
+        "explanation": "API depends on Identity via environment URL but Identity lacks a healthcheck, so Compose only waits for container start.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "IDENTITY_URL"
+            ],
+            "excerpt": "http://identity:9000"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "identity",
+              "healthcheck"
+            ],
+            "excerpt": "(none)"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Add a healthcheck to the identity service (e.g., curl http://localhost:9000/health) and change api's depends_on to condition: service_healthy so Compose waits for identity to be healthy before starting api.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 8000,
+                  "published": "8000",
+                  "protocol": "tcp",
+                  "host_ip": null
+                }
+              ],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "identity": {
+                  "service": "identity",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "IDENTITY_URL": "http://identity:9000",
+                "JWT_VERIFY_KEY": "[REDACTED]"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "JWT_VERIFY_KEY": "secret-1"
+              }
+            },
+            "identity": {
+              "name": "identity",
+              "image": "example/identity:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "JWT_SIGNING_KEY": "[REDACTED]",
+                "PORT": "9000"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [
+                "9000"
+              ],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "JWT_SIGNING_KEY": "secret-2"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 3,
+      "retries": 0,
+      "repairs": 1,
+      "duration_seconds": 3.843,
+      "input_tokens": 4809,
+      "output_tokens": 1034,
+      "thinking_tokens": 83,
+      "estimated_cost_usd": 0.0013915499999999999,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 3,
+          "retries": 0,
+          "input_tokens": 4809,
+          "output_tokens": 1034,
+          "thinking_tokens": 83,
+          "estimated_cost_usd": 0.0013915499999999999,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

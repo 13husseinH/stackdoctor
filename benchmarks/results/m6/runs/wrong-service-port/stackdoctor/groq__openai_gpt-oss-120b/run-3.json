@@ -1,0 +1,264 @@
+{
+  "scenario": "wrong-service-port",
+  "group": "no_rule",
+  "agent": "stackdoctor",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 3,
+  "finished_at": "2026-12-04T07:14:43.570237Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 4.188,
+  "input_tokens": 2760,
+  "output_tokens": 1035,
+  "thinking_tokens": 7,
+  "estimated_cost_usd": 0.0010391999999999999,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "wrong-port"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": false,
+    "citations": 5,
+    "citations_on_key": 1,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "Mismatched ports and missing secret propagation prevent web→api and api→db communication.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "expose"
+          ],
+          "excerpt": "3000"
+        },
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "environment",
+            "DATABASE_URL"
+          ],
+          "excerpt": "postgres://app:[REDACTED]@db:5432/app"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "API service missing database password secret",
+        "explanation": "The DATABASE_URL contains a password secret that is only attached to the db service, so the api container cannot access it and will fail to authenticate.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "environment",
+              "DATABASE_URL"
+            ],
+            "excerpt": "postgres://app:[REDACTED]@db:5432/app"
+          }
+        ]
+      },
+      {
+        "title": "Web service points to wrong API port",
+        "explanation": "API_URL uses http://api:8080 but the api service only exposes port 3000 internally, causing connection failures.",
+        "service": "web",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "web",
+              "environment",
+              "API_URL"
+            ],
+            "excerpt": "http://api:8080"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "expose"
+            ],
+            "excerpt": "3000"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Update the api service to expose port 8080 (or change web's API_URL to use port 3000) and add the database password secret to the api service so it can resolve DATABASE_URL at runtime.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app",
+                "PORT": "3000"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [
+                "3000"
+              ],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_DB": "app",
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-1"
+              }
+            },
+            "web": {
+              "name": "web",
+              "image": "example/web:1.0",
+              "has_build": false,
+              "ports": [
+                {
+                  "target": 80,
+                  "published": "8080",
+                  "protocol": "tcp",
+                  "host_ip": null
+                }
+              ],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "api": {
+                  "service": "api",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "API_URL": "http://api:8080"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {}
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 2,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 4.188,
+      "input_tokens": 2760,
+      "output_tokens": 1035,
+      "thinking_tokens": 7,
+      "estimated_cost_usd": 0.0010391999999999999,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 2,
+          "retries": 0,
+          "input_tokens": 2760,
+          "output_tokens": 1035,
+          "thinking_tokens": 7,
+          "estimated_cost_usd": 0.0010391999999999999,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

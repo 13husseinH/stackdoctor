@@ -1,0 +1,211 @@
+{
+  "scenario": "credential-mismatch",
+  "group": "rule",
+  "agent": "stackdoctor",
+  "model": "gemini:gemini-3.5-flash-lite",
+  "run": 2,
+  "finished_at": "2026-12-04T06:56:48.436340Z",
+  "git_commit": "9abf75f",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "thinking_level": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 8.094,
+  "input_tokens": 3170,
+  "output_tokens": 333,
+  "thinking_tokens": 96,
+  "estimated_cost_usd": 0.0020235,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "password"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 4,
+    "citations_on_key": 4,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "The api service's DATABASE_URL password does not match the POSTGRES_PASSWORD configured for the db service.",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "secret_labels",
+            "DATABASE_URL"
+          ],
+          "excerpt": "secret-1"
+        },
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "db",
+            "secret_labels",
+            "POSTGRES_PASSWORD"
+          ],
+          "excerpt": "secret-2"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "Database password mismatch between api and db",
+        "explanation": "The DATABASE_URL environment variable in the api service uses a password (secret-1) that does not match the POSTGRES_PASSWORD set in the db service (secret-2), resulting in authentication failure when the api service tries to connect to the database.",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "secret_labels",
+              "DATABASE_URL"
+            ],
+            "excerpt": "secret-1"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "db",
+              "secret_labels",
+              "POSTGRES_PASSWORD"
+            ],
+            "excerpt": "secret-2"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Ensure that the password used in the DATABASE_URL environment variable for the api service matches the POSTGRES_PASSWORD configured for the db service (e.g., by using a shared env_file or matching environment variables).",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-2"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "settings": {
+        "thinking_level": "low"
+      },
+      "live": false,
+      "tool_calls": 2,
+      "model_calls": 2,
+      "retries": 0,
+      "repairs": 0,
+      "duration_seconds": 8.094,
+      "input_tokens": 3170,
+      "output_tokens": 333,
+      "thinking_tokens": 96,
+      "estimated_cost_usd": 0.0020235,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.5-flash-lite",
+          "settings": {
+            "thinking_level": "low"
+          },
+          "model_calls": 2,
+          "retries": 0,
+          "input_tokens": 3170,
+          "output_tokens": 333,
+          "thinking_tokens": 96,
+          "estimated_cost_usd": 0.0020235,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 0,
+  "attempts": 1,
+  "tool_errors": 0
+}

@@ -1,0 +1,44 @@
+{
+  "scenario": "host-port-internal",
+  "group": "rule",
+  "agent": "holmesgpt",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 1,
+  "finished_at": "2026-11-29T17:38:25.749910Z",
+  "git_commit": "0f68e02",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.48.0",
+  "settings": {
+    "max_steps": "10"
+  },
+  "stop_reason": "answered",
+  "stop_detail": null,
+  "duration_seconds": 39.671,
+  "input_tokens": 9624,
+  "output_tokens": 266,
+  "thinking_tokens": 301,
+  "estimated_cost_usd": 0.001784,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "host-port"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": null,
+    "citations_on_key": null,
+    "unsupported_claims": null
+  },
+  "answer": {
+    "text": "**Root cause**  \nThe `api` service’s `DATABASE_URL` points to `db:5433`. Port 5433 is the **host‑published** port of the `db` container, while other containers must reach the database on its **container port** 5432. This mismatch makes the API unable to connect to the database.\n\n**Evidence**  \n- Evidence item **config**, path `[\"services\",\"api\",\"environment\",\"DATABASE_URL\"]` → `postgres://app:[REDACTED]@db:5433/app`  \n- Evidence item **config**, path `[\"services\",\"db\",\"ports\",0]` → `{ \"published\":\"5433\", \"target\":5432 }`\n\n**Fix**  \nEdit `docker-compose.yml` (or the environment file) so that the API uses the container port:\n\n```yaml\nservices:\n  api:\n    environment:\n      DATABASE_URL: postgres://app:[REDACTED]@db:5432/app\n```\n\nor remove the host‑port mapping if it isn’t needed.\n\nVERDICT: problem_found",
+    "tool_calls": [
+      "validate_compose_project"
+    ]
+  },
+  "provider_errors": 0,
+  "attempts": 1
+}
