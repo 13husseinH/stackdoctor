@@ -102,30 +102,38 @@ or set `UV_ENV_FILE` (see
 HolmesGPT gets the key from these same variables.
 
 By default `run` runs every scenario with `validate` alone (once: it is
-deterministic), and with StackDoctor's agent and HolmesGPT on three models.
+deterministic), and with StackDoctor's agent and HolmesGPT on two models.
 M6 trims the runs to fit the free tiers' daily quotas: Groq allows 200,000
-tokens a day per model, so the full plan (three runs of everything, 361
-runs) would take weeks.
+tokens a day per model, so three runs of everything (247 runs) would take
+days.
 
 | Agent | Model | Runs per scenario | Runs |
 |---|---|---|---|
 | `validate` alone | none | 1 | 19 |
 | StackDoctor | `groq:openai/gpt-oss-120b` | 3 | 57 |
 | StackDoctor | `gemini:gemini-3.5-flash-lite` | 3 | 57 |
-| StackDoctor | `groq:qwen/qwen3.8-27b` | **1** | 19 |
 | HolmesGPT | `groq:openai/gpt-oss-120b` | **1** | 19 |
 | HolmesGPT | `gemini:gemini-3.5-flash-lite` | **1** | 19 |
-| HolmesGPT | `groq:qwen/qwen3.8-27b` | not run | 0 |
-| | | | **190** |
+| | | | **171** |
 
-`gemini:gemini-3.8-flash`, StackDoctor's default model, is **dropped**: it
-was too often unavailable on the free tier to benchmark. Its free tier
-allows 20 requests a day, and during M6 Google's servers kept failing
-(timeouts, 503 and 504 errors) on the runs that did start.
-`runner.DROPPED_MODELS` holds the drop and its reason. The report names it
-and counts its saved runs from the run files: how each one ended and how
-many provider errors it hit. Those runs stay on disk but are not counted.
-Giving the model with `--models` runs it again.
+Two models are **dropped**. `runner.DROPPED_MODELS` holds each drop and its
+reason. The report names them and counts their saved runs from the run
+files: how each one ended and how many provider errors it hit. Those runs
+stay on disk but are not counted. Giving a dropped model with `--models`
+runs it again.
+
+- `gemini:gemini-3.8-flash`, StackDoctor's default model, was too often
+  unavailable on the free tier to benchmark. Its free tier allows 20
+  requests a day, and during M6 Google's servers kept failing (timeouts, 503
+  and 504 errors) on the runs that did start.
+- `groq:qwen/qwen3.8-27b` (planned for StackDoctor only, 1 run per scenario)
+  hits Groq's free-tier limit of 1,000 output tokens per minute. Groq checks
+  each request against it using its own estimate of the output, and rejects
+  a request estimated above the limit outright ("Request too large"), so
+  waiting does not help. 3 of its 19 runs finished before a request was
+  estimated at 1,006 tokens, and the next try at 1,220. StackDoctor's
+  OpenAI-compatible adapter does not set `max_tokens`
+  ([known issue](known-issues.md#groq-can-reject-requests-for-their-expected-output)).
 
 StackDoctor's agent gets three runs on one model per provider, to show how
 consistent it is. The other columns have one run per scenario, so their
