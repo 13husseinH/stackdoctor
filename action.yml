@@ -77,8 +77,9 @@ runs:
         SD_LIVE_TIMEOUT: ${{ inputs.live-timeout }}
       run: |
         set -uo pipefail
-        report="$RUNNER_TEMP/stackdoctor-report.json"
-        rm -f "$report"
+        # A directory of its own per run, so a later use of the action in the
+        # same job does not replace this run's report.
+        report="$(mktemp -d "$RUNNER_TEMP/stackdoctor-XXXXXX")/report.json"
         args=(validate "$SD_PATH" --github --fail-on "$SD_FAIL_ON" --json-file "$report")
         while IFS= read -r file; do
           file="${file#"${file%%[![:space:]]*}"}"

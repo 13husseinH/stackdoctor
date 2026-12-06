@@ -59,7 +59,7 @@ config`, so no Docker daemon is needed unless `live` is on.
 |---|---|
 | `exit-code` | 0 no findings at or above `fail-on`, 1 such findings, 2 invalid input, 3 the project could not be discovered, 4 live checks could not run. |
 | `errors`, `warnings` | Numbers of findings. |
-| `report` | Path of the JSON report (in `$RUNNER_TEMP`), for `actions/upload-artifact`. Empty if there is none. Its format is the [validation report schema](schema/validation-report.schema.json). |
+| `report` | Path of the JSON report (in a new directory under `$RUNNER_TEMP` for each run), for `actions/upload-artifact`. Empty if there is none. Its format is the [validation report schema](schema/validation-report.schema.json). |
 
 To keep going after findings and decide later, add `continue-on-error: true`
 and read `steps.<id>.outputs.exit-code`.
