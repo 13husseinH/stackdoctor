@@ -133,6 +133,7 @@ run against a [corpus of 39 real-world Compose projects](docs/corpus-review.md).
 | `stackdoctor validate` | Checks the configuration for integration problems; `--live` also checks the running containers | Docker CLI (and a running project for `--live`) |
 | `stackdoctor diagnose` | Investigates with an AI agent and explains the root cause | Docker CLI, a provider's extra and its API key (or a local Ollama server) |
 | `stackdoctor mcp` | Serves the same tools to MCP clients such as Claude or HolmesGPT | Docker CLI |
+| [GitHub Action](docs/github-action.md) | Runs `validate` in a workflow, with annotations and a job summary | A Linux runner |
 
 All of them are read-only and have `--help`. `scan`, `validate` and
 `diagnose` take the project directory as an optional argument (default: the
@@ -197,6 +198,24 @@ error   SD103  api  db:5433 is a host port
 The report includes the evidence items themselves, so every reference can be
 checked against the report alone. The `--json` output follows a versioned
 [JSON Schema](docs/schema/validation-report.schema.json).
+
+### In GitHub Actions
+
+The [StackDoctor action](docs/github-action.md) runs `validate` in a
+workflow: findings become annotations on the Compose file, a findings table
+goes to the job summary, and the step fails on findings. No AI and no API key.
+
+```yaml
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: 13husseinH/stackdoctor@v1.0.0   # or a full commit SHA
+        with:
+          path: deploy                        # the directory with compose.yaml
+```
+
+With `live: "true"` it also checks a stack the workflow started. An opt-in
+AI diagnosis job is shown in the [action's docs](docs/github-action.md).
 
 #### Checking the running project
 
@@ -416,7 +435,7 @@ issues left for later are listed in [docs/known-issues.md](docs/known-issues.md)
 - [x] **M3**: Live connectivity, PostgreSQL diagnostics, and structured evidence
 - [x] **M4**: Independent agentic AI engine
 - [x] **M5**: Multiple LLM providers and agent reliability improvements
-- [ ] **M6**: Accuracy, evidence quality, latency, and cost benchmarking, including a [comparison against HolmesGPT](docs/holmesgpt-comparison.md)
+- [x] **M6**: Accuracy, evidence quality, latency, and cost benchmarking, including a [comparison against HolmesGPT](docs/holmesgpt-comparison.md) ([results](docs/comparison/m6-results.md))
 - [ ] **M7**: GitHub Actions deployment validation, documentation, and v1.0 release
 
 The initial ecosystem is Docker Compose, PostgreSQL, REST APIs, and container
@@ -470,7 +489,15 @@ diagnostic data from real systems in public issues.
 
 ## License
 
-Licensed under the [Apache License 2.0](LICENSE).
+Licensed under the [Apache License 2.0](LICENSE). Changes are listed in
+[CHANGELOG.md](CHANGELOG.md).
+
+StackDoctor contains no third-party source code. Its dependencies are
+installed separately under their own licenses: MIT for `typer`, `pydantic`
+and `mcp`, and Apache-2.0 for the optional `google-genai`, `openai` and
+`anthropic`. The real-world corpus in `tests/corpus/` is derived from
+[docker/awesome-compose](https://github.com/docker/awesome-compose) (CC0-1.0;
+see [its README](tests/corpus/README.md)).
 
 StackDoctor is an independent project. It uses
 [HolmesGPT](https://github.com/HolmesGPT/holmesgpt) as an architectural

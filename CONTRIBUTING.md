@@ -1,7 +1,7 @@
 # Contributing to StackDoctor
 
-Thanks for your interest in StackDoctor. The project is in early development,
-so expect the workflow below to evolve.
+Thanks for your interest in StackDoctor. This guide covers local setup,
+the checks every change must pass, and how pull requests are made.
 
 ## Local setup
 
@@ -208,8 +208,9 @@ chore: update development tooling
    summary, related issue, testing performed, security considerations, and
    documentation changes.
 3. CI must pass. The `ci-success` check summarizes all CI jobs. The
-   `Docker integration` workflow also runs; it is not a required check yet, but
-   a failure there should be investigated before merging.
+   `Docker integration` and `Action self-test` workflows also run. They need
+   Docker, so they are not part of `ci-success`, but a failure there should be
+   investigated before merging.
 4. Keep PRs focused. Unrelated changes belong in separate PRs.
 
 ## Security
