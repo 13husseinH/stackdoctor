@@ -12,7 +12,7 @@ communication, detects misconfigurations, investigates failures, and produces
 evidence-backed diagnostic reports. It must be a genuinely useful engineering
 tool, not an LLM wrapper.
 
-- Repository: https://github.com/13husseinH/stackdoctor (private)
+- Repository: https://github.com/13husseinH/stackdoctor
 - Target commands: `stackdoctor scan`, `validate`, `diagnose [--provider gemini|groq|anthropic|ollama|openai-compatible]`
 - Initial ecosystem: Docker Compose, PostgreSQL, REST APIs, container networking.
   Kubernetes, Redis, Podman, Prometheus, and OpenTelemetry are post-v1.0 options.
@@ -73,8 +73,10 @@ See `docs/architecture.md`.
   other OpenAI-compatible APIs) and `anthropic` as `stackdoctor[anthropic]`,
   both also in the dev group. Live tests: `--run-groq`, `--run-anthropic`,
   `--run-ollama`, `--run-openai-compatible`; opt-in, never in CI.
-- License: Apache-2.0. The version (`0.1.0`) lives only in `pyproject.toml`;
-  code reads it via `importlib.metadata`.
+- License: Apache-2.0. The version (`1.0.0`) lives only in `pyproject.toml`
+  (and `uv.lock`; change it with `uv version`); code reads it via
+  `importlib.metadata`. Releases are GitHub Releases, never PyPI (the name
+  there belongs to an unrelated project).
 
 **Only install dependencies the current milestone needs.** No agent frameworks,
 Docker SDKs, database clients, or AI provider packages ahead of time. Add them
@@ -102,8 +104,11 @@ CI (`.github/workflows/ci.yml`): quality job on Ubuntu/3.12, test matrix on
 Ubuntu+Windows × 3.12+3.13, and a stable `ci-success` gate. Actions are pinned
 to full commit SHAs. CI must not need Docker, external services, or API keys.
 Live Docker tests (`docker` marker, `--run-docker`) run in the separate
-Ubuntu-only `.github/workflows/docker-integration.yml`, which is not part of
-`ci-success`.
+Ubuntu-only `.github/workflows/docker-integration.yml`, and the GitHub Action
+(`action.yml`) is tested by `.github/workflows/action-selftest.yml`. Neither
+is part of `ci-success`. `.github/workflows/release.yml` publishes a GitHub
+Release when a `v*.*.*` tag on `main` matches the version; pushing a tag
+needs the user's go-ahead.
 
 ## Git workflow
 
@@ -134,8 +139,8 @@ Ubuntu-only `.github/workflows/docker-integration.yml`, which is not part of
 | M6 | Diagnostic accuracy, evidence quality, latency, and cost benchmarking, including a comparison against HolmesGPT |
 | M7 | GitHub Actions deployment validation integration, documentation, and public v1.0 release |
 
-M7 completes the core project. **Current milestone: M6 complete → M7** (update this line
-as milestones complete).
+M7 completes the core project. **Current milestone: M7 complete (v1.0.0)**; later
+work is post-v1.0 (update this line as milestones complete).
 
 ## Before starting
 

@@ -1,6 +1,6 @@
 [project]
 name = "stackdoctor"
-version = "0.1.0"
+version = "1.0.0"
 description = "AI-powered integration validation and root cause analysis for containerized applications."
 readme = "README.md"
 license = "Apache-2.0"
@@ -8,7 +8,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "Hussein Haidar Ahmad" }]
 requires-python = ">=3.12"
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",

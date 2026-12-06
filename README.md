@@ -22,10 +22,11 @@
 
 </div>
 
-> [!WARNING]
-> StackDoctor is in **pre-alpha**, and interfaces may still change. It is not
-> published on PyPI yet: install it from source (see [Quickstart](#quickstart)).
-> The `stackdoctor` package currently on PyPI is an unrelated project.
+> [!NOTE]
+> StackDoctor **v1.0** is released on
+> [GitHub Releases](https://github.com/13husseinH/stackdoctor/releases), not on
+> PyPI: the `stackdoctor` package on PyPI is an unrelated project. Install it
+> as shown in [Quickstart](#quickstart).
 
 ## Why StackDoctor
 
@@ -91,13 +92,18 @@ uv run stackdoctor scan path/to/project       # services, networks, dependencies
 uv run stackdoctor validate path/to/project   # integration problems
 ```
 
-To get a `stackdoctor` command outside the clone, install it as a uv tool
-from the clone. The extras add AI providers (`gemini`; `openai` for Groq,
-Ollama and other OpenAI-compatible APIs; `anthropic`):
+To get a `stackdoctor` command, install a release as a uv tool, without a
+clone. The extras add AI providers (`gemini`; `openai` for Groq, Ollama and
+other OpenAI-compatible APIs; `anthropic`):
 
 ```bash
-uv tool install ".[gemini]"
+uv tool install "stackdoctor @ git+https://github.com/13husseinH/stackdoctor@v1.0.0"
+uv tool install "stackdoctor[gemini] @ git+https://github.com/13husseinH/stackdoctor@v1.0.0"
 ```
+
+From a clone, `uv tool install ".[gemini]"` does the same. Each
+[release](https://github.com/13husseinH/stackdoctor/releases) also has the
+wheel and sdist, with SHA-256 checksums.
 
 ## What it finds
 
@@ -436,7 +442,7 @@ issues left for later are listed in [docs/known-issues.md](docs/known-issues.md)
 - [x] **M4**: Independent agentic AI engine
 - [x] **M5**: Multiple LLM providers and agent reliability improvements
 - [x] **M6**: Accuracy, evidence quality, latency, and cost benchmarking, including a [comparison against HolmesGPT](docs/holmesgpt-comparison.md) ([results](docs/comparison/m6-results.md))
-- [ ] **M7**: GitHub Actions deployment validation, documentation, and v1.0 release
+- [x] **M7**: GitHub Actions deployment validation, documentation, and v1.0 release ([changelog](CHANGELOG.md))
 
 The initial ecosystem is Docker Compose, PostgreSQL, REST APIs, and container
 networking. Kubernetes, Redis, Podman, Prometheus, and OpenTelemetry are

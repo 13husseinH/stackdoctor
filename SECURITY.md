@@ -1,10 +1,15 @@
 # Security Policy
 
-## Project status
+## Supported versions
 
-StackDoctor is under active development and has no stable release yet. There
-are no supported release lines or established response timelines. Reports are
-handled on a best-effort basis by the maintainer.
+| Version | Supported |
+|---|---|
+| 1.0.x | Yes |
+| Earlier commits | No |
+
+Fixes go into the latest 1.0.x release. StackDoctor is maintained by one
+person: reports are handled on a best-effort basis, without a guaranteed
+response time.
 
 ## Reporting a vulnerability
 
@@ -29,9 +34,9 @@ connection strings, unredacted environment variables, or diagnostic output from
 real systems in issues, pull requests, discussions, or logs. Replace such
 values with obvious placeholders before sharing anything.
 
-## Intended security model
+## Security model
 
-These are design goals that the implementation is being built toward:
+StackDoctor is built and tested to these rules:
 
 - **Read-only by default.** Diagnostic operations inspect; they do not modify
   infrastructure. Any action that changes a system requires explicit user
