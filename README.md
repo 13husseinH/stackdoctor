@@ -173,7 +173,14 @@ inline credentials.
 stackdoctor validate                      # project in the current directory
 stackdoctor validate path/to/project --json
 stackdoctor validate --fail-on warning    # also fail on warnings (for CI)
+stackdoctor validate --github --json-file report.json   # in GitHub Actions
 ```
+
+`--github` is for GitHub Actions. It prints each finding as an annotation on
+the Compose file, without a line number because `docker compose config`
+keeps none. Then it prints the report, with workflow commands turned off so
+no configuration value can act as one, and adds a findings table to the job
+summary. `--json-file` also saves the JSON report, whatever the output.
 
 Each finding has a rule ID, a severity, a message, an optional hint, and
 **evidence**: the path into the collected data it is based on, with the
