@@ -102,9 +102,11 @@ workflow command.
 The action is a composite action. It sets up uv (pinned to a commit and a uv
 version), then runs StackDoctor from the action's own files with the exact
 dependency versions in its `uv.lock`, in a virtual environment inside the
-action's directory. It does not use the uv cache, and it does not touch your
-repository's Python setup. Inputs reach the script only through environment
-variables, so an input value cannot inject shell code.
+action's directory. It does not use the uv cache or your repository's
+virtual environment. Like any use of `astral-sh/setup-uv`, it leaves uv on the
+`PATH` and uv's install directories in the environment of later steps. Inputs
+reach the script only through environment variables, so an input value
+cannot inject shell code.
 
 The action's own workflow,
 [`action-selftest.yml`](../.github/workflows/action-selftest.yml), runs it on

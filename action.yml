@@ -102,9 +102,11 @@ runs:
             ;;
         esac
 
+        # The shell stops at the first failing command (-e): the exit code is
+        # kept here, so the outputs are written before the step fails.
+        code=0
         uv run --project "$GITHUB_ACTION_PATH" --locked --no-dev --quiet \
-          stackdoctor "${args[@]}"
-        code=$?
+          stackdoctor "${args[@]}" || code=$?
 
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
         if [ -f "$report" ]; then
