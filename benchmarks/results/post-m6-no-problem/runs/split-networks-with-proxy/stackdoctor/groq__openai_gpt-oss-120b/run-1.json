@@ -1,0 +1,83 @@
+{
+  "scenario": "split-networks-with-proxy",
+  "group": "decoy",
+  "agent": "stackdoctor",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 1,
+  "finished_at": "2026-12-06T18:07:30.687187Z",
+  "git_commit": "605d4d8",
+  "prompt_hash": "d613ec3cf413cd39",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "invalid_output",
+  "stop_detail": "the model answered in text instead of submitting",
+  "duration_seconds": 0.891,
+  "input_tokens": 2896,
+  "output_tokens": 55,
+  "thinking_tokens": 24,
+  "estimated_cost_usd": 0.00048179999999999995,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "none",
+    "status_correct": false,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": 0,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "incomplete",
+    "root_cause": null,
+    "findings": [],
+    "unsupported": [],
+    "suggested_fix": null,
+    "evidence": [],
+    "run": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 2,
+      "retries": 0,
+      "repairs": 1,
+      "duration_seconds": 0.891,
+      "input_tokens": 2896,
+      "output_tokens": 55,
+      "thinking_tokens": 24,
+      "estimated_cost_usd": 0.00048179999999999995,
+      "stop_reason": "invalid_output",
+      "stop_detail": "the model answered in text instead of submitting",
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 2,
+          "retries": 0,
+          "input_tokens": 2896,
+          "output_tokens": 55,
+          "thinking_tokens": 24,
+          "estimated_cost_usd": 0.00048179999999999995,
+          "stop_reason": "invalid_output",
+          "stop_detail": "the model answered in text instead of submitting"
+        }
+      ]
+    }
+  },
+  "provider_errors": 1,
+  "attempts": 1,
+  "tool_errors": 0
+}

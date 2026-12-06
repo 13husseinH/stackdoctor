@@ -1,0 +1,83 @@
+{
+  "scenario": "published-port-remapped",
+  "group": "decoy",
+  "agent": "stackdoctor",
+  "model": "groq:openai/gpt-oss-120b",
+  "run": 1,
+  "finished_at": "2026-12-06T18:06:02.621602Z",
+  "git_commit": "605d4d8",
+  "prompt_hash": "d613ec3cf413cd39",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "invalid_output",
+  "stop_detail": "the provider rejected the model's output: Groq API error 400: Tool call validation failed: tool call validation failed: parameters for tool submit_diagnosis did not match schema: errors: [`/root_cause`: missing properties: 'summary', 'evidence']",
+  "duration_seconds": 2.844,
+  "input_tokens": 2468,
+  "output_tokens": 401,
+  "thinking_tokens": 10,
+  "estimated_cost_usd": 0.0006167999999999999,
+  "tool_calls": 1,
+  "model_calls": 2,
+  "score": {
+    "verdict": "none",
+    "status_correct": false,
+    "false_alarm": false,
+    "bugs_found": [],
+    "bugs_total": 0,
+    "root_cause_correct": null,
+    "citations": 0,
+    "citations_on_key": 0,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "incomplete",
+    "root_cause": null,
+    "findings": [],
+    "unsupported": [],
+    "suggested_fix": null,
+    "evidence": [],
+    "run": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 1,
+      "model_calls": 2,
+      "retries": 0,
+      "repairs": 1,
+      "duration_seconds": 2.844,
+      "input_tokens": 2468,
+      "output_tokens": 401,
+      "thinking_tokens": 10,
+      "estimated_cost_usd": 0.0006167999999999999,
+      "stop_reason": "invalid_output",
+      "stop_detail": "the provider rejected the model's output: Groq API error 400: Tool call validation failed: tool call validation failed: parameters for tool submit_diagnosis did not match schema: errors: [`/root_cause`: missing properties: 'summary', 'evidence']",
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "openai/gpt-oss-120b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 2,
+          "retries": 0,
+          "input_tokens": 2468,
+          "output_tokens": 401,
+          "thinking_tokens": 10,
+          "estimated_cost_usd": 0.0006167999999999999,
+          "stop_reason": "invalid_output",
+          "stop_detail": "the provider rejected the model's output: Groq API error 400: Tool call validation failed: tool call validation failed: parameters for tool submit_diagnosis did not match schema: errors: [`/root_cause`: missing properties: 'summary', 'evidence']"
+        }
+      ]
+    }
+  },
+  "provider_errors": 1,
+  "attempts": 1,
+  "tool_errors": 0
+}

@@ -166,7 +166,7 @@ def test_groq_request() -> None:
         "function": {
             "name": SUBMIT_TOOL,
             "description": "Submit.",
-            "parameters": SUBMIT_PARAMETERS,
+            "parameters": oc.nullable_optional(SUBMIT_PARAMETERS),
         },
     }
     assert request["tools"][0]["function"]["parameters"] == {"type": "object", "properties": {}}
@@ -879,3 +879,43 @@ def test_request_too_large_is_not_retried_and_the_fallback_takes_over() -> None:
     assert (failed.model, failed.stop_reason) == ("qwen/qwen3.8-27b", "provider_error")
     assert "org_" not in (failed.stop_detail or "")
     assert (used.model, used.stop_reason) == ("openai/gpt-oss-120b", "submitted")
+
+
+# --- Nullable optional arguments (Groq validates tool calls against the schema) ----------
+
+
+def test_optional_submit_arguments_accept_null() -> None:
+    schema = oc.nullable_optional(SUBMIT_PARAMETERS)
+    properties = schema["properties"]
+
+    assert properties["status"]["type"] == "string"  # required: unchanged
+    assert properties["findings"]["type"] == "array"
+    assert properties["root_cause"]["type"] == ["object", "null"]
+    assert properties["suggested_fix"]["type"] == ["string", "null"]
+    finding = properties["findings"]["items"]["properties"]
+    assert finding["service"]["type"] == ["string", "null"]
+    assert finding["title"]["type"] == "string"
+    root_cause = properties["root_cause"]["properties"]
+    assert root_cause["summary"]["type"] == "string"
+    # The shared schema itself is not changed: Gemini and Claude get it as is.
+    shared: Any = SUBMIT_PARAMETERS
+    assert shared["properties"]["root_cause"]["type"] == "object"
+
+
+def test_a_no_problem_answer_with_nulls_is_accepted() -> None:
+    nulls: dict[str, Any] = {
+        "status": "no_problem_found",
+        "findings": [],
+        "root_cause": None,
+        "suggested_fix": None,
+    }
+    client = FakeClient(
+        completion(None, function_call(VALIDATE_TOOL, "{}", id="c1")),
+        completion(None, function_call(SUBMIT_TOOL, json.dumps(nulls), id="c2")),
+    )
+
+    diagnosis = diagnose(client)
+
+    assert diagnosis.status == "no_problem_found"
+    assert diagnosis.run.stop_reason == "submitted"
+    assert diagnosis.run.repairs == 0

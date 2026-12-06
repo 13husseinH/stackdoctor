@@ -194,12 +194,56 @@ Output goes to `benchmarks/results/m6/`:
 
 ## Frozen prompts
 
-The agent's prompts and tool descriptions are frozen for M6: no prompt
-changes based on benchmark results. Every run records a hash of everything
-the model is told (system prompt, messages, the submit tool, the MCP tool
-descriptions), the report warns if the results mix prompt versions, and a
-test pins the hash. Prompt improvements belong to a later milestone, which
-updates the hash and benchmarks again.
+The agent's prompts and tool descriptions were frozen for M6 (prompt version
+`9d17edadc490dfbb`): no prompt changes based on benchmark results during the
+milestone. Every run records a hash of everything the model is told (system
+prompt, messages, the submit tool, the MCP tool descriptions), the report
+warns if the results mix prompt versions, and a test pins the hash.
+
+After M6, the prompt and the submit tool were changed once, to fix rejected
+no-problem answers (prompt version `d613ec3cf413cd39`; see the spot check
+below). The OpenAI-compatible adapter also sends optional submit arguments as
+nullable, which the hash does not cover (it is the same for every provider).
+Results from the two prompt versions are never mixed: M6's results stay as
+they were, and the spot check is reported on its own.
+
+## Post-M6 spot check: no-problem scenarios
+
+M6 gave few right verdicts on the healthy project and the four decoys:
+9/15 for `gemini:gemini-3.5-flash-lite` and 1/15 for
+`groq:openai/gpt-oss-120b`. The saved M6 run files show that 11 of the 20
+misses were **rejected answers**, not wrong diagnoses:
+
+| M6 run (5 scenarios x 3 runs) | gemini-lite | gpt-oss |
+|---|---|---|
+| Right verdict | 9 | 1 |
+| Rejected by Groq: `null` in an optional argument (`root_cause`, `suggested_fix`, `service`), which the schema did not allow | - | 6 |
+| Rejected by StackDoctor: `no_problem_found` with findings or a root cause | 3 | 2 |
+| False alarm: a problem reported that is not there | 3 | 6 |
+
+The fix (after M6): optional arguments accept `null` on OpenAI-compatible
+APIs, and the prompt, the submit tool's descriptions and the repair message
+spell out the no-problem answer (`"findings": []`, no root cause; findings are
+problems only). The rule that a no-problem answer has no findings stays.
+
+One run per model on the five scenarios, StackDoctor's agent only, on the
+new prompt version
+([results](../benchmarks/results/post-m6-no-problem/results.md)). With one
+run each, it is a spot check, **not comparable to M6**:
+
+| Model | Right verdict | Rejected | False alarm |
+|---|---|---|---|
+| `gemini:gemini-3.5-flash-lite` | 4/5 | 0 | 1 (`self-localhost`) |
+| `groq:openai/gpt-oss-120b` | 1/5 | 4 | 0 |
+
+No answer was rejected for a `null` any more, and gemini-lite's answers all
+had the right shape. gpt-oss failed in two other ways, which are left for
+after v1.0
+([known issue](known-issues.md#gpt-oss-on-groq-often-fails-to-submit-a-no-problem-answer)):
+`"root_cause": {}` (an empty object, which Groq rejects; twice), and an
+answer in text instead of a `submit_diagnosis` call, even after the repair
+turn (twice). False alarms are a separate, known limitation
+([known issue](known-issues.md#the-agent-reports-problems-on-healthy-projects)).
 
 ## Data sent to providers
 

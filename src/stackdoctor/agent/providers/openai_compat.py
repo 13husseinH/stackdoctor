@@ -39,6 +39,12 @@ Choices worth knowing:
   ``failed_generation``) is reported as ``malformed_output``.
 - **Forced calls.** ``tool_choice`` names the tool, except on Ollama, which
   does not support ``tool_choice``.
+- **Optional arguments may be null.** Groq checks every tool call against
+  the tool's schema on its side, and models often send ``null`` for an
+  optional argument they leave empty (gpt-oss: ``"root_cause": null`` with
+  no problem found), which Groq rejected in M6. Every optional property is
+  sent as nullable (``["string", "null"]``); StackDoctor reads ``null`` as
+  absent. Gemini and Anthropic get the schema unchanged.
 - **Output cap.** None by default, so the server estimates each reply's size
   itself. ``--max-output-tokens`` sends one, as ``max_completion_tokens``
   (``max_tokens`` on Ollama, which supports only that).
@@ -304,7 +310,7 @@ class OpenAICompatibleProvider:
                     "function": {
                         "name": tool.name,
                         "description": tool.description,
-                        "parameters": dict(tool.parameters),
+                        "parameters": nullable_optional(dict(tool.parameters)),
                     },
                 }
                 for tool in tools
@@ -385,6 +391,33 @@ class OpenAICompatibleSession:
             usage=_usage(response.usage),
             finish_reason=choice.finish_reason if choice is not None else None,
         )
+
+
+def nullable_optional(schema: Any) -> Any:
+    """A copy of a JSON schema whose optional object properties also accept null.
+
+    Only properties with a single ``type`` that are not in ``required`` change,
+    at every depth (inside ``properties`` and ``items``).
+    """
+    if isinstance(schema, list):
+        return [nullable_optional(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    result = {key: nullable_optional(value) for key, value in schema.items()}
+    properties = result.get("properties")
+    if isinstance(properties, dict):
+        required = set(schema.get("required") or ())
+        result["properties"] = {
+            name: _with_null(value) if name not in required else value
+            for name, value in properties.items()
+        }
+    return result
+
+
+def _with_null(schema: Any) -> Any:
+    if isinstance(schema, dict) and isinstance(schema.get("type"), str):
+        return {**schema, "type": [schema["type"], "null"]}
+    return schema
 
 
 def _user_messages(message: str | Sequence[ToolResult]) -> list[dict[str, Any]]:

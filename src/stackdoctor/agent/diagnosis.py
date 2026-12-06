@@ -245,9 +245,16 @@ class Submission(_Submitted):
     @model_validator(mode="after")
     def _consistent(self) -> Self:
         if self.status == "problem_found" and self.root_cause is None:
-            raise ValueError("status problem_found needs a root_cause")
+            raise ValueError(
+                "status problem_found needs a root_cause. Add one, or submit status "
+                "no_problem_found with no findings"
+            )
         if self.status == "no_problem_found" and (self.root_cause or self.findings):
-            raise ValueError("status no_problem_found must not have a root_cause or findings")
+            raise ValueError(
+                "status no_problem_found must not have a root_cause or findings. If you "
+                "found a problem, submit status problem_found with a root_cause; if not, "
+                'submit "findings": [] and no root_cause'
+            )
         return self
 
 
@@ -278,7 +285,10 @@ SUBMIT_PARAMETERS: dict[str, JsonValue] = {
         "status": {"type": "string", "enum": ["problem_found", "no_problem_found"]},
         "root_cause": {
             "type": "object",
-            "description": "The most likely root cause. Required when status is problem_found.",
+            "description": (
+                "The most likely root cause. Required when status is problem_found; "
+                "left out when status is no_problem_found."
+            ),
             "properties": {
                 "summary": {"type": "string"},
                 "evidence": {"type": "array", "items": _CITATION_SCHEMA},
@@ -287,7 +297,10 @@ SUBMIT_PARAMETERS: dict[str, JsonValue] = {
         },
         "findings": {
             "type": "array",
-            "description": "Every problem found, including the root cause's symptoms.",
+            "description": (
+                "Every problem found, including the root cause's symptoms. Problems "
+                "only, never checks that passed: empty when status is no_problem_found."
+            ),
             "items": {
                 "type": "object",
                 "properties": {
@@ -301,7 +314,10 @@ SUBMIT_PARAMETERS: dict[str, JsonValue] = {
         },
         "suggested_fix": {
             "type": "string",
-            "description": "What a person could change to fix it. It is never applied.",
+            "description": (
+                "What a person could change to fix it. It is never applied. Left out "
+                "when status is no_problem_found."
+            ),
         },
     },
     "required": ["status", "findings"],

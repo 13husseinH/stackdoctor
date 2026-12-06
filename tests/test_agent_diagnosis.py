@@ -216,3 +216,34 @@ def test_duplicate_citations_are_kept_once() -> None:
 
     assert refs == [HOST]
     assert problems == []
+
+
+def test_the_status_problems_say_how_to_fix_them() -> None:
+    finding: dict[str, Any] = {
+        "title": "t",
+        "explanation": "e",
+        "evidence": [{"item": "config", "path": ["services"]}],
+    }
+    mixed = parse_submission({"status": "no_problem_found", "findings": [finding]})
+    missing = parse_submission({"status": "problem_found", "findings": []})
+
+    assert isinstance(mixed, list)
+    assert isinstance(missing, list)
+    assert "submit status problem_found with a root_cause" in mixed[0]
+    assert '"findings": []' in mixed[0]
+    assert "or submit status no_problem_found with no findings" in missing[0]
+
+
+def test_nulls_count_as_absent() -> None:
+    parsed = parse_submission(
+        {
+            "status": "no_problem_found",
+            "findings": [],
+            "root_cause": None,
+            "suggested_fix": None,
+        }
+    )
+
+    assert not isinstance(parsed, list)
+    assert parsed.root_cause is None
+    assert parsed.suggested_fix is None
