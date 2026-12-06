@@ -43,6 +43,13 @@ uv run --env-file .env stackdoctor diagnose path/to/project
 uv run --env-file .env python -m stackdoctor.benchmark run
 ```
 
+With StackDoctor installed as a tool rather than in a clone, `uvx` loads the
+file the same way:
+
+```bash
+uvx --env-file .env --from "stackdoctor-cli[gemini]" stackdoctor diagnose path/to/project
+```
+
 Or set `UV_ENV_FILE` once per device, to the file's absolute path, and every
 `uv run` loads it. A relative path is resolved against the current directory,
 and uv stops with an error if the file is missing there.
