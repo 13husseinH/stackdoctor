@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 
-from stackdoctor import __version__
+from stackdoctor import __version__, github
 from stackdoctor.discovery import DEFAULT_TIMEOUT_SECONDS, DiscoveryError, discover
 from stackdoctor.evidence import format_ref
 from stackdoctor.live import (
@@ -222,6 +222,26 @@ def validate(
             ),
         ),
     ] = False,
+    github_output: Annotated[
+        bool,
+        typer.Option(
+            "--github",
+            help=(
+                "For GitHub Actions: print each finding as an annotation, then the report "
+                "with workflow commands turned off, and add a summary to the job summary."
+            ),
+        ),
+    ] = False,
+    json_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--json-file",
+            metavar="FILE",
+            dir_okay=False,
+            help="Also write the report as JSON to FILE (overwritten).",
+            show_default=False,
+        ),
+    ] = None,
 ) -> None:
     """Check a Compose project's configuration for integration problems.
 
@@ -235,6 +255,10 @@ def validate(
     """
     if probe and not live:
         raise typer.BadParameter("--probe requires --live.", param_hint="--probe")
+    if github_output and json_output:
+        raise typer.BadParameter(
+            "--github prints annotations; use --json-file for JSON.", param_hint="--github"
+        )
     project = _discover_or_exit(path, files, timeout)
     snapshot = None
     if live:
@@ -245,7 +269,18 @@ def validate(
             raise typer.Exit(code=EXIT_LIVE_UNAVAILABLE) from None
     report = validate_project(project, live=snapshot)
 
-    if json_output:
+    if json_file is not None:
+        json_file.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    if github_output:
+        file = github.annotation_file(path, files or (), github.workspace())
+        for line in github.annotations(report, file):
+            typer.echo(line)
+        # The report shows configuration values: no line of it may be read
+        # as a workflow command.
+        for line in github.without_commands(format_report(report), github.stop_commands_token()):
+            typer.echo(line)
+        github.write_summary(github.summary(report))
+    elif json_output:
         typer.echo(report.model_dump_json(indent=2))
     else:
         typer.echo(format_report(report))
