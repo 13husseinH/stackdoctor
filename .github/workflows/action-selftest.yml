@@ -1,0 +1,132 @@
+name: Action self-test
+
+# Runs this repository's GitHub Action (action.yml) the way a user's workflow
+# would (`uses: ./`), on the test fixtures:
+#
+# - static: a healthy project passes; a faulty one fails with the expected
+#   finding, outputs and JSON report; an invalid input is refused.
+# - live: a small healthy project is started on an internal network, and
+#   `live: true` checks its running containers.
+#
+# Ubuntu only: the action needs the Docker CLI with Compose v2, which GitHub's
+# Ubuntu runners ship. Like docker-integration.yml, it needs Docker, so it is
+# not part of the `ci-success` gate in ci.yml.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Least privilege: the jobs can only read repository contents.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  static:
+    name: Action on fixtures (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Healthy project
+        id: healthy
+        uses: ./
+        with:
+          path: tests/fixtures/compose/basic
+
+      - name: Healthy project, explicit file, failing on warnings
+        id: files
+        uses: ./
+        with:
+          path: tests/fixtures/compose/basic
+          files: |
+            compose.yaml
+          fail-on: warning
+
+      - name: Faulty project (expected to fail)
+        id: fault
+        continue-on-error: true
+        uses: ./
+        with:
+          path: tests/fixtures/compose/faults/unknown-host
+
+      - name: Invalid input (expected to fail)
+        id: invalid
+        continue-on-error: true
+        uses: ./
+        with:
+          path: tests/fixtures/compose/basic
+          live: "yes"
+
+      - name: Check the results
+        env:
+          HEALTHY_CODE: ${{ steps.healthy.outputs.exit-code }}
+          HEALTHY_ERRORS: ${{ steps.healthy.outputs.errors }}
+          FILES_CODE: ${{ steps.files.outputs.exit-code }}
+          FAULT_OUTCOME: ${{ steps.fault.outcome }}
+          FAULT_CODE: ${{ steps.fault.outputs.exit-code }}
+          FAULT_ERRORS: ${{ steps.fault.outputs.errors }}
+          FAULT_REPORT: ${{ steps.fault.outputs.report }}
+          INVALID_OUTCOME: ${{ steps.invalid.outcome }}
+          INVALID_CODE: ${{ steps.invalid.outputs.exit-code }}
+        run: |
+          set -euo pipefail
+          test "$HEALTHY_CODE" = 0
+          test "$HEALTHY_ERRORS" = 0
+          test "$FILES_CODE" = 0
+          test "$FAULT_OUTCOME" = failure
+          test "$FAULT_CODE" = 1
+          test "$FAULT_ERRORS" -ge 1
+          jq -e '[.findings[].rule_id] | index("SD101") != null' "$FAULT_REPORT"
+          ! grep -q SD_FAKE_SENTINEL "$FAULT_REPORT"
+          test "$INVALID_OUTCOME" = failure
+          test "$INVALID_CODE" = 2
+          echo "All action self-tests passed."
+
+  live:
+    name: Action with live checks (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PROJECT: tests/fixtures/action/live
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Pinned images, an internal network and no published ports; removed
+      # in the last step, even if a step fails.
+      - name: Start the healthy project
+        run: docker compose --project-directory "$PROJECT" up -d --wait --wait-timeout 120
+
+      - name: Validate it, live
+        id: live
+        uses: ./
+        with:
+          path: tests/fixtures/action/live
+          live: "true"
+          fail-on: warning
+
+      - name: Check the result
+        env:
+          LIVE_CODE: ${{ steps.live.outputs.exit-code }}
+          LIVE_REPORT: ${{ steps.live.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$LIVE_CODE" = 0
+          jq -e '.live.status == "checked" and .live.containers == 2' "$LIVE_REPORT"
+
+      - name: Remove the project
+        if: always()
+        run: docker compose --project-directory "$PROJECT" down -v --remove-orphans
