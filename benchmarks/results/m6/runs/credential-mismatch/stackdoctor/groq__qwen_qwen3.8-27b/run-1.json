@@ -1,0 +1,221 @@
+{
+  "scenario": "credential-mismatch",
+  "group": "rule",
+  "agent": "stackdoctor",
+  "model": "groq:qwen/qwen3.8-27b",
+  "run": 1,
+  "finished_at": "2026-12-06T06:38:32.489293Z",
+  "git_commit": "f6a7bd5",
+  "prompt_hash": "9d17edadc490dfbb",
+  "agent_version": "0.1.0",
+  "settings": {
+    "reasoning_effort": "low"
+  },
+  "stop_reason": "submitted",
+  "stop_detail": null,
+  "duration_seconds": 9.547,
+  "input_tokens": 3962,
+  "output_tokens": 817,
+  "thinking_tokens": 267,
+  "estimated_cost_usd": 0.0075056,
+  "tool_calls": 2,
+  "model_calls": 2,
+  "score": {
+    "verdict": "problem_found",
+    "status_correct": true,
+    "false_alarm": false,
+    "bugs_found": [
+      "password"
+    ],
+    "bugs_total": 1,
+    "root_cause_correct": true,
+    "citations": 5,
+    "citations_on_key": 5,
+    "unsupported_claims": 0
+  },
+  "answer": {
+    "schema_version": 1,
+    "project": "compose-project",
+    "status": "diagnosed",
+    "root_cause": {
+      "summary": "The password embedded in api's DATABASE_URL (secret-1) does not match db's POSTGRES_PASSWORD (secret-2). Because the two secrets carry different equality labels, the values differ, so api cannot authenticate to Postgres as user 'app' and its connections fail with 'password authentication failed'. This is rule SD106 (error).",
+      "evidence": [
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "secret_labels",
+            "DATABASE_URL"
+          ],
+          "excerpt": "secret-1"
+        },
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "db",
+            "secret_labels",
+            "POSTGRES_PASSWORD"
+          ],
+          "excerpt": "secret-2"
+        },
+        {
+          "item": "config",
+          "path": [
+            "services",
+            "api",
+            "environment",
+            "DATABASE_URL"
+          ],
+          "excerpt": "postgres://app:[REDACTED]@db:5432/app"
+        }
+      ]
+    },
+    "findings": [
+      {
+        "title": "Database password mismatch between api and db",
+        "explanation": "The password in api's DATABASE_URL is labeled secret-1, while db's POSTGRES_PASSWORD is labeled secret-2. Since the labels differ, the two values are not equal, so api's login as 'app' is rejected by Postgres with 'password authentication failed'. The host, network, user, and port in the URL are all consistent (api and db share the 'default' network, user matches POSTGRES_USER=app, port 5432 is correct).",
+        "service": "api",
+        "evidence": [
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "api",
+              "secret_labels",
+              "DATABASE_URL"
+            ],
+            "excerpt": "secret-1"
+          },
+          {
+            "item": "config",
+            "path": [
+              "services",
+              "db",
+              "secret_labels",
+              "POSTGRES_PASSWORD"
+            ],
+            "excerpt": "secret-2"
+          }
+        ]
+      }
+    ],
+    "unsupported": [],
+    "suggested_fix": "Use the same password in both places. Point DATABASE_URL's password and db's POSTGRES_PASSWORD at the same variable sourced from a single env_file (or a shared Compose variable) so the two values always match, e.g. set both to ${DB_PASSWORD}. Also note that db applies POSTGRES_PASSWORD only the first time its data directory is initialized, so if the password was previously set on an existing volume you may need to delete/recreate the db volume (docker compose down -v) or reset the password manually for the change to take effect.",
+    "evidence": [
+      {
+        "id": "config",
+        "source": "compose_config",
+        "subject": null,
+        "description": "docker compose config --format json (allowlisted fields, redacted)",
+        "collected_at": null,
+        "data": {
+          "name": "compose-project",
+          "services": {
+            "api": {
+              "name": "api",
+              "image": "example/api:1.0",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {
+                "db": {
+                  "service": "db",
+                  "condition": "service_started",
+                  "required": true
+                }
+              },
+              "environment": {
+                "DATABASE_URL": "postgres://app:[REDACTED]@db:5432/app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "DATABASE_URL": "secret-1"
+              }
+            },
+            "db": {
+              "name": "db",
+              "image": "postgres:17-alpine",
+              "has_build": false,
+              "ports": [],
+              "networks": [
+                "default"
+              ],
+              "depends_on": {},
+              "environment": {
+                "POSTGRES_PASSWORD": "[REDACTED]",
+                "POSTGRES_USER": "app"
+              },
+              "restart": null,
+              "healthcheck": null,
+              "expose": [],
+              "network_aliases": {},
+              "container_name": null,
+              "network_mode": null,
+              "links": [],
+              "secret_labels": {
+                "POSTGRES_PASSWORD": "secret-2"
+              }
+            }
+          },
+          "networks": {
+            "default": {
+              "name": "default",
+              "driver": null,
+              "external": false,
+              "resource_name": "compose-project_default"
+            }
+          }
+        }
+      }
+    ],
+    "run": {
+      "provider": "groq",
+      "model": "qwen/qwen3.8-27b",
+      "settings": {
+        "reasoning_effort": "low"
+      },
+      "live": false,
+      "tool_calls": 2,
+      "model_calls": 2,
+      "retries": 3,
+      "repairs": 0,
+      "duration_seconds": 9.547,
+      "input_tokens": 3962,
+      "output_tokens": 817,
+      "thinking_tokens": 267,
+      "estimated_cost_usd": 0.0075056,
+      "stop_reason": "submitted",
+      "stop_detail": null,
+      "attempts": [
+        {
+          "provider": "groq",
+          "model": "qwen/qwen3.8-27b",
+          "settings": {
+            "reasoning_effort": "low"
+          },
+          "model_calls": 2,
+          "retries": 3,
+          "input_tokens": 3962,
+          "output_tokens": 817,
+          "thinking_tokens": 267,
+          "estimated_cost_usd": 0.0075056,
+          "stop_reason": "submitted",
+          "stop_detail": null
+        }
+      ]
+    }
+  },
+  "provider_errors": 3,
+  "attempts": 1,
+  "tool_errors": 0
+}
