@@ -1,0 +1,36 @@
+# A healthy project for the GitHub Action's live self-test
+# (.github/workflows/action-selftest.yml): `validate --live` must pass on it.
+# Started only on GitHub's disposable runners, on an internal network, with
+# no published ports. Credentials are fake SD_FAKE_SENTINEL_ values.
+name: stackdoctor-action-live
+
+services:
+  client:
+    # The probe image of stackdoctor.probes, kept running as a stand-in client.
+    image: busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    command: ["sleep", "600"]
+    environment:
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_ACTION_PASSWORD_0801@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - internal
+
+  db:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_ACTION_PASSWORD_0801
+      POSTGRES_DB: app
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    networks:
+      - internal
+
+networks:
+  internal:
+    internal: true
