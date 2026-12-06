@@ -5,12 +5,12 @@ imports this module.
 
 Choices worth knowing:
 
-- **API key.** Read only from ``STACKDOCTOR_GEMINI_API_KEY`` or, if that is
-  not set, ``GEMINI_API_KEY``, and passed to the client explicitly, so the
-  SDK's own ``GOOGLE_API_KEY`` lookup is never used. It is not stored on the
-  provider, logged or put in any output. The client is pinned to the Gemini
-  Developer API (``enterprise=False``), so an environment variable cannot
-  switch it to another backend.
+- **API key.** Read only from ``STACKDOCTOR_GEMINI_API_KEY`` (never
+  ``GEMINI_API_KEY``) and passed to the client explicitly, so the SDK's own
+  ``GEMINI_API_KEY``/``GOOGLE_API_KEY`` lookup is never used. It is not
+  stored on the provider, logged or put in any output. The client is pinned
+  to the Gemini Developer API (``enterprise=False``), so an environment
+  variable cannot switch it to another backend.
 - **History.** The model's turns are appended to the history exactly as
   returned. Gemini 3 attaches thought signatures to function calls and rejects
   a request whose history lost them.
@@ -82,8 +82,7 @@ class GeminiProvider:
             model: Gemini model ID.
             thinking_level: "low", "medium" or "high".
             client: A `genai.Client` (or a stand-in, in tests). By default one
-                is created with the key from ``STACKDOCTOR_GEMINI_API_KEY``
-                or ``GEMINI_API_KEY``.
+                is created with the key from ``STACKDOCTOR_GEMINI_API_KEY``.
             price: Overrides the published price, for models not in
                 `stackdoctor.agent.providers.prices.PRICES`.
             request_timeout: Seconds allowed for one model call.

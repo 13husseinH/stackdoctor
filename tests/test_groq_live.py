@@ -1,4 +1,6 @@
-"""Opt-in checks against the real Groq API (`--run-groq` and GROQ_API_KEY). Never in CI.
+"""Opt-in checks against the real Groq API (`--run-groq` and STACKDOCTOR_GROQ_API_KEY).
+
+Never in CI.
 
 The free tier allows 8K tokens per minute, so a run waits for the limit to
 reset and can take a few minutes.

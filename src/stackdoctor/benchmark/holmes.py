@@ -55,8 +55,10 @@ MAX_STEPS = 10
 STARTUP_SECONDS = 60.0
 # LiteLLM's provider prefix for each StackDoctor provider.
 LITELLM_PREFIXES = {"gemini": "gemini", "groq": "groq"}
-# The variable LiteLLM reads each provider's key from. HolmesGPT gets the key
-# under this name, whichever of StackDoctor's variables holds it.
+# The variable LiteLLM reads each provider's key from. HolmesGPT reads only
+# these standard names, so it gets the value of StackDoctor's own variable
+# (STACKDOCTOR_GEMINI_API_KEY, STACKDOCTOR_GROQ_API_KEY) under this name, in
+# its subprocess's environment only.
 LITELLM_KEY_VARIABLES = {"gemini": "GEMINI_API_KEY", "groq": "GROQ_API_KEY"}
 # Signs, in HolmesGPT's output, that a provider limit stopped the run (resume
 # later), or that the provider failed (not the agent's fault).
@@ -167,9 +169,11 @@ def check_key(provider: str) -> None:
 def environment(provider: str) -> dict[str, str]:
     """HolmesGPT's environment: this one without any API key, plus the provider's key.
 
-    The key is set under LiteLLM's name (``GEMINI_API_KEY`` for Gemini), in
-    the subprocess's environment only, never in this process's. HolmesGPT,
-    and anything it starts, has no other API key.
+    The value of StackDoctor's variable (``STACKDOCTOR_GEMINI_API_KEY`` for
+    Gemini) is set under LiteLLM's name (``GEMINI_API_KEY``), in the
+    subprocess's environment only, never in this process's. Any key already
+    under a standard name is removed first and never used. HolmesGPT, and
+    anything it starts, has no other API key.
     """
     removed = set(key_variables())
     env = {name: value for name, value in os.environ.items() if name not in removed}

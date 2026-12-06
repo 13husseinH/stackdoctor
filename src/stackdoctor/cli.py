@@ -401,8 +401,8 @@ def diagnose(
     is checked against the collected evidence: claims are supported by
     evidence, not proven. Nothing is changed; a suggested fix is only text.
 
-    Providers: gemini (STACKDOCTOR_GEMINI_API_KEY or GEMINI_API_KEY, gemini
-    extra), groq (GROQ_API_KEY, openai extra), anthropic (ANTHROPIC_API_KEY,
+    Providers: gemini (STACKDOCTOR_GEMINI_API_KEY, gemini extra), groq
+    (STACKDOCTOR_GROQ_API_KEY, openai extra), anthropic (ANTHROPIC_API_KEY,
     anthropic extra), ollama (a local server, openai extra) and
     openai-compatible (--base-url, optional --api-key-env, openai extra).
     StackDoctor is not on PyPI; in a clone, run: uv sync --extra gemini, or

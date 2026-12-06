@@ -257,11 +257,11 @@ def test_other_errors_are_not_hidden() -> None:
 # --- Construction ---------------------------------------------------------------
 
 
-def test_default_client_uses_only_gemini_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_default_client_uses_only_the_stackdoctor_key(monkeypatch: pytest.MonkeyPatch) -> None:
     created: list[dict[str, Any]] = []
     monkeypatch.setattr(genai, "Client", lambda **kwargs: created.append(kwargs))
-    monkeypatch.delenv("STACKDOCTOR_GEMINI_API_KEY", raising=False)
-    monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("STACKDOCTOR_GEMINI_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("GEMINI_API_KEY", "SD_FAKE_SENTINEL_GEMINI_API_KEY_1003")
     monkeypatch.setenv("GOOGLE_API_KEY", "SD_FAKE_SENTINEL_GOOGLE_KEY_1002")
 
     provider = GeminiProvider(request_timeout=45)
@@ -276,44 +276,27 @@ def test_default_client_uses_only_gemini_api_key(monkeypatch: pytest.MonkeyPatch
     assert FAKE_KEY not in repr(vars(provider))
 
 
-@pytest.mark.parametrize("gemini_api_key", [None, "SD_FAKE_SENTINEL_GEMINI_API_KEY_1003"])
-def test_stackdoctor_gemini_api_key_comes_first(
-    monkeypatch: pytest.MonkeyPatch, gemini_api_key: str | None
+@pytest.mark.parametrize("stackdoctor_key", [None, ""])
+def test_gemini_api_key_is_never_used(
+    monkeypatch: pytest.MonkeyPatch, stackdoctor_key: str | None
 ) -> None:
     created: list[dict[str, Any]] = []
     monkeypatch.setattr(genai, "Client", lambda **kwargs: created.append(kwargs))
-    monkeypatch.setenv("STACKDOCTOR_GEMINI_API_KEY", FAKE_KEY)
-    if gemini_api_key is None:
-        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    if stackdoctor_key is None:
+        monkeypatch.delenv("STACKDOCTOR_GEMINI_API_KEY", raising=False)
     else:
-        monkeypatch.setenv("GEMINI_API_KEY", gemini_api_key)
-
-    GeminiProvider()
-
-    assert [kwargs["api_key"] for kwargs in created] == [FAKE_KEY]
-
-
-def test_an_empty_stackdoctor_gemini_api_key_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
-    created: list[dict[str, Any]] = []
-    monkeypatch.setattr(genai, "Client", lambda **kwargs: created.append(kwargs))
-    monkeypatch.setenv("STACKDOCTOR_GEMINI_API_KEY", "")
+        monkeypatch.setenv("STACKDOCTOR_GEMINI_API_KEY", stackdoctor_key)
     monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
-
-    GeminiProvider()
-
-    assert [kwargs["api_key"] for kwargs in created] == [FAKE_KEY]
-
-
-def test_missing_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("STACKDOCTOR_GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setenv("GOOGLE_API_KEY", "SD_FAKE_SENTINEL_GOOGLE_KEY_1002")
 
-    with pytest.raises(
-        ProviderUnavailableError,
-        match=r"Set STACKDOCTOR_GEMINI_API_KEY \(or GEMINI_API_KEY\) to use the Gemini provider",
-    ):
+    with pytest.raises(ProviderUnavailableError) as raised:
         GeminiProvider()
+
+    message = str(raised.value)
+    assert message.startswith("Set STACKDOCTOR_GEMINI_API_KEY to use the Gemini provider")
+    assert "GEMINI_API_KEY" not in message.replace("STACKDOCTOR_GEMINI_API_KEY", "")
+    assert FAKE_KEY not in message
+    assert created == []
 
 
 def test_thinking_level_must_be_supported() -> None:
@@ -340,7 +323,7 @@ def test_prices_follow_the_published_schedule() -> None:
 
 
 def test_create_provider(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("STACKDOCTOR_GEMINI_API_KEY", FAKE_KEY)
     monkeypatch.setattr(genai, "Client", lambda **kwargs: FakeClient())
 
     provider = providers.create_provider("gemini", model="gemini-x", thinking_level="high")
