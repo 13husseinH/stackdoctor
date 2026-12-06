@@ -855,7 +855,7 @@ def test_cli_uses_the_m6_trim_by_default_and_takes_runs_for(
     assert "Report:" in capsys.readouterr().out
 
 
-def test_the_m6_plan_has_190_runs() -> None:
+def test_the_m6_plan_has_171_runs() -> None:
     models = [ModelSpec.parse(m) for m in runner.DEFAULT_MODELS]
     jobs = runner.plan(
         load_scenarios(ROOT), runner.AGENTS, models, runner.DEFAULT_RUNS, runner.DEFAULT_RUNS_FOR
@@ -866,11 +866,10 @@ def test_the_m6_plan_has_190_runs() -> None:
         "baseline: None": 1,
         "stackdoctor: gemini:gemini-3.5-flash-lite": 3,
         "stackdoctor: groq:openai/gpt-oss-120b": 3,
-        "stackdoctor: groq:qwen/qwen3.8-27b": 1,
         "holmesgpt: gemini:gemini-3.5-flash-lite": 1,
         "holmesgpt: groq:openai/gpt-oss-120b": 1,
     }
-    assert len(jobs) == 190
+    assert len(jobs) == 171
     # Dropped models are not in the plan at all, for any agent.
     assert not set(runner.DROPPED_MODELS) & set(runner.DEFAULT_MODELS)
     assert not any(
@@ -918,21 +917,25 @@ def test_cli_drops_the_m6_dropped_models_unless_asked_for(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     args = ["--out", str(tmp_path), "--scenarios-dir", str(ROOT), "--scenarios", "basic"]
-    [dropped] = runner.DROPPED_MODELS
+    dropped, kept = list(runner.DROPPED_MODELS)
 
     assert cli.main(["run", "--agents", "baseline", *args]) == 0
     plan = json.loads((tmp_path / runner.PLAN_FILE).read_text(encoding="utf-8"))
     assert plan["dropped"] == dict(runner.DROPPED_MODELS)
-    assert dropped not in plan["models"]
+    assert not set(runner.DROPPED_MODELS) & set(plan["models"])
     text = (tmp_path / report.RESULTS_FILE).read_text(encoding="utf-8")
-    assert f"**Dropped:** `{dropped}`, {runner.DROPPED_MODELS[dropped]}." in text
+    for model, reason in runner.DROPPED_MODELS.items():
+        assert f"**Dropped:** `{model}`, {reason}." in text
 
+    # Giving one dropped model with --models runs it again; the other stays dropped.
     assert cli.main(["run", "--agents", "baseline", "--models", dropped, *args]) == 0
     plan = json.loads((tmp_path / runner.PLAN_FILE).read_text(encoding="utf-8"))
-    assert plan["dropped"] == {}
+    assert plan["dropped"] == {kept: runner.DROPPED_MODELS[kept]}
     # `report` uses the saved plan, so it keeps what `run` decided.
     assert cli.main(["report", *args[:4]]) == 0
-    assert "**Dropped:**" not in (tmp_path / report.RESULTS_FILE).read_text(encoding="utf-8")
+    text = (tmp_path / report.RESULTS_FILE).read_text(encoding="utf-8")
+    assert f"**Dropped:** `{dropped}`" not in text
+    assert f"**Dropped:** `{kept}`" in text
     capsys.readouterr()
 
 

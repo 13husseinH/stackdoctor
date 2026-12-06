@@ -73,12 +73,15 @@ NEUTRAL_PROJECT = "compose-project"
 DEFAULT_MODELS = (
     "gemini:gemini-3.5-flash-lite",
     "groq:openai/gpt-oss-120b",
-    "groq:qwen/qwen3.8-27b",
 )
 # Models taken out of the M6 plan, and why. Their saved runs stay on disk, and
 # the report says how they ended (report.dropped_notes).
 DROPPED_MODELS: Mapping[str, str] = {
     "gemini:gemini-3.8-flash": "too often unavailable on the free tier to benchmark",
+    "groq:qwen/qwen3.8-27b": (
+        "rejected by Groq's free-tier limit of 1,000 output tokens per minute, "
+        "which it applies to each request's expected output"
+    ),
 }
 DEFAULT_RUNS = 3
 # Runs per scenario where M6 runs fewer than DEFAULT_RUNS, to fit the free
@@ -87,10 +90,8 @@ DEFAULT_RUNS = 3
 # wins); 0 means not run at all. The report shows the runs per scenario of
 # every column and lists the trim.
 DEFAULT_RUNS_FOR: Mapping[str, int] = {
-    "groq:qwen/qwen3.8-27b": 1,
     "holmesgpt:groq:openai/gpt-oss-120b": 1,
     "holmesgpt:gemini:gemini-3.5-flash-lite": 1,
-    "holmesgpt:groq:qwen/qwen3.8-27b": 0,
 }
 TRIM_REASON = (
     "to fit the free tiers' daily quotas (Groq, for one, allows 200,000 tokens a day per model)"
