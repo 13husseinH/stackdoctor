@@ -63,8 +63,9 @@ class ProviderSpec:
 
 # A stable model ID: no "-latest" alias, no preview model.
 GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"
-# StackDoctor's own name first, then the name Google's tools use.
-GEMINI_KEY_VARIABLES = ("STACKDOCTOR_GEMINI_API_KEY", "GEMINI_API_KEY")
+# Only StackDoctor's own name: a key exported for other tools under the
+# standard name (GEMINI_API_KEY) is never used.
+GEMINI_KEY_VARIABLES = ("STACKDOCTOR_GEMINI_API_KEY",)
 
 GEMINI = ProviderSpec(
     name="gemini",
@@ -81,7 +82,8 @@ GROQ = ProviderSpec(
     title="Groq",
     extra="openai",
     package="openai",
-    key_variables=("GROQ_API_KEY",),
+    # Only StackDoctor's own name, as for Gemini; GROQ_API_KEY is never used.
+    key_variables=("STACKDOCTOR_GROQ_API_KEY",),
     default_model="openai/gpt-oss-120b",
     recipient="Groq",
     base_url="https://api.groq.com/openai/v1",
@@ -142,10 +144,14 @@ PROVIDER_SPECS: dict[str, ProviderSpec] = {
 PROVIDERS = tuple(PROVIDER_SPECS)
 DEFAULT_PROVIDER = GEMINI.name
 
-# Key variables of providers StackDoctor does not support (yet), or that an
-# SDK reads on its own. Like the registered keys, they are removed from the
-# MCP server's environment: the server never needs them.
+# Key variables StackDoctor never reads: the standard names of providers it
+# reads only under its own names, those of providers it does not support
+# (yet), and those an SDK reads on its own. Like the registered keys, they
+# are removed from the MCP server's and HolmesGPT's environments and
+# redacted from output: those processes never need them.
 OTHER_KEY_VARIABLES = (
+    "GEMINI_API_KEY",
+    "GROQ_API_KEY",
     "GOOGLE_API_KEY",
     "OPENAI_API_KEY",
     "OPENAI_ADMIN_KEY",

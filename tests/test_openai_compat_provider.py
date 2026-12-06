@@ -553,11 +553,24 @@ def create(spec: ProviderSpec, **kwargs: Any) -> oc.OpenAICompatibleProvider:
     return oc.create_openai_compatible(spec, **arguments)
 
 
-def test_groq_needs_its_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+@pytest.mark.parametrize("stackdoctor_key", [None, ""])
+def test_groq_needs_its_key_and_never_uses_groq_api_key(
+    monkeypatch: pytest.MonkeyPatch, stackdoctor_key: str | None
+) -> None:
+    if stackdoctor_key is None:
+        monkeypatch.delenv("STACKDOCTOR_GROQ_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("STACKDOCTOR_GROQ_API_KEY", stackdoctor_key)
+    monkeypatch.setenv("GROQ_API_KEY", FAKE_KEY)
 
-    with pytest.raises(ProviderUnavailableError, match=r"Set GROQ_API_KEY.*console.groq.com/keys"):
+    with pytest.raises(
+        ProviderUnavailableError, match=r"Set STACKDOCTOR_GROQ_API_KEY.*console.groq.com/keys"
+    ) as raised:
         create(GROQ)
+
+    message = str(raised.value)
+    assert "GROQ_API_KEY" not in message.replace("STACKDOCTOR_GROQ_API_KEY", "")
+    assert FAKE_KEY not in message
 
 
 def test_openai_compatible_needs_a_base_url() -> None:
@@ -590,7 +603,7 @@ def test_named_key_variable(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_settings_and_prices(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GROQ_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("STACKDOCTOR_GROQ_API_KEY", FAKE_KEY)
     groq = create(GROQ, model="openai/gpt-oss-120b", thinking_level="high")
     elsewhere = create(GROQ, model="qwen/qwen3.8-27b", base_url="https://proxy.example.com/v1")
 
@@ -609,7 +622,7 @@ def test_settings_and_prices(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_thinking_level_must_be_supported(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GROQ_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("STACKDOCTOR_GROQ_API_KEY", FAKE_KEY)
 
     with pytest.raises(ValueError, match="thinking_level"):
         create(GROQ, thinking_level="minimal")
@@ -683,7 +696,7 @@ def test_ollama_rejects_a_remote_http_url() -> None:
 
 
 def test_create_provider_presets(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GROQ_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("STACKDOCTOR_GROQ_API_KEY", FAKE_KEY)
 
     groq = providers.create_provider("groq")
 
@@ -729,7 +742,7 @@ def ok_response() -> httpx2.Response:
 
 
 def test_wire_request_has_no_openai_account_headers(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GROQ_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("STACKDOCTOR_GROQ_API_KEY", FAKE_KEY)
     monkeypatch.setenv("OPENAI_ORG_ID", "org-SD_FAKE_SENTINEL_ORG")
     monkeypatch.setenv("OPENAI_PROJECT_ID", "proj-SD_FAKE_SENTINEL_PROJECT")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://elsewhere.example.com/v1")
@@ -746,7 +759,7 @@ def test_wire_request_has_no_openai_account_headers(monkeypatch: pytest.MonkeyPa
 
 
 def test_wire_sdk_does_not_retry(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GROQ_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("STACKDOCTOR_GROQ_API_KEY", FAKE_KEY)
     seen = wire(monkeypatch, httpx2.Response(500, json={"error": {"message": "boom"}}))
     session = providers.create_provider("groq").start("s", TOOLS)
 

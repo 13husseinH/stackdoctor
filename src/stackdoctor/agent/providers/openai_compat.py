@@ -10,8 +10,9 @@ module, for those providers.
 
 Choices worth knowing:
 
-- **API key.** Read only from the preset's variable (``GROQ_API_KEY``) or the
-  one named with ``--api-key-env``, and passed to the client explicitly.
+- **API key.** Read only from the preset's variable
+  (``STACKDOCTOR_GROQ_API_KEY``; never ``GROQ_API_KEY``) or the one named
+  with ``--api-key-env``, and passed to the client explicitly.
   Ollama needs none; a placeholder is sent, which Ollama ignores.
 - **Base URL.** Always passed explicitly, so ``OPENAI_BASE_URL`` cannot
   redirect the data. It must use https, except for a server on this machine

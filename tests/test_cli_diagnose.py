@@ -196,12 +196,14 @@ def test_provider_failure_exits_6(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_unavailable_provider_exits_6(monkeypatch: pytest.MonkeyPatch) -> None:
-    setup = Setup(monkeypatch, ProviderUnavailableError("Set GEMINI_API_KEY to use it."))
+    setup = Setup(
+        monkeypatch, ProviderUnavailableError("Set STACKDOCTOR_GEMINI_API_KEY to use it.")
+    )
 
     result = setup.invoke()
 
     assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE
-    assert result.stderr == "Error: Set GEMINI_API_KEY to use it.\n"
+    assert result.stderr == "Error: Set STACKDOCTOR_GEMINI_API_KEY to use it.\n"
     assert result.stdout == ""
 
 
@@ -209,12 +211,14 @@ def test_missing_api_key_with_the_real_registry(monkeypatch: pytest.MonkeyPatch)
     setup = Setup(monkeypatch, diagnosed())
     monkeypatch.setattr(providers, "create_provider", REAL_CREATE_PROVIDER)
     monkeypatch.delenv("STACKDOCTOR_GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    # A key under the standard name is never used.
+    monkeypatch.setenv("GEMINI_API_KEY", "SD_FAKE_SENTINEL_GEMINI_KEY_0702")
 
     result = setup.invoke()
 
     assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE
-    assert "Set STACKDOCTOR_GEMINI_API_KEY (or GEMINI_API_KEY)" in result.stderr
+    assert "Set STACKDOCTOR_GEMINI_API_KEY to use the Gemini provider" in result.stderr
+    assert "SD_FAKE_SENTINEL_GEMINI_KEY_0702" not in result.output
 
 
 def test_missing_sdk_with_the_real_registry(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -381,13 +385,13 @@ def test_fallbacks_are_created_first_and_reach_the_loop(monkeypatch: pytest.Monk
 
 
 def test_an_unavailable_fallback_exits_6_before_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    missing = ProviderUnavailableError("Set GROQ_API_KEY to use the Groq provider.")
+    missing = ProviderUnavailableError("Set STACKDOCTOR_GROQ_API_KEY to use the Groq provider.")
     setup = Setup(monkeypatch, diagnosed(), fallbacks=[missing])
 
     result = setup.invoke("--fallback", "groq:openai/gpt-oss-120b")
 
     assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE
-    assert "Set GROQ_API_KEY" in result.stderr
+    assert "Set STACKDOCTOR_GROQ_API_KEY" in result.stderr
     assert setup.agent_args == []
 
 

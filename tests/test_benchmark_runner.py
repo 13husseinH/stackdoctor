@@ -382,7 +382,7 @@ def test_other_provider_failures_are_saved_and_reported_apart(tmp_path: Path) ->
 
 def test_a_missing_key_stops_before_any_run(tmp_path: Path) -> None:
     def unavailable(spec: ModelSpec) -> FakeAgentProvider:
-        raise ProviderUnavailableError("Set GEMINI_API_KEY")
+        raise ProviderUnavailableError("Set STACKDOCTOR_GEMINI_API_KEY")
 
     with pytest.raises(ProviderUnavailableError):
         asyncio.run(
@@ -587,7 +587,8 @@ def test_cli_reports_a_missing_key(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("STACKDOCTOR_GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    # A key under the standard name is never used.
+    monkeypatch.setenv("GEMINI_API_KEY", "SD_FAKE_SENTINEL_GEMINI_KEY_0701")
 
     code = cli.main(
         [
@@ -606,7 +607,7 @@ def test_cli_reports_a_missing_key(
     )
 
     assert code == 2
-    assert "Set STACKDOCTOR_GEMINI_API_KEY (or GEMINI_API_KEY)" in capsys.readouterr().err
+    assert "Set STACKDOCTOR_GEMINI_API_KEY to use the Gemini provider" in capsys.readouterr().err
 
 
 def test_cli_rejects_zero_runs(capsys: pytest.CaptureFixture[str]) -> None:

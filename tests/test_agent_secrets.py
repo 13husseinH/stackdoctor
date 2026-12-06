@@ -27,13 +27,20 @@ from agent_fakes import (
     tools,
 )
 from stackdoctor.agent.loop import DISCOVER_TOOL, VALIDATE_TOOL
-from stackdoctor.agent.providers import GEMINI_KEY_VARIABLES
 from stackdoctor.agent.providers.base import ProviderError
 from stackdoctor.discovery import RunResult
 
 SENTINEL = re.compile(r"SD_FAKE_SENTINEL_[A-Z0-9_]+")
 FAKE_API_KEY = "SD_FAKE_SENTINEL_GEMINI_API_KEY_0904"
 FAKE_ENV_TOKEN = "SD_FAKE_SENTINEL_ENV_TOKEN_0905"
+# The variables StackDoctor reads keys from, and the standard names it never
+# reads but still redacts: a key in any of them must not reach the provider.
+KEY_VARIABLES = (
+    "STACKDOCTOR_GEMINI_API_KEY",
+    "GEMINI_API_KEY",
+    "STACKDOCTOR_GROQ_API_KEY",
+    "GROQ_API_KEY",
+)
 COMPOSE_DIRS = [FIXTURES_DIR / "basic", *sorted(p for p in FAULTS_DIR.iterdir() if p.is_dir())]
 
 
@@ -52,7 +59,7 @@ def every_environment_citation(compose_dir: Path) -> list[dict[str, object]]:
     ]
 
 
-@pytest.mark.parametrize("key_variable", GEMINI_KEY_VARIABLES)
+@pytest.mark.parametrize("key_variable", KEY_VARIABLES)
 @pytest.mark.parametrize("compose_dir", COMPOSE_DIRS, ids=lambda p: p.name)
 def test_no_fixture_secret_reaches_the_provider(
     compose_dir: Path, key_variable: str, monkeypatch: pytest.MonkeyPatch
@@ -75,7 +82,7 @@ def test_no_fixture_secret_reaches_the_provider(
         assert secret not in output, f"{secret} is in the diagnosis"
 
 
-@pytest.mark.parametrize("key_variable", GEMINI_KEY_VARIABLES)
+@pytest.mark.parametrize("key_variable", KEY_VARIABLES)
 def test_environment_secrets_in_tool_errors_are_removed(
     key_variable: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -90,7 +97,7 @@ def test_environment_secrets_in_tool_errors_are_removed(
     assert FAKE_API_KEY not in sent_payloads(provider)
 
 
-@pytest.mark.parametrize("key_variable", GEMINI_KEY_VARIABLES)
+@pytest.mark.parametrize("key_variable", KEY_VARIABLES)
 def test_provider_errors_are_redacted(key_variable: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(key_variable, FAKE_API_KEY)
     provider = ScriptedProvider(

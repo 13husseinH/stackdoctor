@@ -218,7 +218,7 @@ a suggested fix, each citing the evidence the tools returned.
 
 ```bash
 uv tool install ".[gemini]"               # from the clone (or: uv sync --extra gemini)
-export STACKDOCTOR_GEMINI_API_KEY=...     # or GEMINI_API_KEY
+export STACKDOCTOR_GEMINI_API_KEY=...     # not GEMINI_API_KEY, which is never read
 stackdoctor diagnose path/to/project      # gemini-3.8-flash, low thinking level
 stackdoctor diagnose --live               # also inspect the running containers
 stackdoctor diagnose --json               # the diagnosis as JSON
@@ -236,8 +236,8 @@ nothing is changed.
 
 | `--provider` | Install | Key | Default model |
 |---|---|---|---|
-| `gemini` (default) | `uv sync --extra gemini` | `STACKDOCTOR_GEMINI_API_KEY` or `GEMINI_API_KEY` ([get one](https://aistudio.google.com/apikey)) | `gemini-3.8-flash` |
-| `groq` | `uv sync --extra openai` | `GROQ_API_KEY` ([get one](https://console.groq.com/keys)) | `openai/gpt-oss-120b` |
+| `gemini` (default) | `uv sync --extra gemini` | `STACKDOCTOR_GEMINI_API_KEY` ([get one](https://aistudio.google.com/apikey)) | `gemini-3.8-flash` |
+| `groq` | `uv sync --extra openai` | `STACKDOCTOR_GROQ_API_KEY` ([get one](https://console.groq.com/keys)) | `openai/gpt-oss-120b` |
 | `anthropic` | `uv sync --extra anthropic` | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` |
 | `ollama` | `uv sync --extra openai` | none (a local server) | `--model` required |
 | `openai-compatible` | `uv sync --extra openai` | `--api-key-env NAME` | `--model` and `--base-url` required |

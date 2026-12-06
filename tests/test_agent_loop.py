@@ -646,6 +646,7 @@ def test_model_text_is_redacted() -> None:
 def test_server_parameters(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("STACKDOCTOR_GEMINI_API_KEY", "SD_FAKE_SENTINEL_GEMINI_KEY_0901")
     monkeypatch.setenv("GEMINI_API_KEY", "SD_FAKE_SENTINEL_GEMINI_KEY_0902")
+    monkeypatch.setenv("GROQ_API_KEY", "SD_FAKE_SENTINEL_GROQ_KEY_0905")
     monkeypatch.setenv("COMPOSE_PROFILES", "debug")
 
     static = server_parameters(tmp_path, live=False, timeout=30)
@@ -668,6 +669,7 @@ def test_server_parameters(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     assert static.env is not None
     assert "STACKDOCTOR_GEMINI_API_KEY" not in static.env
     assert "GEMINI_API_KEY" not in static.env
+    assert "GROQ_API_KEY" not in static.env
     assert static.env["COMPOSE_PROFILES"] == "debug"
     with pytest.raises(AgentConfigError, match="probe requires live"):
         server_parameters(tmp_path, live=False, probe=True)
@@ -684,6 +686,12 @@ def test_server_never_gets_any_api_key(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert "SD_FAKE_SENTINEL_KEY_0903" not in parameters.env.values()
     for spec in providers.PROVIDER_SPECS.values():
         assert set(spec.key_variables) <= set(providers.key_variables())
+    # Never read, but still removed: a key exported under a standard name
+    # for other tools must not reach the server either.
+    assert {"GEMINI_API_KEY", "GROQ_API_KEY"} <= set(providers.key_variables())
+    assert not {"GEMINI_API_KEY", "GROQ_API_KEY"} & {
+        name for spec in providers.PROVIDER_SPECS.values() for name in spec.key_variables
+    }
 
 
 def test_compose_files_reach_every_tool_call() -> None:
