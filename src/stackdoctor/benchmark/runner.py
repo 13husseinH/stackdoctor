@@ -38,13 +38,13 @@ import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue
 
+from stackdoctor import __version__
 from stackdoctor.agent import prompts
 from stackdoctor.agent.diagnosis import SUBMIT_DESCRIPTION, SUBMIT_PARAMETERS
 from stackdoctor.agent.loop import Limits, run_agent
@@ -492,7 +492,7 @@ async def _run(job: Job, context: _Context) -> RunRecord:
         "git_commit": context.git_commit,
         "prompt_hash": context.fingerprint,
         "attempts": context.attempts,
-        "agent_version": version("stackdoctor"),
+        "agent_version": __version__,
         "model": str(job.model) if job.model is not None else None,
     }
     started = clock()

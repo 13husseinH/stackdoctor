@@ -5,12 +5,14 @@ import os
 import re
 import subprocess
 import sys
-from importlib.metadata import version
+import tomllib
+from importlib.metadata import entry_points, version
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from stackdoctor import __version__
+from stackdoctor import DISTRIBUTION, __version__
 from stackdoctor.cli import app, tolerate_unencodable_output
 
 # Typer renders help with Rich, which forces styled terminal output when
@@ -47,8 +49,29 @@ def test_version_matches_package_metadata() -> None:
     result = runner.invoke(app, ["--version"])
 
     assert result.exit_code == 0
-    assert result.output.strip() == f"stackdoctor {version('stackdoctor')}"
-    assert __version__ == version("stackdoctor")
+    assert result.output.strip() == f"stackdoctor {version(DISTRIBUTION)}"
+    assert __version__ == version(DISTRIBUTION)
+
+
+def test_distribution_name_matches_pyproject() -> None:
+    # The distribution is "stackdoctor-cli" (PyPI's "stackdoctor" is an
+    # unrelated project); the import package and the command stay
+    # "stackdoctor". Version lookups use DISTRIBUTION, so it must match.
+    pyproject = tomllib.loads(
+        (Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    )
+
+    assert pyproject["project"]["name"] == DISTRIBUTION == "stackdoctor-cli"
+    assert pyproject["tool"]["uv"]["build-backend"]["module-name"] == "stackdoctor"
+    assert pyproject["project"]["scripts"] == {"stackdoctor": "stackdoctor.cli:app"}
+
+
+def test_the_command_is_installed_from_the_distribution() -> None:
+    [command] = entry_points(group="console_scripts", name="stackdoctor")
+
+    assert command.dist is not None
+    assert command.dist.name == DISTRIBUTION
+    assert command.value == "stackdoctor.cli:app"
 
 
 def test_python_dash_m_entry_point() -> None:

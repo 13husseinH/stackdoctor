@@ -23,10 +23,10 @@
 </div>
 
 > [!NOTE]
-> StackDoctor **v1.0** is released on
-> [GitHub Releases](https://github.com/13husseinH/stackdoctor/releases), not on
-> PyPI: the `stackdoctor` package on PyPI is an unrelated project. Install it
-> as shown in [Quickstart](#quickstart).
+> StackDoctor is on PyPI as **`stackdoctor-cli`**. The `stackdoctor` package
+> on PyPI is an unrelated project: don't install it. Releases are also on
+> [GitHub Releases](https://github.com/13husseinH/stackdoctor/releases). See
+> [Quickstart](#quickstart).
 
 ## Why StackDoctor
 
@@ -92,18 +92,22 @@ uv run stackdoctor scan path/to/project       # services, networks, dependencies
 uv run stackdoctor validate path/to/project   # integration problems
 ```
 
-To get a `stackdoctor` command, install a release as a uv tool, without a
-clone. The extras add AI providers (`gemini`; `openai` for Groq, Ollama and
-other OpenAI-compatible APIs; `anthropic`):
+To get a `stackdoctor` command without a clone, install `stackdoctor-cli`
+from PyPI as a uv tool. The extras add AI providers (`gemini`; `openai` for
+Groq, Ollama and other OpenAI-compatible APIs; `anthropic`):
 
 ```bash
-uv tool install "stackdoctor @ git+https://github.com/13husseinH/stackdoctor@v1.0.0"
-uv tool install "stackdoctor[gemini] @ git+https://github.com/13husseinH/stackdoctor@v1.0.0"
+uv tool install stackdoctor-cli
+uv tool install "stackdoctor-cli[gemini]"
 ```
 
-From a clone, `uv tool install ".[gemini]"` does the same. Each
+Alternatively, install a release tag from Git:
+`uv tool install "stackdoctor-cli @ git+https://github.com/13husseinH/stackdoctor@v1.0.1"`,
+or `uv tool install ".[gemini]"` from a clone. Each
 [release](https://github.com/13husseinH/stackdoctor/releases) also has the
-wheel and sdist, with SHA-256 checksums.
+wheel and sdist, with SHA-256 checksums. Version 1.0.0 was named
+`stackdoctor` and installed only from Git: if you installed it as a uv tool,
+run `uv tool uninstall stackdoctor` first.
 
 ## What it finds
 
@@ -215,7 +219,7 @@ goes to the job summary, and the step fails on findings. No AI and no API key.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: 13husseinH/stackdoctor@v1.0.0   # or a full commit SHA
+      - uses: 13husseinH/stackdoctor@v1.0.1   # or a full commit SHA
         with:
           path: deploy                        # the directory with compose.yaml
 ```
@@ -249,7 +253,7 @@ The model decides which tools to call, then submits a root cause, findings and
 a suggested fix, each citing the evidence the tools returned.
 
 ```bash
-uv tool install ".[gemini]"               # from the clone (or: uv sync --extra gemini)
+uv tool install "stackdoctor-cli[gemini]" # or, in a clone: uv sync --extra gemini
 export STACKDOCTOR_GEMINI_API_KEY=...     # not GEMINI_API_KEY, which is never read
 stackdoctor diagnose path/to/project      # gemini-3.8-flash, low thinking level
 stackdoctor diagnose --live               # also inspect the running containers

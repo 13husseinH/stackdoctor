@@ -243,7 +243,7 @@ everything sent to any provider. Details per provider are in
 
 **Gemini** is the first provider, through Google's official `google-genai`
 SDK (`generate_content`), selected with `--provider gemini`. Its SDK is an
-optional extra (`stackdoctor[gemini]`), imported only when that provider is
+optional extra (`stackdoctor-cli[gemini]`), imported only when that provider is
 chosen, so `scan`, `validate` and `mcp` need neither the SDK nor a key.
 
 - The API key comes only from `STACKDOCTOR_GEMINI_API_KEY`, never from the

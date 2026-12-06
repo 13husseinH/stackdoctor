@@ -31,7 +31,7 @@ class ProviderSpec:
 
     name: str
     title: str
-    # The optional extra that installs the provider's SDK: stackdoctor[<extra>],
+    # The optional extra that installs the provider's SDK: stackdoctor-cli[<extra>],
     # and the SDK's package name.
     extra: str
     package: str
@@ -186,17 +186,18 @@ def key_names(variables: tuple[str, ...]) -> str:
 
 
 def install_hint(spec: ProviderSpec) -> str:
-    """How to install a provider's SDK. StackDoctor is installed from its repository.
+    """How to install a provider's SDK, with StackDoctor's extra.
 
-    It is not on PyPI, and the unrelated "stackdoctor" package there must
-    never be suggested.
+    StackDoctor's distribution is "stackdoctor-cli". The unrelated
+    "stackdoctor" package on PyPI must never be suggested.
     """
     return (
         f"The {spec.title} provider needs the {spec.package} package from StackDoctor's "
-        f"{spec.extra} extra. In a clone of {REPOSITORY_URL}, run "
-        f"'uv sync --extra {spec.extra}' (for uv run) or "
-        f"'uv tool install \".[{spec.extra}]\"' (for the stackdoctor command). "
-        "StackDoctor is not on PyPI: the 'stackdoctor' package there is a different project."
+        f"{spec.extra} extra. For the stackdoctor command, run "
+        f"'uv tool install \"stackdoctor-cli[{spec.extra}]\"'; in a clone of "
+        f"{REPOSITORY_URL}, run 'uv sync --extra {spec.extra}' (for uv run). "
+        "StackDoctor's package on PyPI is stackdoctor-cli: the 'stackdoctor' package "
+        "there is a different project."
     )
 
 
