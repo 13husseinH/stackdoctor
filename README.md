@@ -120,13 +120,13 @@ calls, time, tokens and an estimated cost (default $0.10).
 ## Documentation
 
 - [Usage](https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md):
-  every command, the rules, the AI diagnosis, the MCP server for Claude,
-  HolmesGPT and other clients, and exit codes
+  every command, the rules, the AI diagnosis, the MCP server for any MCP
+  client (for example Claude Desktop or an IDE agent), and exit codes
 - [Live checks](https://github.com/13husseinH/stackdoctor/blob/main/docs/live-checks.md)
   and [fault scenarios](https://github.com/13husseinH/stackdoctor/blob/main/docs/fault-scenarios.md)
 - [LLM providers](https://github.com/13husseinH/stackdoctor/blob/main/docs/providers.md)
   and [known issues](https://github.com/13husseinH/stackdoctor/blob/main/docs/known-issues.md)
-- [Benchmark results and HolmesGPT comparison](https://github.com/13husseinH/stackdoctor/blob/main/docs/comparison/m6-results.md)
+- [Benchmark results](https://github.com/13husseinH/stackdoctor/blob/main/docs/comparison/m6-results.md)
 - [Architecture](https://github.com/13husseinH/stackdoctor/blob/main/docs/architecture.md)
 - [Changelog](https://github.com/13husseinH/stackdoctor/blob/main/CHANGELOG.md),
   [contributing](https://github.com/13husseinH/stackdoctor/blob/main/CONTRIBUTING.md)
@@ -139,6 +139,3 @@ StackDoctor contains no third-party source code; its dependencies are
 installed separately under their own licenses (MIT or Apache-2.0). The test
 corpus derived from [docker/awesome-compose](https://github.com/docker/awesome-compose)
 is CC0-1.0 (see [its README](https://github.com/13husseinH/stackdoctor/blob/main/tests/corpus/README.md)).
-StackDoctor is an independent project; it uses
-[HolmesGPT](https://github.com/HolmesGPT/holmesgpt) as an architectural
-reference but contains none of its code.
