@@ -286,6 +286,7 @@ Every run is bounded, and every bound is an option:
 | Retries on rate limits and server errors | 3 | `--max-retries` |
 | Estimated cost, from the model's published price | $0.10 | `--max-cost` (`--no-cost-cap` turns it off) |
 | Request size, for small providers | 6,000 tokens for `groq`, none otherwise | `--max-request-tokens` |
+| Tokens in one reply | the provider's own | `--max-output-tokens` |
 
 With fallback models, every limit covers the whole run, not each model.
 

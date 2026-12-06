@@ -57,6 +57,10 @@ class ProviderSpec:
     # The largest request the provider accepts, in tokens; None for no
     # limit. Tool results are compacted to stay under it.
     max_request_tokens: int | None = None
+    # For OpenAI-compatible providers: the request field that caps the
+    # reply's tokens (--max-output-tokens). Groq and OpenAI deprecate
+    # ``max_tokens`` for it; Ollama supports only ``max_tokens``.
+    output_cap_field: str = "max_completion_tokens"
     max_time_seconds: float = DEFAULT_MAX_TIME_SECONDS
     max_backoff_seconds: float = DEFAULT_MAX_BACKOFF_SECONDS
 
@@ -124,6 +128,7 @@ OLLAMA = ProviderSpec(
     # Ollama's OpenAI-compatible API does not support tool_choice.
     can_force_tool=False,
     local=True,
+    output_cap_field="max_tokens",
     # Local models can be slow on a laptop.
     max_time_seconds=600.0,
 )
@@ -221,6 +226,7 @@ def create_provider(
     base_url: str | None = None,
     api_key_variable: str | None = None,
     max_request_tokens: int | None = None,
+    max_output_tokens: int | None = None,
 ) -> LLMProvider:
     """Create a provider by name.
 
@@ -236,6 +242,10 @@ def create_provider(
             variable holding the API key, if the server needs one.
         max_request_tokens: For OpenAI-compatible providers: the request
             limit, instead of the preset's.
+        max_output_tokens: The most tokens one reply may use, sent to the
+            provider; None (the default) sends no cap. On Groq, a cap keeps
+            each request's expected output under the model's output tokens
+            per minute.
 
     Raises:
         ProviderUnavailableError: if the name is unknown, the provider's SDK
@@ -251,13 +261,23 @@ def create_provider(
             from stackdoctor.agent.providers.gemini import GeminiProvider
         except ImportError:
             raise ProviderUnavailableError(install_hint(spec)) from None
-        return GeminiProvider(model=chosen, thinking_level=thinking_level, price=price)
+        return GeminiProvider(
+            model=chosen,
+            thinking_level=thinking_level,
+            price=price,
+            max_output_tokens=max_output_tokens,
+        )
     if spec is ANTHROPIC:
         try:
             from stackdoctor.agent.providers.claude import ClaudeProvider
         except ImportError:
             raise ProviderUnavailableError(install_hint(spec)) from None
-        return ClaudeProvider(model=chosen, thinking_level=thinking_level, price=price)
+        return ClaudeProvider(
+            model=chosen,
+            thinking_level=thinking_level,
+            price=price,
+            max_output_tokens=max_output_tokens,
+        )
     try:
         from stackdoctor.agent.providers.openai_compat import create_openai_compatible
     except ImportError:
@@ -270,4 +290,5 @@ def create_provider(
         base_url=base_url,
         api_key_variable=api_key_variable,
         max_request_tokens=max_request_tokens,
+        max_output_tokens=max_output_tokens,
     )

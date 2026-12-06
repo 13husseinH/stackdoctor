@@ -99,6 +99,7 @@ def provider(
     base_url: str | None = None,
     price: Price | None = None,
     thinking_level: str = "low",
+    max_output_tokens: int | None = None,
 ) -> oc.OpenAICompatibleProvider:
     url = base_url or spec.base_url or "https://llm.example.com/v1"
     return oc.OpenAICompatibleProvider(
@@ -109,6 +110,7 @@ def provider(
         thinking_level=thinking_level,
         price=price,
         client=client or FakeClient(),
+        max_output_tokens=max_output_tokens,
     )
 
 
@@ -155,6 +157,9 @@ def test_groq_request() -> None:
     ]
     assert request["reasoning_effort"] == "medium"
     assert "tool_choice" not in request
+    # No output cap unless one is asked for.
+    assert "max_completion_tokens" not in request
+    assert "max_tokens" not in request
     assert request["extra_headers"] == oc.ACCOUNT_HEADERS
     assert request["tools"][1] == {
         "type": "function",
@@ -329,6 +334,14 @@ def test_a_failed_call_leaves_the_history_unchanged() -> None:
 
 # --- Errors -----------------------------------------------------------------------
 
+# Groq's 429 for a request whose expected output is above the model's output
+# tokens per minute, as seen in M6 (the organization ID is a fake).
+GROQ_REQUEST_TOO_LARGE = (
+    "Request too large for model `qwen/qwen3.8-27b` in organization `org_01sdfake0000` "
+    "service tier `on_demand` on output tokens per minute (OTPM): Limit 1000, "
+    "Requested 1006. The request's expected output tokens exceed the limit."
+)
+
 
 @pytest.mark.parametrize(
     ("status", "body", "kind"),
@@ -343,6 +356,7 @@ def test_a_failed_call_leaves_the_history_unchanged() -> None:
         (401, {"error": {"message": "Invalid API Key"}}, "fatal"),
         (404, {"error": {"message": "model not found"}}, "fatal"),
         (413, {"error": {"message": "Request too large for model"}}, "too_large"),
+        (429, {"error": {"message": GROQ_REQUEST_TOO_LARGE}}, "too_large"),
         (429, {"error": {"message": "Limit reached on tokens per minute (TPM)"}}, "transient"),
         (429, {"error": {"message": "Limit reached on tokens per day (TPD)"}}, "exhausted"),
         (498, {"error": {"message": "flex tier at capacity"}}, "transient"),
@@ -768,3 +782,100 @@ def test_wire_sdk_does_not_retry(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert len(seen) == 1  # the loop retries, not the SDK
     assert raised.value.kind == "transient"
+
+
+# --- Output cap ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("spec", "field"),
+    [
+        (GROQ, "max_completion_tokens"),
+        (OPENAI_COMPATIBLE, "max_completion_tokens"),
+        (OLLAMA, "max_tokens"),
+    ],
+)
+def test_the_output_cap_uses_the_providers_field(spec: ProviderSpec, field: str) -> None:
+    client = FakeClient(completion("ok"), completion("ok"))
+    capped = provider(spec, client, max_output_tokens=900)
+    session = capped.start("s", TOOLS)
+
+    send(session, "x")
+    send(session, "y")
+
+    for request in client.completions.calls:
+        assert request[field] == 900
+        other = {"max_tokens", "max_completion_tokens"} - {field}
+        assert not other & request.keys()
+    assert capped.settings["max_output_tokens"] == "900"
+
+
+def test_no_output_cap_by_default() -> None:
+    assert "max_output_tokens" not in provider(GROQ).settings
+
+
+def test_create_provider_passes_the_output_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STACKDOCTOR_GROQ_API_KEY", FAKE_KEY)
+
+    groq = providers.create_provider("groq", max_output_tokens=800)
+
+    assert groq.settings["max_output_tokens"] == "800"
+
+
+def test_an_output_cap_below_one_is_refused() -> None:
+    with pytest.raises(ValueError, match="max_output_tokens"):
+        provider(GROQ, max_output_tokens=0)
+
+
+def test_groq_request_too_large_names_no_organization() -> None:
+    error = status_error(429, {"error": {"message": GROQ_REQUEST_TOO_LARGE}})
+    session = provider(GROQ, FakeClient(error)).start("s", TOOLS)
+
+    with pytest.raises(ProviderError) as raised:
+        send(session, "x")
+
+    text = str(raised.value)
+    assert "org_" not in text
+    assert "organization" not in text
+    assert "Request too large for model `qwen/qwen3.8-27b` service tier" in text
+    assert "Limit 1000, Requested 1006" in text
+
+
+def test_any_organization_id_is_removed() -> None:
+    error = status_error(400, {"error": {"message": "bad request for org_abc123XYZ today"}})
+    session = provider(GROQ, FakeClient(error)).start("s", TOOLS)
+
+    with pytest.raises(ProviderError) as raised:
+        send(session, "x")
+
+    assert "org_" not in str(raised.value)
+    assert str(raised.value).endswith("bad request for today")
+
+
+def test_request_too_large_is_not_retried_and_the_fallback_takes_over() -> None:
+    too_large = status_error(429, {"error": {"message": GROQ_REQUEST_TOO_LARGE}})
+    first = FakeClient(completion(None, function_call(VALIDATE_TOOL, "{}", id="c1")), too_large)
+    second = validate_then_submit()
+    sleeps: list[float] = []
+
+    async def no_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    diagnosis = asyncio.run(
+        run_agent(
+            provider(GROQ, first, model="qwen/qwen3.8-27b"),
+            fixture_server(UNKNOWN_HOST),
+            fallbacks=[provider(GROQ, second)],
+            project_dir=str(UNKNOWN_HOST),
+            limits=Limits(),
+            sleep=no_sleep,
+        )
+    )
+
+    assert diagnosis.status == "diagnosed"
+    assert sleeps == []  # never waited for it
+    assert len(first.completions.calls) == 2  # not retried
+    failed, used = diagnosis.run.attempts
+    assert (failed.model, failed.stop_reason) == ("qwen/qwen3.8-27b", "provider_error")
+    assert "org_" not in (failed.stop_detail or "")
+    assert (used.model, used.stop_reason) == ("openai/gpt-oss-120b", "submitted")

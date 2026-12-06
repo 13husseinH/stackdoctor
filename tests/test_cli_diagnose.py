@@ -274,6 +274,7 @@ def test_options_reach_the_provider_and_the_loop(monkeypatch: pytest.MonkeyPatch
             "base_url": None,
             "api_key_variable": None,
             "max_request_tokens": None,
+            "max_output_tokens": None,
         }
     ]
     assert "--no-cost-cap" in result.stderr
@@ -432,6 +433,27 @@ def test_max_request_tokens_reaches_the_provider(monkeypatch: pytest.MonkeyPatch
 
     assert result.exit_code == 0, result.stderr
     assert setup.provider_args[0]["max_request_tokens"] == 4000
+
+
+def test_max_output_tokens_reaches_every_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    failing = ScriptedProvider([ProviderError("Groq API error 413: too large", kind="too_large")])
+    setup = Setup(monkeypatch, failing, fallbacks=[diagnosed()])
+
+    result = setup.invoke(
+        "--provider", "groq", "--fallback", "groq:openai/gpt-oss-120b", "--max-output-tokens", "900"
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert [args["max_output_tokens"] for args in setup.provider_args] == [900, 900]
+
+
+def test_max_output_tokens_has_a_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+
+    result = setup.invoke("--max-output-tokens", "10")
+
+    assert result.exit_code == 2
+    assert setup.provider_args == []
 
 
 def test_groq_has_longer_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:

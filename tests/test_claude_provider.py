@@ -423,3 +423,26 @@ def test_wire_sdk_does_not_retry(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(seen) == 1  # the loop retries, not the SDK
     assert raised.value.kind == "transient"
     assert raised.value.status == 529
+
+
+@pytest.mark.parametrize(
+    ("cap", "sent"), [(900, 900), (claude.MAX_OUTPUT_TOKENS + 1, claude.MAX_OUTPUT_TOKENS)]
+)
+def test_the_output_cap_only_lowers_max_tokens(cap: int, sent: int) -> None:
+    client = FakeClient(message({"type": "text", "text": "hello"}, stop_reason="end_turn"))
+    provider = ClaudeProvider(
+        model="claude-haiku-5-5", thinking_level="low", client=client, max_output_tokens=cap
+    )
+
+    send(provider.start("system text", TOOLS), "Diagnose.")
+
+    (request,) = client.messages.calls
+    assert request["max_tokens"] == sent
+    assert provider.settings == {"effort": "low", "max_output_tokens": str(cap)}
+
+
+def test_a_claude_output_cap_below_one_is_refused() -> None:
+    with pytest.raises(ValueError, match="max_output_tokens"):
+        ClaudeProvider(
+            model="claude-haiku-5-5", thinking_level="low", client=FakeClient(), max_output_tokens=0
+        )
