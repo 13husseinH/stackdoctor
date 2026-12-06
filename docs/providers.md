@@ -154,6 +154,7 @@ turned off.
   `--price-input` and `--price-output` (USD per million tokens), or run with
   `--no-cost-cap`.
 - `--max-request-tokens` sets a request limit for small providers.
+- `--max-output-tokens` caps each reply (see [Output cap](#output-cap)).
 - The SDK's `OPENAI_BASE_URL`, `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` are
   never used: requests go only to `--base-url`, without OpenAI account
   headers.
@@ -170,7 +171,9 @@ the current one fails with a provider problem:
 
 - overload, server errors and rate limits that the retries did not clear;
 - an exhausted quota, including a wait longer than the backoff cap;
-- a request too large for the provider, even after shortening.
+- a request too large for the provider, even after shortening, including
+  Groq's 429 "Request too large" for a reply expected to exceed the model's
+  output tokens per minute.
 
 A fallback is **never** used for invalid output (a malformed or unsupported
 answer), a refusal, or a configuration error such as a bad key: another model
@@ -205,6 +208,30 @@ before sending:
 
 If the results cannot fit even shortened, the run moves on to the next
 fallback model, or stops with a provider error.
+
+## Output cap
+
+By default no output cap is sent, and each provider uses its own.
+`--max-output-tokens N` (at least 100) caps every reply of every model in the
+run, fallbacks included, and the report records it in the run's settings:
+
+| Provider | Sent as |
+|---|---|
+| `gemini` | `max_output_tokens` |
+| `anthropic` | `max_tokens`, only when lower than StackDoctor's 16,000 |
+| `groq`, `openai-compatible` | `max_completion_tokens` |
+| `ollama` | `max_tokens` (it supports only that) |
+
+Thinking counts toward the cap on Anthropic, and may on the others. A reply
+cut short by the cap is usually a malformed or missing submission, which gets
+the single repair turn.
+
+The cap matters on Groq models with a low limit on **output tokens per
+minute** (for example 1,000 on the free tier for some models). Groq checks
+each request's expected output against that limit and rejects a request
+expected to go over it with a 429 "Request too large", which waiting does not
+fix. StackDoctor does not retry it and moves on to the next fallback model; a
+cap below the limit (for example `--max-output-tokens 900`) avoids it.
 
 ## Malformed tool calls
 

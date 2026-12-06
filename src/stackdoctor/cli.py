@@ -337,6 +337,20 @@ def diagnose(
             show_default=False,
         ),
     ] = None,
+    max_output_tokens: Annotated[
+        int | None,
+        typer.Option(
+            "--max-output-tokens",
+            min=100,
+            help=(
+                "The most tokens one reply may use (thinking included where the provider "
+                "counts it), for every model in the run. Off by default. On Groq, set it "
+                "below a model's output tokens per minute, or Groq rejects requests as "
+                "too large."
+            ),
+            show_default=False,
+        ),
+    ] = None,
     thinking_level: Annotated[
         ThinkingLevel,
         typer.Option(
@@ -483,11 +497,17 @@ def diagnose(
             base_url=base_url,
             api_key_variable=api_key_env,
             max_request_tokens=max_request_tokens,
+            max_output_tokens=max_output_tokens,
         )
         # Every fallback is created now, so a missing key or SDK shows up
         # before any tokens are spent, not when the first model fails.
         fallbacks = [
-            providers.create_provider(name, model=chosen, thinking_level=thinking_level.value)
+            providers.create_provider(
+                name,
+                model=chosen,
+                thinking_level=thinking_level.value,
+                max_output_tokens=max_output_tokens,
+            )
             for name, chosen in chain
         ]
     except ProviderUnavailableError as error:

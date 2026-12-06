@@ -944,3 +944,48 @@ def test_cli_drops_the_m6_dropped_models_unless_asked_for(
 def test_cli_rejects_bad_runs_for(value: str, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
         cli.main(["run", "--runs-for", value])
+
+
+def test_cli_passes_the_output_cap_to_every_stackdoctor_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created: list[dict[str, Any]] = []
+
+    def fake_create_provider(name: str, **kwargs: Any) -> FakeAgentProvider:
+        created.append({"name": name, **kwargs})
+        return FakeAgentProvider()
+
+    async def run(jobs: Sequence[Job], out: Path, **options: Any) -> runner.Outcome:
+        for spec in dict.fromkeys(job.model for job in jobs if job.model is not None):
+            options["provider_factory"](spec)
+        return runner.Outcome()
+
+    monkeypatch.setattr(runner, "create_provider", fake_create_provider)
+    monkeypatch.setattr(runner, "run_benchmark", run)
+
+    code = cli.main(
+        [
+            "run",
+            "--agents",
+            "stackdoctor",
+            "--models",
+            "gemini:fake-flash",
+            "groq:fake-oss",
+            "--runs",
+            "1",
+            "--scenarios",
+            "basic",
+            "--max-output-tokens",
+            "900",
+            "--out",
+            str(tmp_path),
+            "--scenarios-dir",
+            str(ROOT),
+        ]
+    )
+
+    assert code == 0
+    assert created == [
+        {"name": "gemini", "model": "fake-flash", "max_output_tokens": 900},
+        {"name": "groq", "model": "fake-oss", "max_output_tokens": 900},
+    ]

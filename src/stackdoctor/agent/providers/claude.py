@@ -84,6 +84,7 @@ class ClaudeProvider:
         price: Price | None = None,
         client: Any = None,
         request_timeout: float = REQUEST_TIMEOUT_SECONDS,
+        max_output_tokens: int | None = None,
     ) -> None:
         """Create the provider.
 
@@ -94,9 +95,12 @@ class ClaudeProvider:
         """
         if thinking_level not in THINKING_LEVELS:
             raise ValueError(f"thinking_level must be one of {', '.join(THINKING_LEVELS)}")
+        if max_output_tokens is not None and max_output_tokens < 1:
+            raise ValueError("max_output_tokens must be at least 1")
         self._model = model
         self._thinking_level = thinking_level
         self._price = price
+        self._max_output_tokens = max_output_tokens
         self._client = client if client is not None else _default_client(request_timeout)
 
     @property
@@ -105,7 +109,10 @@ class ClaudeProvider:
 
     @property
     def settings(self) -> Mapping[str, str]:
-        return {"effort": self._thinking_level}
+        settings = {"effort": self._thinking_level}
+        if self._max_output_tokens is not None:
+            settings["max_output_tokens"] = str(self._max_output_tokens)
+        return settings
 
     def price(self) -> Price | None:
         return self._price or price_for(self.name, self._model)
@@ -124,6 +131,9 @@ class ClaudeProvider:
                 for tool in tools
             ],
             effort=self._thinking_level,
+            # The Messages API requires max_tokens: a lower cap replaces the
+            # default, never a higher one. Thinking counts toward it.
+            max_tokens=min(self._max_output_tokens or MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS),
         )
 
 
@@ -136,13 +146,14 @@ class ClaudeSession:
     system: str
     tools: list[dict[str, Any]]
     effort: str
+    max_tokens: int = MAX_OUTPUT_TOKENS
     history: tuple[dict[str, Any], ...] = field(default=())
 
     def request(self, messages: Sequence[dict[str, Any]]) -> dict[str, Any]:
         """The arguments of one ``messages.create`` call (``tool_choice`` stays auto)."""
         return {
             "model": self.model,
-            "max_tokens": MAX_OUTPUT_TOKENS,
+            "max_tokens": self.max_tokens,
             "system": self.system,
             "messages": list(messages),
             "tools": self.tools,

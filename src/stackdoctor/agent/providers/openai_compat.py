@@ -39,11 +39,21 @@ Choices worth knowing:
   ``failed_generation``) is reported as ``malformed_output``.
 - **Forced calls.** ``tool_choice`` names the tool, except on Ollama, which
   does not support ``tool_choice``.
+- **Output cap.** None by default, so the server estimates each reply's size
+  itself. ``--max-output-tokens`` sends one, as ``max_completion_tokens``
+  (``max_tokens`` on Ollama, which supports only that).
+- **Request too large.** Groq rejects a request whose expected output is
+  above the model's output tokens per minute with a 429 "Request too
+  large". Waiting does not help, so it is ``too_large``, not a rate limit:
+  it is not retried, and the next model in the chain is tried. Groq's
+  messages name the account's organization (``org_...``); that ID is
+  removed from every error message.
 """
 
 import contextlib
 import ipaddress
 import json
+import re
 import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -83,6 +93,9 @@ ACCOUNT_HEADERS: dict[str, openai.Omit] = {
 MAX_ERROR_MESSAGE = 300
 
 _LOOPBACK_NAMES = {"localhost"}
+# An account's organization ID in an error message, such as Groq's
+# "in organization `org_...`".
+_ORGANIZATION = re.compile(r"\s*\bin organization `?org_\w+`?|\s*\borg_\w+")
 
 
 class BaseUrlError(ValueError):
@@ -137,6 +150,7 @@ def create_openai_compatible(
     base_url: str | None,
     api_key_variable: str | None,
     max_request_tokens: int | None = None,
+    max_output_tokens: int | None = None,
     client: Any = None,
 ) -> "OpenAICompatibleProvider":
     """Create the provider for a preset (``groq``, ``ollama``) or ``openai-compatible``.
@@ -175,6 +189,7 @@ def create_openai_compatible(
         price=price,
         client=client if client is not None else _client(api_key, url),
         max_request_tokens=max_request_tokens or spec.max_request_tokens,
+        max_output_tokens=max_output_tokens,
     )
 
 
@@ -228,9 +243,12 @@ class OpenAICompatibleProvider:
         price: Price | None,
         client: Any,
         max_request_tokens: int | None = None,
+        max_output_tokens: int | None = None,
     ) -> None:
         if thinking_level not in THINKING_LEVELS:
             raise ValueError(f"thinking_level must be one of {', '.join(THINKING_LEVELS)}")
+        if max_output_tokens is not None and max_output_tokens < 1:
+            raise ValueError("max_output_tokens must be at least 1")
         self._spec = spec
         self._model = model
         self._base_url = base_url
@@ -239,6 +257,7 @@ class OpenAICompatibleProvider:
         self._price = price
         self._client = client
         self._max_request_tokens = max_request_tokens
+        self._max_output_tokens = max_output_tokens
 
     @property
     def name(self) -> str:
@@ -263,6 +282,8 @@ class OpenAICompatibleProvider:
             settings["reasoning_effort"] = self._thinking_level
         if self._spec.base_url is None or self._base_url != self._spec.base_url:
             settings["base_url"] = self._shown_url
+        if self._max_output_tokens is not None:
+            settings["max_output_tokens"] = str(self._max_output_tokens)
         return settings
 
     def price(self) -> Price | None:
@@ -291,6 +312,11 @@ class OpenAICompatibleProvider:
             reasoning_effort=self._thinking_level if self._spec.sends_reasoning_effort else None,
             can_force_tool=self._spec.can_force_tool,
             returns_reasoning=self._spec.returns_reasoning,
+            output_cap=(
+                {self._spec.output_cap_field: self._max_output_tokens}
+                if self._max_output_tokens is not None
+                else {}
+            ),
             history=({"role": "system", "content": system},),
         )
 
@@ -306,6 +332,8 @@ class OpenAICompatibleSession:
     reasoning_effort: str | None
     can_force_tool: bool
     returns_reasoning: bool = False
+    # The output cap's request field and value; empty for none.
+    output_cap: dict[str, int] = field(default_factory=dict)
     history: tuple[dict[str, Any], ...] = field(default=())
 
     def request(self, messages: Sequence[dict[str, Any]], force_tool: str | None) -> dict[str, Any]:
@@ -320,6 +348,7 @@ class OpenAICompatibleSession:
             request["tool_choice"] = {"type": "function", "function": {"name": force_tool}}
         if self.reasoning_effort is not None:
             request["reasoning_effort"] = self.reasoning_effort
+        request.update(self.output_cap)
         return request
 
     async def send(
@@ -442,13 +471,15 @@ def _provider_error(title: str, error: openai.APIStatusError) -> ProviderError:
     body = error.body if isinstance(error.body, dict) else {}
     detail = body.get("error", body)
     detail = detail if isinstance(detail, dict) else {}
-    text = str(detail.get("message") or error.message or "no message")
+    text = _without_organization(str(detail.get("message") or error.message or "no message"))
     kind: ErrorKind
     if status == 400 and ("failed_generation" in detail or detail.get("code") == "tool_use_failed"):
         # The model produced a tool call the server could not parse. The
         # failed generation itself is not repeated in the message.
         kind = "malformed_output"
-    elif status == 413:
+    elif status == 413 or (status == 429 and "request too large" in text.lower()):
+        # Groq sends a request whose expected output is above the model's
+        # output tokens per minute as a 429: waiting would not help.
         kind = "too_large"
     elif status == 429 and "per day" in text.lower():
         kind = "exhausted"
@@ -458,6 +489,11 @@ def _provider_error(title: str, error: openai.APIStatusError) -> ProviderError:
         kind = "fatal"
     message = f"{title} API error {status}: {text[:MAX_ERROR_MESSAGE]}"
     return ProviderError(message, kind=kind, status=status, retry_after=_retry_after(error))
+
+
+def _without_organization(text: str) -> str:
+    """The message without the account's organization ID (Groq names it)."""
+    return _ORGANIZATION.sub("", text)
 
 
 def _retry_after(error: openai.APIStatusError) -> float | None:

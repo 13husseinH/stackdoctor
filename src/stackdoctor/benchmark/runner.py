@@ -289,8 +289,8 @@ class Outcome:
 ProviderFactory = Callable[[ModelSpec], LLMProvider]
 
 
-def default_provider(spec: ModelSpec) -> LLMProvider:
-    return create_provider(spec.provider, model=spec.model)
+def default_provider(spec: ModelSpec, max_output_tokens: int | None = None) -> LLMProvider:
+    return create_provider(spec.provider, model=spec.model, max_output_tokens=max_output_tokens)
 
 
 async def run_benchmark(

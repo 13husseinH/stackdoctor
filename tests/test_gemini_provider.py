@@ -119,6 +119,7 @@ def test_request_configuration() -> None:
     assert config.thinking_config is not None
     assert config.thinking_config.thinking_level == types.ThinkingLevel.MEDIUM
     assert config.tool_config is None  # AUTO: the model chooses
+    assert config.max_output_tokens is None  # no cap unless asked for
     assert config.tools is not None
     (tool,) = config.tools
     assert isinstance(tool, types.Tool)
@@ -356,3 +357,21 @@ def test_install_hint_never_points_at_pypi() -> None:
     assert providers.REPOSITORY_URL in hint
     assert "uv sync --extra gemini" in hint
     assert 'uv tool install ".[gemini]"' in hint
+
+
+def test_the_output_cap_is_sent_and_recorded() -> None:
+    client = FakeClient(reply({"text": "hello"}))
+    provider = GeminiProvider(
+        model="gemini-3.8-flash", thinking_level="low", client=client, max_output_tokens=900
+    )
+
+    send(provider.start("system text", TOOLS), "Diagnose it.")
+
+    (sent,) = client.models.calls
+    assert sent["config"].max_output_tokens == 900
+    assert provider.settings == {"thinking_level": "low", "max_output_tokens": "900"}
+
+
+def test_a_gemini_output_cap_below_one_is_refused() -> None:
+    with pytest.raises(ValueError, match="max_output_tokens"):
+        GeminiProvider(client=FakeClient(), max_output_tokens=0)

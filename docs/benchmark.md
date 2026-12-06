@@ -131,9 +131,9 @@ runs it again.
   each request against it using its own estimate of the output, and rejects
   a request estimated above the limit outright ("Request too large"), so
   waiting does not help. 3 of its 19 runs finished before a request was
-  estimated at 1,006 tokens, and the next try at 1,220. StackDoctor's
-  OpenAI-compatible adapter does not set `max_tokens`
-  ([known issue](known-issues.md#groq-can-reject-requests-for-their-expected-output)).
+  estimated at 1,006 tokens, and the next try at 1,220. M6 ran without an
+  output cap; `--max-output-tokens` was added after M6
+  ([known issue, now fixed](known-issues.md#groq-can-reject-requests-for-their-expected-output)).
 
 StackDoctor's agent gets three runs on one model per provider, to show how
 consistent it is. The other columns have one run per scenario, so their
@@ -146,7 +146,9 @@ are kept on disk but not counted.
 `--runs-for [AGENT:]PROVIDER:MODEL=N` (repeatable; `0` skips it) and
 `--scenarios` change the plan (`runner.DEFAULT_RUNS_FOR` holds the M6 trim).
 Every setting of the agent is its default: the default thinking level, no
-fallback model, and the provider's own run limits.
+fallback model, and the provider's own run limits. The one exception is
+`--max-output-tokens N` (added after M6; M6 ran without it), which caps each
+reply of StackDoctor's agent and is recorded in each run file's settings.
 
 - **Resumable.** Each run is saved to its own file as soon as it finishes,
   and `run` skips runs already saved. Interrupting it loses at most the run

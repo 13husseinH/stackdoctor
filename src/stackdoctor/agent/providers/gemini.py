@@ -75,6 +75,7 @@ class GeminiProvider:
         client: Any = None,
         price: Price | None = None,
         request_timeout: float = REQUEST_TIMEOUT_SECONDS,
+        max_output_tokens: int | None = None,
     ) -> None:
         """Create the provider.
 
@@ -86,6 +87,7 @@ class GeminiProvider:
             price: Overrides the published price, for models not in
                 `stackdoctor.agent.providers.prices.PRICES`.
             request_timeout: Seconds allowed for one model call.
+            max_output_tokens: Sent as ``max_output_tokens``; None sends no cap.
 
         Raises:
             ProviderUnavailableError: if no client is given and the API key is
@@ -94,9 +96,12 @@ class GeminiProvider:
         """
         if thinking_level not in THINKING_LEVELS:
             raise ValueError(f"thinking_level must be one of {', '.join(THINKING_LEVELS)}")
+        if max_output_tokens is not None and max_output_tokens < 1:
+            raise ValueError("max_output_tokens must be at least 1")
         self._model = model
         self._thinking_level = thinking_level
         self._price = price
+        self._max_output_tokens = max_output_tokens
         self._client = client if client is not None else _default_client(request_timeout)
 
     @property
@@ -105,7 +110,10 @@ class GeminiProvider:
 
     @property
     def settings(self) -> Mapping[str, str]:
-        return {"thinking_level": self._thinking_level}
+        settings = {"thinking_level": self._thinking_level}
+        if self._max_output_tokens is not None:
+            settings["max_output_tokens"] = str(self._max_output_tokens)
+        return settings
 
     def price(self) -> Price | None:
         return self._price or price_for(self.name, self._model)
@@ -129,6 +137,7 @@ class GeminiProvider:
             system=system,
             tools=types.Tool(function_declarations=declarations),
             thinking_level=types.ThinkingLevel(self._thinking_level.upper()),
+            max_output_tokens=self._max_output_tokens,
         )
 
 
@@ -141,6 +150,7 @@ class GeminiSession:
     system: str
     tools: types.Tool
     thinking_level: types.ThinkingLevel
+    max_output_tokens: int | None = None
     history: tuple[types.Content, ...] = ()
 
     def config(self, force_tool: str | None) -> types.GenerateContentConfig:
@@ -159,6 +169,7 @@ class GeminiSession:
             tool_config=tool_config,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             thinking_config=types.ThinkingConfig(thinking_level=self.thinking_level),
+            max_output_tokens=self.max_output_tokens,
         )
 
     async def send(

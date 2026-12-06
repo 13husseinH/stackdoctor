@@ -7,6 +7,7 @@ starts for one scenario.
 
 import argparse
 import asyncio
+import functools
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -77,7 +78,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         out.mkdir(parents=True, exist_ok=True)
         (out / runner.PLAN_FILE).write_text(plan.model_dump_json(indent=2) + "\n", encoding="utf-8")
         try:
-            outcome = asyncio.run(runner.run_benchmark(jobs, out, git_commit=_commit()))
+            if args.max_output_tokens is None:
+                running = runner.run_benchmark(jobs, out, git_commit=_commit())
+            else:
+                capped = functools.partial(
+                    runner.default_provider, max_output_tokens=args.max_output_tokens
+                )
+                running = runner.run_benchmark(
+                    jobs, out, git_commit=_commit(), provider_factory=capped
+                )
+            outcome = asyncio.run(running)
         except ProviderUnavailableError as error:
             print(f"error: {error}", file=sys.stderr)
             return 2
@@ -120,6 +130,13 @@ def _parser() -> argparse.ArgumentParser:
         "Default: " + ", ".join(f"{model}={n}" for model, n in runner.DEFAULT_RUNS_FOR.items()),
     )
     run.add_argument("--scenarios", nargs="+", metavar="NAME", help="default: all")
+    run.add_argument(
+        "--max-output-tokens",
+        type=_positive,
+        metavar="N",
+        help="cap each reply of StackDoctor's agent (default: no cap); "
+        "each run file records it in its settings",
+    )
     rep = commands.add_parser("report", help="write the report from the saved runs")
     mcp = commands.add_parser(
         "mcp", help="serve one scenario's capture over stdio (started by HolmesGPT)"
