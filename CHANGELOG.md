@@ -30,6 +30,13 @@ StackDoctor is now on PyPI, as `stackdoctor-cli`. It works as in 1.0.0.
   environment. The files are checked against the release's `SHA256SUMS`
   first (#59).
 
+### Documentation
+
+- The README is rewritten for users, and is also the PyPI project page: its
+  links and images are absolute, and a test checks that they point to files
+  on `main`. The command reference moved to `docs/usage.md`, and development
+  notes to `CONTRIBUTING.md` (#60).
+
 ### Upgrading from 1.0.0
 
 1.0.0 was installed from Git under the name `stackdoctor`. If you installed

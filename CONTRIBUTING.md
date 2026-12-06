@@ -27,6 +27,19 @@ the checks every change must pass, and how pull requests are made.
 Run commands inside the environment with `uv run <command>`. To test against
 Python 3.13 locally, use `uv run --python 3.13 pytest`.
 
+Try your changes on the bundled fault scenarios, for example a connection URL
+with a typo in its hostname:
+
+```bash
+uv run stackdoctor validate tests/fixtures/compose/faults/unknown-host
+uv sync --extra gemini        # a provider's SDK, for uv run stackdoctor diagnose
+```
+
+User documentation lives in `docs/` ([usage](docs/usage.md) for the commands).
+The README is also the PyPI project page, so every link and image in it is an
+absolute URL to `main` (`tests/test_docs_links.py` checks that each one points
+to a file in the repository).
+
 ### Managing dependencies
 
 Never edit dependency versions by hand. Use uv so `pyproject.toml` and
@@ -90,8 +103,22 @@ and on the free tier Google may use the content to improve its products.
 uv run pytest --run-gemini -m gemini
 ```
 
+The other providers work the same way: `--run-groq` and `--run-anthropic`
+(each needs its key), `--run-ollama` (a local server) and
+`--run-openai-compatible`; see [docs/providers.md](docs/providers.md#live-tests).
 Everything else about the agent is tested with a scripted fake provider
 (`tests/agent_fakes.py`), with no network and no key.
+
+### Benchmark and demo
+
+`uv run python -m stackdoctor.benchmark run` benchmarks StackDoctor's agent,
+`validate` alone and HolmesGPT on 19 scenarios with several models. It needs
+API keys, never runs in CI, and resumes where it stopped; see
+[docs/benchmark.md](docs/benchmark.md) and
+[docs/holmesgpt-comparison.md](docs/holmesgpt-comparison.md).
+
+`uv run python scripts/render_demo.py` regenerates the terminal demo in the
+README (`docs/assets/demo-validate.svg`) from a real `validate` run.
 
 If a live test fails because the Compose output changed (for example after a
 Docker upgrade), recapture the fixture as described in
