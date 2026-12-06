@@ -1,0 +1,104 @@
+name: Release
+
+# Publishes a GitHub Release when a version tag (v1.2.3) is pushed: the wheel
+# and sdist built from the tagged commit, their SHA-256 checksums, and the
+# version's CHANGELOG.md section as release notes. Nothing is published to
+# PyPI (the `stackdoctor` name there belongs to an unrelated project).
+#
+# The tag must match the version in pyproject.toml and point to a commit on
+# main, so a release is always something that passed CI on main.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+# Least privilege by default; only the release job may write, and only
+# repository contents (the release and its files).
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish the GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, to check that the tag is on main.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: false
+
+      - name: Check the tag against the version and main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(uv version --short --frozen)"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::Tag $TAG does not match the version in pyproject.toml ($version)."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $TAG does not point to a commit on main."
+            exit 1
+          fi
+
+      - name: Install dependencies from lockfile
+        run: uv sync --locked
+
+      - name: Run the tests
+        run: uv run pytest -q
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      - name: Write checksums
+        working-directory: dist
+        run: sha256sum -- * > SHA256SUMS
+
+      - name: Write release notes from CHANGELOG.md
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          # The section from "## [version]" up to the next "## [" heading or
+          # the link definitions at the end of the file.
+          awk -v heading="## [$version]" '
+            index($0, heading) == 1 { found = 1; next }
+            found && (/^## \[/ || /^\[[^]]+\]: /) { exit }
+            found { print }
+          ' CHANGELOG.md \
+            | sed -E "s#\]\(([A-Za-z][^):]*)\)#](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/\1)#g" \
+            > "$RUNNER_TEMP/notes.md"
+          # Relative links (docs/...) are made absolute, at the tag, above:
+          # the release page is not in the repository's file tree.
+          if [ ! -s "$RUNNER_TEMP/notes.md" ]; then
+            echo "::error::CHANGELOG.md has no section for $version."
+            exit 1
+          fi
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --verify-tag \
+            --title "StackDoctor $TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md"

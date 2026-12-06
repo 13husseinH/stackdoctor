@@ -7,6 +7,8 @@ this repository.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-06
+
 The first release: StackDoctor's core, milestones M0 to M7.
 
 ### Discovery and validation (M1-M3)
@@ -70,3 +72,6 @@ The first release: StackDoctor's core, milestones M0 to M7.
 See [docs/known-issues.md](docs/known-issues.md): false alarms on healthy
 projects, and gpt-oss on Groq often failing to submit a no-problem answer,
 are left for after v1.0.
+
+[Unreleased]: https://github.com/13husseinH/stackdoctor/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v1.0.0
