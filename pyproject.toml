@@ -1,6 +1,6 @@
 [project]
-name = "stackdoctor"
-version = "1.0.0"
+name = "stackdoctor-cli"
+version = "1.0.1"
 description = "AI-powered integration validation and root cause analysis for containerized applications."
 readme = "README.md"
 license = "Apache-2.0"
@@ -29,6 +29,7 @@ dependencies = [
 Homepage = "https://github.com/13husseinH/stackdoctor"
 Repository = "https://github.com/13husseinH/stackdoctor"
 Issues = "https://github.com/13husseinH/stackdoctor/issues"
+Changelog = "https://github.com/13husseinH/stackdoctor/blob/main/CHANGELOG.md"
 
 [project.scripts]
 stackdoctor = "stackdoctor.cli:app"
@@ -47,6 +48,12 @@ anthropic = [
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
+
+# The distribution is "stackdoctor-cli" (on PyPI the name "stackdoctor"
+# belongs to an unrelated project), but the import package, the command and
+# `python -m` all stay "stackdoctor".
+[tool.uv.build-backend]
+module-name = "stackdoctor"
 
 [dependency-groups]
 dev = [

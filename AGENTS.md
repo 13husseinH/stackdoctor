@@ -64,19 +64,23 @@ See `docs/architecture.md`.
 - Typer (CLI), Ruff (lint and format), Mypy strict on `src` and `tests`,
   Pytest + pytest-cov, pre-commit with Gitleaks, GitHub Actions, Dependabot.
 - Added in M1: Pydantic (models) and the official `mcp` SDK v2 (`MCPServer`).
-- Added in M4: `google-genai` as the optional extra `stackdoctor[gemini]`
+- Added in M4: `google-genai` as the optional extra `stackdoctor-cli[gemini]`
   (also in the dev group). Live Gemini tests (`gemini` marker,
   `--run-gemini`, `STACKDOCTOR_GEMINI_API_KEY`) are opt-in and never run in
   CI. StackDoctor reads Gemini and Groq keys only from `STACKDOCTOR_GEMINI_API_KEY`
   and `STACKDOCTOR_GROQ_API_KEY`, never from `GEMINI_API_KEY` or `GROQ_API_KEY`.
-- Added in M5: `openai` as the extra `stackdoctor[openai]` (Groq, Ollama and
-  other OpenAI-compatible APIs) and `anthropic` as `stackdoctor[anthropic]`,
+- Added in M5: `openai` as the extra `stackdoctor-cli[openai]` (Groq, Ollama and
+  other OpenAI-compatible APIs) and `anthropic` as `stackdoctor-cli[anthropic]`,
   both also in the dev group. Live tests: `--run-groq`, `--run-anthropic`,
   `--run-ollama`, `--run-openai-compatible`; opt-in, never in CI.
-- License: Apache-2.0. The version (`1.0.0`) lives only in `pyproject.toml`
+- License: Apache-2.0. The version (`1.0.1`) lives only in `pyproject.toml`
   (and `uv.lock`; change it with `uv version`); code reads it via
-  `importlib.metadata`. Releases are GitHub Releases, never PyPI (the name
-  there belongs to an unrelated project).
+  `importlib.metadata` under the distribution name `stackdoctor.DISTRIBUTION`.
+- Distribution: `stackdoctor-cli` (since 1.0.1); the import package, the
+  command and `python -m` stay `stackdoctor` (`[tool.uv.build-backend]
+  module-name`). Never suggest the PyPI package `stackdoctor`: it is an
+  unrelated project. Releases go to GitHub Releases and to PyPI through
+  trusted publishing (no API tokens).
 
 **Only install dependencies the current milestone needs.** No agent frameworks,
 Docker SDKs, database clients, or AI provider packages ahead of time. Add them
@@ -107,8 +111,9 @@ Live Docker tests (`docker` marker, `--run-docker`) run in the separate
 Ubuntu-only `.github/workflows/docker-integration.yml`, and the GitHub Action
 (`action.yml`) is tested by `.github/workflows/action-selftest.yml`. Neither
 is part of `ci-success`. `.github/workflows/release.yml` publishes a GitHub
-Release when a `v*.*.*` tag on `main` matches the version; pushing a tag
-needs the user's go-ahead.
+Release when a `v*.*.*` tag on `main` matches the version, then uploads the
+same files to PyPI once the user approves the `pypi` environment; pushing a
+tag needs the user's go-ahead.
 
 ## Git workflow
 
@@ -139,7 +144,7 @@ needs the user's go-ahead.
 | M6 | Diagnostic accuracy, evidence quality, latency, and cost benchmarking, including a comparison against HolmesGPT |
 | M7 | GitHub Actions deployment validation integration, documentation, and public v1.0 release |
 
-M7 completes the core project. **Current milestone: M7 complete (v1.0.0)**; later
+M7 completes the core project. **Current milestone: M7 complete (v1.0.1)**; later
 work is post-v1.0 (update this line as milestones complete).
 
 ## Before starting

@@ -13,12 +13,12 @@ chosen, so `scan`, `validate` and `mcp` need no SDK and no key.
 | `ollama` | `openai` | none | `--model` required | A local server; nothing leaves the machine |
 | `openai-compatible` | `openai` | `--api-key-env NAME` (optional) | `--model` required | Any OpenAI-compatible endpoint, with `--base-url` |
 
-StackDoctor is not on PyPI (the `stackdoctor` package there is a different
-project). Install extras from a clone:
+StackDoctor's package on PyPI is `stackdoctor-cli` (the `stackdoctor`
+package there is a different project). Install it with the extras you need:
 
 ```bash
-uv sync --extra openai                     # for uv run, in the clone
-uv tool install ".[gemini,openai,anthropic]"  # the stackdoctor command, all providers
+uv tool install "stackdoctor-cli[gemini,openai,anthropic]"  # the stackdoctor command, all providers
+uv sync --extra openai                     # in a clone, for uv run
 ```
 
 Every key is read only from its own environment variables, passed to the SDK

@@ -347,16 +347,16 @@ def test_create_provider_without_the_sdk(monkeypatch: pytest.MonkeyPatch) -> Non
         providers.create_provider("gemini")
 
 
-def test_install_hint_never_points_at_pypi() -> None:
+def test_install_hint_names_stackdoctor_cli_never_stackdoctor() -> None:
     # PyPI's "stackdoctor" is an unrelated project: installing it from there
-    # would give users someone else's code.
+    # would give users someone else's code. StackDoctor is "stackdoctor-cli".
     hint = providers.INSTALL_HINT
 
-    assert "pip install 'stackdoctor[gemini]'" not in hint
+    assert re.search(r"(?<![\w-])stackdoctor\[", hint) is None
     assert "pip install" not in hint
+    assert 'uv tool install "stackdoctor-cli[gemini]"' in hint
     assert providers.REPOSITORY_URL in hint
     assert "uv sync --extra gemini" in hint
-    assert 'uv tool install ".[gemini]"' in hint
 
 
 def test_the_output_cap_is_sent_and_recorded() -> None:

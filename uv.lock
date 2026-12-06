@@ -1665,8 +1665,8 @@ wheels = [
 ]
 
 [[package]]
-name = "stackdoctor"
-version = "1.0.0"
+name = "stackdoctor-cli"
+version = "1.0.1"
 source = { editable = "." }
 dependencies = [
     { name = "mcp" },

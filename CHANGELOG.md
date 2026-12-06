@@ -7,6 +7,36 @@ this repository.
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-06
+
+StackDoctor is now on PyPI, as `stackdoctor-cli`. It works as in 1.0.0.
+
+### Changed
+
+- The distribution is renamed from `stackdoctor` to `stackdoctor-cli`, its
+  name on PyPI: the `stackdoctor` package there is an unrelated project. The
+  import package, the `stackdoctor` command, `python -m stackdoctor` and the
+  extras (`gemini`, `openai`, `anthropic`) keep their names. Install with
+  `uv tool install stackdoctor-cli` (#59).
+- `diagnose` install hints and help name `stackdoctor-cli[<extra>]`.
+- The version is read from the `stackdoctor-cli` metadata, so another
+  installed package named `stackdoctor` can never be reported as
+  StackDoctor's version (#59).
+
+### Added
+
+- The release workflow uploads the release's wheel and sdist to PyPI with
+  trusted publishing (no API token), after a reviewer approves the `pypi`
+  environment. The files are checked against the release's `SHA256SUMS`
+  first (#59).
+
+### Upgrading from 1.0.0
+
+1.0.0 was installed from Git under the name `stackdoctor`. If you installed
+it as a uv tool, run `uv tool uninstall stackdoctor` before
+`uv tool install stackdoctor-cli`; uv refuses to install the second one
+while the first still provides the `stackdoctor` command.
+
 ## [1.0.0] - 2026-12-06
 
 The first release: StackDoctor's core, milestones M0 to M7.
@@ -73,5 +103,6 @@ See [docs/known-issues.md](docs/known-issues.md): false alarms on healthy
 projects, and gpt-oss on Groq often failing to submit a no-problem answer,
 are left for after v1.0.
 
-[Unreleased]: https://github.com/13husseinH/stackdoctor/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/13husseinH/stackdoctor/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/13husseinH/stackdoctor/releases/tag/v1.0.1
 [1.0.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v1.0.0

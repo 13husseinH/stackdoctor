@@ -559,13 +559,15 @@ def test_help_warns_about_data_sent_to_google() -> None:
     assert "free tier, Google may use what it receives" in _help_text(result.stdout)
 
 
-def test_help_installs_the_extra_from_the_repository_not_pypi() -> None:
+def test_help_installs_the_extra_from_stackdoctor_cli() -> None:
     result = runner.invoke(cli.app, ["diagnose", "--help"])
     text = _help_text(result.stdout)
 
     assert "uv sync --extra gemini" in text
-    assert 'uv tool install ".[gemini]"' in text
-    assert "not on PyPI" in text
+    assert 'uv tool install "stackdoctor-cli[gemini]"' in text
+    assert '"stackdoctor" there is a different project' in text
+    # PyPI's "stackdoctor" is an unrelated project: never suggest it.
+    assert re.search(r"(?<![\w-])stackdoctor\[", text) is None
     assert "pip install" not in text
 
 
