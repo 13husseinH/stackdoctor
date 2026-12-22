@@ -37,7 +37,7 @@ def test_examples_install_the_current_version() -> None:
         for first, second in VERSIONS.findall(path.read_text(encoding="utf-8"))
     }
 
-    assert {name for name, _ in found} == {"README.md", "github-action.md"}
+    assert {name for name, _ in found} == {"installation.md", "github-action.md"}
     assert {version for _, version in found} == {PROJECT["version"]}
 
 

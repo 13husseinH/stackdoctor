@@ -1,8 +1,7 @@
 # Using StackDoctor
 
 The commands in detail: what each one does, the rules `validate` checks, the
-AI diagnosis, the MCP server and the exit codes. Installation and a short
-introduction are in the [README](../README.md).
+AI diagnosis, the MCP server and the exit codes. First [install it](installation.md).
 
 | Command | What it does | Needs |
 |---|---|---|
@@ -46,6 +45,13 @@ and passwords in connection URLs are removed while the host and port are
 kept. Healthcheck commands are not shown at all, because they can contain
 inline credentials.
 
+**Not every secret is hidden.** One is recognized by its variable's name
+(`DB_PASSWORD`, `API_KEY`) or by its form (a password in a URL, a known kind of
+token). In an ordinary variable without a known form it is shown, for example
+`GREETING=hunter2`. Look at what `scan` prints before you share a report or use
+`diagnose`. The gaps are listed in
+[known issues](known-issues.md#secrets-that-redaction-cannot-recognize).
+
 ## Validating a project
 
 `stackdoctor validate` checks the same configuration against the
@@ -57,6 +63,10 @@ stackdoctor validate path/to/project --json
 stackdoctor validate --fail-on warning    # also fail on warnings (for CI)
 stackdoctor validate --github --json-file report.json   # in GitHub Actions
 ```
+
+It exits with code 1 when it finds an error, so it fits in CI. Problems that can be
+intended, such as `localhost` in a database URL, are warnings and pass by default:
+use `--fail-on warning` to fail on those too.
 
 `--github` is for GitHub Actions. It prints each finding as an annotation on
 the Compose file, without a line number because `docker compose config`
@@ -128,15 +138,18 @@ In the JSON these are `checked` and `notices`. Notes never change the exit code.
 They also appear when there is no active service, when no connection was found,
 and when the project has `jobs` or `pre_start` steps, which are not read yet.
 
-**Two limits to know:**
+**Strict checks against an old copy of the JSON Schema fail.** The schema allows
+no unknown fields, so a copy from version 1.0.1 or earlier rejects `unchecked`,
+`unchecked_count`, `checked` and `notices`. Update the copy.
 
-- **"No problems found" covers only the settings StackDoctor reads:**
-  connection URLs and `*_HOST`, `*_ADDR` or `*_ADDRESS` variables. A wrong host
-  in another setting, such as `PGHOST`, or in a command is not seen. Logins are
-  compared for PostgreSQL only.
-- **Strict checks against an old copy of the JSON Schema fail.** The schema
-  allows no unknown fields, so a copy from version 1.0.1 or earlier rejects
-  `unchecked`, `unchecked_count`, `checked` and `notices`. Update the copy.
+### What it checks, and what it doesn't
+
+`validate` reads connection URLs and `*_HOST`, `*_ADDR` or `*_ADDRESS` variables,
+and checks hosts, networks, ports, health check conditions and PostgreSQL logins.
+"No problems found" covers only these. It does not see:
+
+- addresses in other settings (`PGHOST`), commands or configuration files,
+- wrong logins for other databases, such as MySQL.
 
 ### Rules
 

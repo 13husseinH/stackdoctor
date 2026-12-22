@@ -1,0 +1,19 @@
+# The project in the README's pictures: both services pass their health check,
+# but api looks for the database at localhost. Only read, never started.
+name: shop
+
+services:
+  api:
+    image: example/api:1.0
+    environment:
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_DEMO_PASSWORD@localhost:5432/app
+    healthcheck:
+      test: ["CMD", "true"]
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_DEMO_PASSWORD
+    healthcheck:
+      test: ["CMD", "pg_isready"]

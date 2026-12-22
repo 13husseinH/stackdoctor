@@ -117,8 +117,10 @@ API keys, never runs in CI, and resumes where it stopped; see
 [docs/benchmark.md](docs/benchmark.md) and
 [docs/holmesgpt-comparison.md](docs/holmesgpt-comparison.md).
 
-`uv run python scripts/render_demo.py` regenerates the terminal demo in the
-README (`docs/assets/demo-validate.svg`) from a real `validate` run.
+`uv run python scripts/render_readme.py` draws the README's pictures
+(`docs/assets/readme/`). The terminal picture is a real `validate` run on
+`scripts/demo`. Keep the other files in `docs/assets/`: the PyPI pages of 1.1.0 and
+earlier show them.
 
 If a live test fails because the Compose output changed (for example after a
 Docker upgrade), recapture the fixture as described in
@@ -208,8 +210,8 @@ changed afterwards.
 
 1. Check the model prices in the provider presets, the uv version in
    `action.yml` and `release.yml`, and open Dependabot PRs.
-2. In one PR: `uv version X.Y.Z`, the version in the README and
-   `docs/github-action.md` (a test checks them), and in `CHANGELOG.md` a dated
+2. In one PR: `uv version X.Y.Z`, the version in
+   `docs/installation.md` and `docs/github-action.md` (a test checks them), and in `CHANGELOG.md` a dated
    heading and its link.
 3. When every workflow has passed on `main` for that commit, tag it `vX.Y.Z` and
    push the tag. The release workflow checks, builds and publishes.

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 549" width="840" height="549" role="img" aria-labelledby="title">
+  <title id="title">Terminal: stackdoctor validate. Project: shop Findings: 0 errors, 1 warning warning SD104 api api connects to localhost DATABASE_URL points at localhost. Inside the api container that is api itself, not another service. hint: If you meant db, use db:5432. evidence: services.api.environment.DATABASE_URL = postgres://app:[REDACTED]@localhost:5432/app Dependencies: none found Checked: 2 services, 1 connection</title>
+  <style>
+    text { font-family: ui-sans-serif,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; }
+    .mono { font-family: ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace; }
+    .show { animation: show .01s linear both; }
+    @keyframes show { from { opacity: 0; } to { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { .show { animation: none; } }
+  </style>
+  <rect x="1.5" y="1.5" width="837" height="546" rx="16" fill="#111827" stroke="#3b475a" stroke-width="3"/>
+  <circle cx="34" cy="32" r="8" fill="#f87171"/>
+  <circle cx="60" cy="32" r="8" fill="#fbbf24"/>
+  <circle cx="86" cy="32" r="8" fill="#34d399"/>
+  <text class="mono" x="28" y="82" font-size="21" fill="#34d399">$</text>
+  <text class="mono show" style="animation-delay:0.40s" x="53.3" y="82" font-size="21" font-weight="700" fill="#fff">s</text>
+  <text class="mono show" style="animation-delay:0.47s" x="66.0" y="82" font-size="21" font-weight="700" fill="#fff">t</text>
+  <text class="mono show" style="animation-delay:0.54s" x="78.6" y="82" font-size="21" font-weight="700" fill="#fff">a</text>
+  <text class="mono show" style="animation-delay:0.61s" x="91.2" y="82" font-size="21" font-weight="700" fill="#fff">c</text>
+  <text class="mono show" style="animation-delay:0.68s" x="103.9" y="82" font-size="21" font-weight="700" fill="#fff">k</text>
+  <text class="mono show" style="animation-delay:0.75s" x="116.5" y="82" font-size="21" font-weight="700" fill="#fff">d</text>
+  <text class="mono show" style="animation-delay:0.82s" x="129.2" y="82" font-size="21" font-weight="700" fill="#fff">o</text>
+  <text class="mono show" style="animation-delay:0.89s" x="141.9" y="82" font-size="21" font-weight="700" fill="#fff">c</text>
+  <text class="mono show" style="animation-delay:0.96s" x="154.5" y="82" font-size="21" font-weight="700" fill="#fff">t</text>
+  <text class="mono show" style="animation-delay:1.03s" x="167.2" y="82" font-size="21" font-weight="700" fill="#fff">o</text>
+  <text class="mono show" style="animation-delay:1.10s" x="179.8" y="82" font-size="21" font-weight="700" fill="#fff">r</text>
+  <text class="mono show" style="animation-delay:1.24s" x="205.1" y="82" font-size="21" font-weight="700" fill="#fff">v</text>
+  <text class="mono show" style="animation-delay:1.31s" x="217.8" y="82" font-size="21" font-weight="700" fill="#fff">a</text>
+  <text class="mono show" style="animation-delay:1.38s" x="230.4" y="82" font-size="21" font-weight="700" fill="#fff">l</text>
+  <text class="mono show" style="animation-delay:1.45s" x="243.1" y="82" font-size="21" font-weight="700" fill="#fff">i</text>
+  <text class="mono show" style="animation-delay:1.52s" x="255.7" y="82" font-size="21" font-weight="700" fill="#fff">d</text>
+  <text class="mono show" style="animation-delay:1.59s" x="268.4" y="82" font-size="21" font-weight="700" fill="#fff">a</text>
+  <text class="mono show" style="animation-delay:1.66s" x="281.0" y="82" font-size="21" font-weight="700" fill="#fff">t</text>
+  <text class="mono show" style="animation-delay:1.73s" x="293.7" y="82" font-size="21" font-weight="700" fill="#fff">e</text>
+  <text class="mono show" style="animation-delay:2.30s" xml:space="preserve" x="28" y="121" font-size="21" fill="#e2e8f0">Project: shop</text>
+  <text class="mono show" style="animation-delay:2.42s" xml:space="preserve" x="28" y="152" font-size="21" fill="#e2e8f0">Findings: 0 errors, 1 warning</text>
+  <text class="mono show" style="animation-delay:2.66s" xml:space="preserve" x="28" y="214" font-size="21" fill="#e2e8f0">warning SD104  api  api connects to localhost</text>
+  <text class="mono show" style="animation-delay:2.78s" xml:space="preserve" x="28" y="245" font-size="21" fill="#e2e8f0">  DATABASE_URL points at localhost. Inside the api container</text>
+  <text class="mono show" style="animation-delay:2.90s" xml:space="preserve" x="28" y="276" font-size="21" fill="#e2e8f0">  that is api itself, not another service.</text>
+  <text class="mono show" style="animation-delay:3.02s" xml:space="preserve" x="28" y="307" font-size="21" fill="#e2e8f0">  hint: If you meant db, use db:5432.</text>
+  <text class="mono show" style="animation-delay:3.14s" xml:space="preserve" x="28" y="338" font-size="21" fill="#e2e8f0">  evidence: services.api.environment.DATABASE_URL =</text>
+  <text class="mono show" style="animation-delay:3.26s" xml:space="preserve" x="28" y="369" font-size="21" fill="#e2e8f0">  postgres://app:[REDACTED]@localhost:5432/app</text>
+  <text class="mono show" style="animation-delay:3.50s" xml:space="preserve" x="28" y="431" font-size="21" fill="#e2e8f0">Dependencies: none found</text>
+  <text class="mono show" style="animation-delay:3.74s" xml:space="preserve" x="28" y="493" font-size="21" fill="#e2e8f0">Checked: 2 services, 1 connection</text>
+</svg>
