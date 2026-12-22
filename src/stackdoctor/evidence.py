@@ -21,6 +21,8 @@ from stackdoctor.models import (
     ComposeProject,
     EvidenceItem,
     EvidenceRef,
+    Finding,
+    UncheckedConnection,
     ValidationReport,
 )
 
@@ -32,9 +34,9 @@ class EvidenceError(LookupError):
 def config_item(project: ComposeProject) -> EvidenceItem:
     """The discovered Compose configuration as an evidence item.
 
-    Services, their ``depends_on`` entries and top-level networks are keyed by
-    name, the way Compose itself keys them; lists (such as ``ports``) are
-    addressed by index.
+    Services (inactive ones apart), their ``depends_on`` entries and top-level
+    networks are keyed by name, the way Compose itself keys them; lists (such as
+    ``ports``) are addressed by index.
     """
     return EvidenceItem(
         id=CONFIG_EVIDENCE_ID,
@@ -84,14 +86,15 @@ def check_report(report: ValidationReport) -> None:
             or resolves to a value other than its excerpt.
     """
     items: Mapping[str, EvidenceItem] = {item.id: item for item in report.evidence}
-    for finding in report.findings:
-        for ref in finding.evidence:
+    entries: tuple[Finding | UncheckedConnection, ...] = (*report.findings, *report.unchecked)
+    for entry in entries:
+        for ref in entry.evidence:
             item = items.get(ref.item)
             if item is None:
-                raise EvidenceError(f"{finding.rule_id}: evidence item {ref.item!r} is missing")
+                raise EvidenceError(f"{entry.rule_id}: evidence item {ref.item!r} is missing")
             if format_value(resolve_path(item.data, ref.path)) != ref.excerpt:
                 where = f"{ref.item}:{format_path(ref.path)}"
-                raise EvidenceError(f"{finding.rule_id}: evidence {where} does not match")
+                raise EvidenceError(f"{entry.rule_id}: evidence {where} does not match")
 
 
 def format_value(value: Any) -> str:
@@ -131,4 +134,5 @@ def _keyed(project: ComposeProject) -> dict[str, Any]:
         "name": data["name"],
         "services": services,
         "networks": {network["name"]: network for network in data["networks"]},
+        "inactive_services": {entry["name"]: entry for entry in data["inactive_services"]},
     }

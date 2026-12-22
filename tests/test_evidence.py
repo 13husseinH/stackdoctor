@@ -23,6 +23,7 @@ from stackdoctor.models import (
     EvidenceItem,
     EvidenceRef,
     Finding,
+    InactiveService,
     Severity,
     ValidationReport,
 )
@@ -194,3 +195,19 @@ def test_check_report_also_catches_missing_items_itself(project: ComposeProject)
 
     with pytest.raises(EvidenceError, match="'inspect:db' is missing"):
         check_report(unchecked)
+
+
+def test_inactive_services_and_networks_are_addressed_by_name() -> None:
+    project = parse_compose_config(
+        {
+            "name": "demo",
+            "services": {"api": {"networks": {"shared": None}}},
+            "networks": {"shared": {"external": True}},
+        },
+        inactive_services=[InactiveService(name="cache", names=("c1",), profiles=("full",))],
+        profile_lookup="read",
+    )
+    data = config_item(project).data
+
+    assert resolve_path(data, ("inactive_services", "cache", "profiles")) == ["full"]
+    assert resolve_path(data, ("networks", "shared", "external")) is True

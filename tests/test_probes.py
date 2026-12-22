@@ -12,7 +12,7 @@ from stackdoctor import cli
 from stackdoctor.discovery import RunResult, parse_compose_config
 from stackdoctor.evidence import check_report
 from stackdoctor.live import Snapshot, collect
-from stackdoctor.models import ComposeProject
+from stackdoctor.models import ComposeProject, InactiveService, ValidationReport
 from stackdoctor.pglog import LogEvent, parse_events
 from stackdoctor.probes import (
     BUSYBOX_IMAGE,
@@ -174,7 +174,7 @@ def project(api_network_mode: str | None = None) -> ComposeProject:
         "image": "example/api:1.0",
         "environment": {
             "DATABASE_URL": f"postgres://app:{SENTINEL}@db:5432/app",
-            "CACHE_HOST": "cachee",  # a typo: no such service
+            "CACHE_URL": "redis://cachee",  # a typo: no such service
             "EVIL_HOST": "db;id",  # never probed
             "READ_URL": f"postgres://app:{SENTINEL}@db:5432/app",  # same target, one check
             "STRIPE_URL": "https://api.stripe.com/v1",  # external: never probed
@@ -343,6 +343,104 @@ def test_without_probe_nothing_is_run() -> None:
     assert docker.runs() == []
 
 
+# --- Connections that couldn't be checked ---------------------------------------------------
+
+
+def one_service(
+    environment: dict[str, str], network: dict[str, Any], *, extra_hosts: Any = None, **facts: Any
+) -> ComposeProject:
+    api = {"environment": environment, "networks": {"net": None}, "extra_hosts": extra_hosts}
+    config = {"name": "shop", "services": {"api": api}, "networks": {"net": network}}
+    return parse_compose_config(config, **facts)
+
+
+def check(
+    compose: ComposeProject, stdout: str = "", code: int = 0, *, with_probe: bool = True
+) -> tuple[Docker, ValidationReport]:
+    container = running("api").replace("shop_backend", "shared")
+    docker = Docker(container, probe_stdout=stdout, probe_code=code)
+    live = collect(compose, runner=docker, connect=lambda *a: "open", probe=with_probe)
+    report = validate_project(compose, live=live)
+    check_report(report)
+    return docker, report
+
+
+INTERNAL = {"name": "shared"}
+EXTERNAL = {"name": "shared", "external": True}
+REDIS = {"REDIS_URL": "redis://redis:6379"}
+
+
+def test_extra_hosts_are_not_probed() -> None:
+    # A probe container does not have the service's extra_hosts.
+    compose = one_service({"A_URL": "redis://nas"}, INTERNAL, extra_hosts=["nas=192.168.1.20"])
+
+    docker, report = check(compose, "dns nas fail\n")
+
+    assert docker.runs() == []
+    assert (report.findings, report.unchecked) == ((), ())
+
+
+@pytest.mark.parametrize("network", [INTERNAL, EXTERNAL], ids=["internal", "external"])
+def test_unclear_hosts_are_not_probed(network: dict[str, Any]) -> None:
+    compose = one_service({"VIRTUAL_HOST": "myapp"}, network)
+
+    docker, report = check(compose, "dns myapp fail\n")
+
+    assert docker.runs() == []
+    assert report.findings == ()
+    assert [item.host for item in report.unchecked] == ["myapp"]
+
+
+def test_inactive_profile_hosts_are_not_probed() -> None:
+    inactive = [InactiveService(name="redis", profiles=("full",))]
+    compose = one_service(REDIS, INTERNAL, inactive_services=inactive, profile_lookup="read")
+
+    docker, report = check(compose, "dns redis fail\n")
+
+    assert docker.runs() == []
+    assert report.findings == ()
+    assert [item.reason for item in report.unchecked] == ["inactive_profile"]
+
+
+def test_unreadable_profiles_are_not_probed() -> None:
+    docker, report = check(
+        one_service(REDIS, INTERNAL, profile_lookup="unreadable"), "dns redis fail\n"
+    )
+
+    assert docker.runs() == []
+    assert report.findings == ()
+    assert [item.reason for item in report.unchecked] == ["profiles_unreadable"]
+
+
+def test_clear_external_host_that_resolves() -> None:
+    docker, report = check(one_service(REDIS, EXTERNAL), "dns redis ok\ntcp redis 6379 open\n")
+
+    assert docker.runs()[0][-2:] == ["redis", "6379"]
+    assert (report.findings, report.unchecked, report.unchecked_count) == ((), (), 0)
+
+
+def test_clear_external_host_that_does_not_resolve() -> None:
+    _, report = check(one_service(REDIS, EXTERNAL), "dns redis fail\n")
+
+    assert [(f.rule_id, f.severity.value) for f in report.findings] == [("SD205", "error")]
+    assert report.unchecked == ()
+
+
+@pytest.mark.parametrize(("stdout", "code"), [("", 125), ("nothing useful\n", 0)])
+def test_external_host_stays_unchecked_without_an_answer(stdout: str, code: int) -> None:
+    _, report = check(one_service(REDIS, EXTERNAL), stdout, code)
+
+    assert report.findings == ()
+    assert [item.reason for item in report.unchecked] == ["external_network"]
+
+
+def test_external_host_stays_unchecked_with_live_only() -> None:
+    docker, report = check(one_service(REDIS, EXTERNAL), with_probe=False)
+
+    assert docker.runs() == []
+    assert [item.reason for item in report.unchecked] == ["external_network"]
+
+
 # --- Log rules ------------------------------------------------------------------------------
 
 
@@ -362,7 +460,7 @@ def test_postgres_log_errors(line: str, rule_id: str, phrase: str) -> None:
     )
 
     check_report(report)
-    # The project also has a static SD101 (CACHE_HOST=cachee); only live ones here.
+    # The project also has a static SD101 (CACHE_URL); only live ones here.
     (finding,) = [f for f in report.findings if f.rule_id.startswith("SD2")]
     assert (finding.rule_id, finding.service) == (rule_id, "db")
     assert phrase in (finding.hint or "")

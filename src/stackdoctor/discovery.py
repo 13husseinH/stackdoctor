@@ -4,6 +4,9 @@ Compose itself resolves file merging, profiles, interpolation and the short and
 long syntax forms; StackDoctor only reads its normalized output. The command is
 read-only and does not need a running Docker daemon.
 
+That output leaves out services behind inactive profiles. When a host matches
+nothing, up to two more `config` commands ask whether it is one of those.
+
 Secrets: the resolved output can contain real credentials, so
 
 - results are built only from allowlisted fields into the redacting models in
@@ -22,8 +25,9 @@ than print their values.
 """
 
 import json
+import re
 import subprocess
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,8 +39,10 @@ from stackdoctor.dependencies import map_dependencies
 from stackdoctor.models import (
     ComposeProject,
     Healthcheck,
+    InactiveService,
     Network,
     PortMapping,
+    ProfileLookup,
     Service,
     ServiceDependency,
 )
@@ -46,9 +52,13 @@ from stackdoctor.redaction import (
     sensitive_environment_values,
     url_passwords,
 )
+from stackdoctor.references import needs_profiles
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 MAX_STDERR_CHARS = 2000
+_CONFIG_JSON = ("config", "--format", "json")
+# What Compose allows as a profile name.
+_PROFILE_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
 
 
 class DiscoveryError(Exception):
@@ -121,13 +131,12 @@ def discover(
     if not directory.is_dir():
         raise DiscoveryError(f"Project directory not found: {directory}")
 
-    args = ["docker", "compose"]
+    compose = ["docker", "compose"]
     for compose_file in compose_files:
-        args += ["-f", str(compose_file)]
-    args += ["config", "--format", "json"]
+        compose += ["-f", str(compose_file)]
 
     try:
-        result = runner(args, cwd=directory, timeout=timeout)
+        result = runner([*compose, *_CONFIG_JSON], cwd=directory, timeout=timeout)
     except FileNotFoundError:
         raise DockerNotFoundError(
             "Docker CLI not found on PATH. Install Docker with the Compose plugin."
@@ -146,11 +155,69 @@ def discover(
         size = len(result.stdout.encode("utf-8"))
         raise ComposeOutputError(f"Compose returned invalid JSON ({size} bytes).") from None
 
-    return parse_compose_config(data)
+    project = parse_compose_config(data)
+    if not needs_profiles(project):
+        return project
+
+    def run(*args: str) -> str | None:
+        """The output of one more Compose command, or None if it failed."""
+        try:
+            extra = runner([*compose, *args], cwd=directory, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return extra.stdout if extra.returncode == 0 else None
+
+    active = {service.name for service in project.services}
+    profile_lookup, inactive_services = _look_up_profiles(run, active)
+    return parse_compose_config(
+        data, inactive_services=inactive_services, profile_lookup=profile_lookup
+    )
 
 
-def parse_compose_config(data: object) -> ComposeProject:
-    """Build a redacted `ComposeProject` from parsed `docker compose config` JSON."""
+def _look_up_profiles(
+    run: Callable[..., str | None], active: Set[str]
+) -> tuple[ProfileLookup, tuple[InactiveService, ...]]:
+    """Find the services behind inactive profiles. Never fails and reports no details."""
+    listing = run("config", "--profiles")
+    profiles = [line.strip() for line in (listing or "").splitlines() if line.strip()]
+    if listing is None or not all(_PROFILE_NAME.fullmatch(name) for name in profiles):
+        return "unlisted", ()
+    if not profiles:
+        return "no_profiles", ()
+
+    try:
+        output = _mapping(json.loads(run("--profile", "*", *_CONFIG_JSON) or ""), "the top level")
+        specs = {
+            name: _mapping(spec, f"services.{name}")
+            for name, spec in sorted(_mapping(output.get("services"), "services").items())
+        }
+        used = {
+            profile
+            for name, spec in specs.items()
+            for profile in _strings(spec.get("profiles"), f"services.{name}.profiles")
+        }
+        if not used.issuperset(profiles):
+            return "unreadable", ()  # Compose ignored the option
+        return "read", tuple(
+            _parse_inactive_service(name, spec)
+            for name, spec in specs.items()
+            if name not in active
+        )
+    except (json.JSONDecodeError, ComposeOutputError):
+        return "unreadable", ()
+
+
+def parse_compose_config(
+    data: object,
+    *,
+    inactive_services: Sequence[InactiveService] = (),
+    profile_lookup: ProfileLookup = "not_needed",
+) -> ComposeProject:
+    """Build a redacted `ComposeProject` from parsed `docker compose config` JSON.
+
+    Services behind inactive profiles are not in that JSON; what is known about
+    them is passed in.
+    """
     root = _mapping(data, "the top level")
     services = _mapping(root.get("services"), "services")
     networks = _mapping(root.get("networks"), "networks", allow_missing=True)
@@ -169,6 +236,8 @@ def parse_compose_config(data: object) -> ComposeProject:
             services=service_models,
             networks=network_models,
             dependencies=map_dependencies(service_models),
+            inactive_services=tuple(inactive_services),
+            profile_lookup=profile_lookup,
         )
 
 
@@ -202,6 +271,33 @@ def _secret_labels(specs: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str
     return labels
 
 
+def _parse_inactive_service(name: str, spec: Mapping[str, Any]) -> InactiveService:
+    # Only names are read: this service's settings can hold secrets.
+    where = f"services.{name}"
+    names = {alias for aliases in _network_aliases(spec, where).values() for alias in aliases}
+    if spec.get("container_name"):
+        names.add(spec["container_name"])
+    with _validating(where):
+        return InactiveService(
+            name=name,
+            names=tuple(sorted(names, key=str)),
+            profiles=tuple(sorted(_strings(spec.get("profiles"), f"{where}.profiles"))),
+        )
+
+
+def _network_aliases(spec: Mapping[str, Any], where: str) -> dict[str, tuple[str, ...]]:
+    networks = _mapping(spec.get("networks"), f"{where}.networks", allow_missing=True)
+    return {
+        network: tuple(
+            _strings(
+                _mapping(options, f"{where}.networks.{network}", allow_missing=True).get("aliases"),
+                f"{where}.networks.{network}.aliases",
+            )
+        )
+        for network, options in sorted(networks.items())
+    }
+
+
 def _parse_service(name: str, spec: Mapping[str, Any], secret_labels: dict[str, str]) -> Service:
     where = f"services.{name}"
     ports = _sequence(spec.get("ports"), f"{where}.ports")
@@ -211,15 +307,7 @@ def _parse_service(name: str, spec: Mapping[str, Any], secret_labels: dict[str, 
     healthcheck = _mapping(spec.get("healthcheck"), f"{where}.healthcheck", allow_missing=True)
     expose = _sequence(spec.get("expose"), f"{where}.expose")
     links = _sequence(spec.get("links"), f"{where}.links")
-    network_aliases = {
-        network: tuple(
-            _sequence(
-                _mapping(options, f"{where}.networks.{network}", allow_missing=True).get("aliases"),
-                f"{where}.networks.{network}.aliases",
-            )
-        )
-        for network, options in sorted(networks.items())
-    }
+    network_aliases = _network_aliases(spec, where)
 
     port_models = tuple(
         _parse_port(_mapping(port, port_where), port_where)
@@ -253,8 +341,26 @@ def _parse_service(name: str, spec: Mapping[str, Any], secret_labels: dict[str, 
             container_name=spec.get("container_name"),
             network_mode=spec.get("network_mode"),
             links=tuple(links),
+            extra_hosts=_extra_hosts(spec.get("extra_hosts"), f"{where}.extra_hosts"),
+            external_links=_external_links(spec.get("external_links"), f"{where}.external_links"),
             secret_labels=secret_labels,
         )
+
+
+def _extra_hosts(value: object, where: str) -> tuple[str, ...]:
+    """The host names in `extra_hosts`, without their addresses.
+
+    Depending on its version, Compose prints ``name=address``,
+    ``name:address`` or a mapping. Addresses can be IPv6, so only the first
+    separator counts.
+    """
+    entries = list(value) if isinstance(value, dict) else _strings(value, where)
+    return tuple(sorted({re.split("[=:]", entry, maxsplit=1)[0].lower() for entry in entries}))
+
+
+def _external_links(value: object, where: str) -> tuple[str, ...]:
+    """The names `external_links` give containers outside the project."""
+    return tuple(sorted({link.rpartition(":")[2].lower() for link in _strings(value, where)}))
 
 
 def _parse_port(spec: Mapping[str, Any], where: str) -> PortMapping:
@@ -330,6 +436,13 @@ def _sequence(value: object, where: str) -> list[Any]:
     if not isinstance(value, list):
         raise ComposeOutputError(f"Compose output has an unexpected shape at {where}.")
     return value
+
+
+def _strings(value: object, where: str) -> list[str]:
+    entries = _sequence(value, where)
+    if not all(isinstance(entry, str) for entry in entries):
+        raise ComposeOutputError(f"Compose output has an unexpected shape at {where}.")
+    return entries
 
 
 def _describe_validation_error(error: ValidationError, where: str) -> str:

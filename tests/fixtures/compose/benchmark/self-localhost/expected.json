@@ -1,17 +1,13 @@
 {
-  "findings": [
+  "findings": [],
+  "unchecked": [
     {
-      "rule_id": "SD104",
-      "severity": "warning",
       "service": "api",
-      "evidence": [
-        [
-          "services",
-          "api",
-          "environment",
-          "HEALTH_URL"
-        ]
-      ]
+      "variable": "HEALTH_URL",
+      "host": "localhost",
+      "port": 3000,
+      "rule_id": "SD104",
+      "reason": "browser_or_container"
     }
   ]
 }

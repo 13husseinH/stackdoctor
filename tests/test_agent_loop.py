@@ -720,7 +720,12 @@ def test_compose_files_reach_every_tool_call() -> None:
         )
     )
 
-    assert len(seen) == 2
+    # Two tool calls. Each reads the project, then asks whether it uses profiles,
+    # because this example has a host that matches nothing.
+    assert [entry["args"][4:] for entry in seen] == [
+        ["config", "--format", "json"],
+        ["config", "--profiles"],
+    ] * 2
     for entry in seen:
         assert entry["args"][entry["args"].index("-f") + 1].endswith("compose.yaml")
 

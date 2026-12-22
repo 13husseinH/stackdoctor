@@ -1,0 +1,13 @@
+# Working example, for tests only. Credentials are fake SD_FAKE_SENTINEL_ values.
+# api uses two machines outside the project, both listed in extra_hosts.
+name: stackdoctor-working-extra-hosts
+
+services:
+  api:
+    image: example/api:1.0
+    environment:
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_WORKING_0001@legacydb:5432/app
+      MEDIA_URL: http://nas:8080
+    extra_hosts:
+      - "legacydb:192.168.1.10"
+      - "nas:192.168.1.20"

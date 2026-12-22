@@ -11,9 +11,10 @@ from typer.testing import CliRunner
 
 from stackdoctor import cli, rules
 from stackdoctor.discovery import RunResult, discover, parse_compose_config
-from stackdoctor.evidence import make_evidence
-from stackdoctor.models import ComposeProject, Finding, Severity
+from stackdoctor.evidence import check_report, make_evidence
+from stackdoctor.models import ComposeProject, Finding, Severity, ValidationReport
 from stackdoctor.validation import validate_project
+from working_fixtures import WORKING_DIRS, captured_runner
 
 runner = CliRunner(env={"TERM": "dumb", "NO_COLOR": "1", "COLUMNS": "200", "LINES": "50"})
 
@@ -175,3 +176,96 @@ def test_report_text_escapes_control_characters(
 
     assert "\x1b" not in result.stdout
     assert "DATABASE_URL = x\\x1b]0;pwned\\x07" in result.stdout
+
+
+# --- Connections that couldn't be checked --------------------------------------------
+
+
+def use_config(monkeypatch: pytest.MonkeyPatch, **services: Any) -> None:
+    use_output(monkeypatch, RunResult(0, json.dumps({"name": "demo", "services": services}), ""))
+
+
+def test_an_unchecked_connection_is_shown_and_passes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    use_config(monkeypatch, api={"environment": {"DB_HOST": "postgress"}}, postgres={})
+
+    result = runner.invoke(cli.app, ["validate", str(tmp_path), "--fail-on", "warning"])
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.startswith(
+        "Project: demo\n"
+        "No problems found in what could be checked. 1 connection couldn't be checked.\n"
+        "\n"
+        "unchecked  api  DB_HOST -> postgress\n"
+        "  DB_HOST may not be a connection: it has no matching user or password setting.\n"
+        '  hint: Did you mean "postgres"?\n'
+        "  evidence: services.api.environment.DB_HOST = postgress\n"
+        "\nDependencies"
+    )
+
+
+def test_unchecked_connections_come_after_the_findings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    environment = {"A_HOST": "zzzz", "Z_URL": "redis://yyyy", "B_URL": "http://localhost:80"}
+    use_config(monkeypatch, api={"environment": environment})
+
+    result = runner.invoke(cli.app, ["validate", str(tmp_path)])
+
+    assert result.exit_code == 1
+    lines = result.stdout.splitlines()
+    assert lines[1:3] == ["Findings: 1 error, 0 warnings", "Not checked: 2 connections"]
+    order = [line for line in lines if line.startswith(("error", "unchecked"))]
+    assert order == [
+        'error   SD101  api  Unknown host "yyyy"',
+        "unchecked  api  A_HOST -> zzzz",
+        "unchecked  api  B_URL -> localhost:80",
+    ]
+
+
+def test_unchecked_items_escape_control_characters_and_hide_passwords(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    secret = "SD_FAKE_SENTINEL_UNCHECKED_0801"
+    url = f"http://u:{secret}@localhost:3000/\x1b[31m\nx"
+    use_config(monkeypatch, api={"environment": {"PUBLIC_URL": url}})
+
+    text = runner.invoke(cli.app, ["validate", str(tmp_path)])
+    data = runner.invoke(cli.app, ["validate", str(tmp_path), "--json"])
+
+    assert "unchecked  api  PUBLIC_URL -> localhost:3000" in text.stdout
+    assert "\x1b" not in text.stdout
+    assert json.loads(data.stdout)["unchecked_count"] == 1
+    assert secret not in text.output + data.output
+
+
+@pytest.mark.parametrize("example", WORKING_DIRS, ids=lambda p: p.name)
+def test_working_projects_pass(example: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    expected = json.loads((example / "expected.json").read_text(encoding="utf-8"))
+
+    def fake_discover(path: Path, files: Any = (), *, timeout: float) -> Any:
+        return discover(path, files, runner=captured_runner(example), timeout=timeout)
+
+    monkeypatch.setattr(cli, "discover", fake_discover)
+
+    result = runner.invoke(cli.app, ["validate", str(example), "--fail-on", "warning", "--json"])
+
+    assert result.exit_code == 0, result.stderr
+    report = ValidationReport.model_validate_json(result.stdout)
+    check_report(report)
+    assert expected["findings"] == list(report.findings) == []
+    fields = {"rule_id", "reason", "service", "variable", "host", "port"}
+    unchecked = [item.model_dump(mode="json", include=fields) for item in report.unchecked]
+    assert unchecked == expected["unchecked"]
+    assert report.unchecked_count == len(expected["unchecked"])
+
+
+def test_every_working_example_is_covered() -> None:
+    assert [path.name for path in WORKING_DIRS] == [
+        "browser-localhost",
+        "external-network",
+        "extra-hosts",
+        "inactive-profile",
+        "not-a-connection",
+    ]

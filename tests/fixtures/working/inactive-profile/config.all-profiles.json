@@ -1,0 +1,37 @@
+{
+  "name": "stackdoctor-working-inactive-profile",
+  "networks": {
+    "default": {
+      "name": "stackdoctor-working-inactive-profile_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "api": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "API_TOKEN": "SD_FAKE_SENTINEL_WORKING_0002",
+        "REDIS_URL": "redis://cache:6379"
+      },
+      "image": "example/api:1.0",
+      "networks": {
+        "default": null
+      }
+    },
+    "cache": {
+      "profiles": [
+        "full"
+      ],
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "REDIS_PASSWORD": "SD_FAKE_SENTINEL_WORKING_0003"
+      },
+      "image": "redis:7-alpine",
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}

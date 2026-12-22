@@ -17,6 +17,7 @@ from stackdoctor import cli, rules
 from stackdoctor.discovery import RunResult, discover
 from stackdoctor.evidence import make_evidence
 from stackdoctor.models import ComposeProject, Finding, Severity
+from working_fixtures import WORKING_DIRS, captured_runner
 
 runner = CliRunner(env={"TERM": "dumb", "NO_COLOR": "1"})
 
@@ -108,7 +109,10 @@ def test_commands_never_output_fixture_secrets(
 
 
 FIXTURES_ROOT = Path(__file__).parent / "fixtures" / "compose"
-FIXTURE_DIRS = sorted(path.parent for path in FIXTURES_ROOT.rglob("config.json"))
+FIXTURE_DIRS = [
+    *sorted(path.parent for path in FIXTURES_ROOT.rglob("config.json")),
+    *WORKING_DIRS,
+]
 SENTINEL = re.compile(r"SD_FAKE_SENTINEL_\w+")
 
 
@@ -118,12 +122,10 @@ SENTINEL = re.compile(r"SD_FAKE_SENTINEL_\w+")
 def test_real_rules_never_output_fixture_secrets(
     compose_dir: Path, command: str, output: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stdout = fixture_text(compose_dir)
-    secrets = set(SENTINEL.findall(stdout))
+    # The Compose file also has the secrets of services behind inactive profiles.
+    secrets = set(SENTINEL.findall((compose_dir / "compose.yaml").read_text(encoding="utf-8")))
     assert secrets, "every fixture should carry sentinel secrets"
-
-    def fake_runner(args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
-        return RunResult(0, stdout, "")
+    fake_runner = captured_runner(compose_dir)
 
     def fake_discover(
         project_dir: Path | str, compose_files: Sequence[Path | str] = (), *, timeout: float

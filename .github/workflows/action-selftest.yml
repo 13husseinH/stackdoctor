@@ -4,7 +4,8 @@ name: Action self-test
 # would (`uses: ./`), on the test fixtures:
 #
 # - static: a healthy project passes; a faulty one fails with the expected
-#   finding, outputs and JSON report; an invalid input is refused.
+#   finding, outputs and JSON report; a working project with a connection that
+#   can't be checked passes and says so; an invalid input is refused.
 # - live: a small healthy project is started on an internal network, and
 #   `live: true` checks its running containers.
 #
@@ -60,6 +61,13 @@ jobs:
         with:
           path: tests/fixtures/compose/faults/unknown-host
 
+      - name: Working project with an unchecked connection, failing on warnings
+        id: unchecked
+        uses: ./
+        with:
+          path: tests/fixtures/working/external-network
+          fail-on: warning
+
       - name: Invalid input (expected to fail)
         id: invalid
         continue-on-error: true
@@ -77,6 +85,10 @@ jobs:
           FAULT_CODE: ${{ steps.fault.outputs.exit-code }}
           FAULT_ERRORS: ${{ steps.fault.outputs.errors }}
           FAULT_REPORT: ${{ steps.fault.outputs.report }}
+          FAULT_UNCHECKED: ${{ steps.fault.outputs.unchecked }}
+          UNCHECKED_CODE: ${{ steps.unchecked.outputs.exit-code }}
+          UNCHECKED_ERRORS: ${{ steps.unchecked.outputs.errors }}
+          UNCHECKED_COUNT: ${{ steps.unchecked.outputs.unchecked }}
           INVALID_OUTCOME: ${{ steps.invalid.outcome }}
           INVALID_CODE: ${{ steps.invalid.outputs.exit-code }}
         run: |
@@ -89,6 +101,10 @@ jobs:
           test "$FAULT_ERRORS" -ge 1
           jq -e '[.findings[].rule_id] | index("SD101") != null' "$FAULT_REPORT"
           ! grep -q SD_FAKE_SENTINEL "$FAULT_REPORT"
+          test "$FAULT_UNCHECKED" = 0
+          test "$UNCHECKED_CODE" = 0
+          test "$UNCHECKED_ERRORS" = 0
+          test "$UNCHECKED_COUNT" = 1
           test "$INVALID_OUTCOME" = failure
           test "$INVALID_CODE" = 2
           echo "All action self-tests passed."

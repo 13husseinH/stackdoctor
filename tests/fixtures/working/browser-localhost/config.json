@@ -1,0 +1,50 @@
+{
+  "name": "stackdoctor-working-browser-localhost",
+  "networks": {
+    "default": {
+      "name": "stackdoctor-working-browser-localhost_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "api": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "API_TOKEN": "SD_FAKE_SENTINEL_WORKING_0005",
+        "CORS_ORIGINS": "http://localhost:3000"
+      },
+      "image": "example/api:1.0",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 8000,
+          "published": "8000",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "NEXT_PUBLIC_API_URL": "http://localhost:8000"
+      },
+      "image": "example/web:1.0",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 3000,
+          "published": "3000",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

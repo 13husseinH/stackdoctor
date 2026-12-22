@@ -37,6 +37,10 @@ from environment variables that name another service: connection URLs such as
 with an optional matching `*_PORT`. A host is matched against service names,
 network aliases and container names.
 
+If a host matches nothing, StackDoctor also asks Compose about services behind
+inactive profiles, with up to two more `docker compose config` commands. Only
+the names and profiles of those services are kept.
+
 Values of sensitive variables (passwords, tokens, keys) become `[REDACTED]`,
 and passwords in connection URLs are removed while the host and port are
 kept. Healthcheck commands are not shown at all, because they can contain
@@ -57,8 +61,8 @@ stackdoctor validate --github --json-file report.json   # in GitHub Actions
 `--github` is for GitHub Actions. It prints each finding as an annotation on
 the Compose file, without a line number because `docker compose config`
 keeps none. Then it prints the report, with workflow commands turned off so
-no configuration value can act as one, and adds a findings table to the job
-summary. `--json-file` also saves the JSON report, whatever the output. The
+no configuration value can act as one, and adds tables of the findings and
+the connections it couldn't check to the job summary. `--json-file` also saves the JSON report, whatever the output. The
 [GitHub Action](github-action.md) does all of this for you.
 
 Each finding has a rule ID, a severity, a message, an optional hint, and
@@ -77,6 +81,47 @@ The report includes the evidence items themselves, so every reference can be
 checked against the report alone. The `--json` output follows a versioned
 [JSON Schema](schema/validation-report.schema.json).
 
+### Connections it couldn't check
+
+Some connections cannot be judged from the Compose files. StackDoctor lists
+them with the reason instead of guessing:
+
+```text
+Project: shop
+No problems found in what could be checked. 1 connection couldn't be checked.
+
+unchecked  api  DB_HOST -> postgress
+  DB_HOST may not be a connection: it has no matching user or password setting.
+  hint: Did you mean "postgres"?
+  evidence: services.api.environment.DB_HOST = postgress
+```
+
+They are not problems: they never change the exit code, even with
+`--fail-on warning`. In the JSON they are in `unchecked`, with their number in
+`unchecked_count`. Each has one of these reasons:
+
+| `reason` | Meaning |
+|---|---|
+| `inactive_profile` | The host is a service that only runs with a profile that is not active. |
+| `external_network` | The service is on an `external` network, so the host may run in another project. |
+| `network_mode` | The service's `network_mode` (such as `host`) looks names up outside this project. |
+| `unclear_connection` | The setting may not be a connection. A bare `*_HOST` with no matching `*_USER` or `*_PASSWORD` can mean something else, as `VIRTUAL_HOST` does. So can a URL type StackDoctor does not know. |
+| `profiles_unreadable` | The project uses profiles, but Compose could not list the services behind them. |
+| `browser_or_container` | A web address on `localhost` is right for a browser on your machine, and wrong for another container. |
+
+A host listed in the service's `extra_hosts` or `external_links` is known, and
+is not reported. With `network_mode: service:<name>`, those of that service count
+too. The names Compose gives containers, such as `shop-db-1`, are also known.
+
+**Two limits to know:**
+
+- **"No problems found" covers only the settings StackDoctor reads:**
+  connection URLs and `*_HOST`, `*_ADDR` or `*_ADDRESS` variables. A wrong host
+  in another setting, such as `PGHOST`, or in a command is not seen.
+- **Strict checks against an old copy of the JSON Schema fail.** The schema
+  allows no unknown fields, so a copy from version 1.0.1 or earlier rejects
+  `unchecked` and `unchecked_count`. Update the copy.
+
 ### Rules
 
 Each rule targets a configuration that `docker compose config` accepts but
@@ -84,10 +129,10 @@ that fails at runtime.
 
 | Rule | Finds | Severity |
 |---|---|---|
-| SD101 | A connection URL or `*_HOST` naming a host no service answers to (with a "did you mean" hint) | error |
+| SD101 | A connection URL or `*_HOST` naming a host no service answers to (with a hint) | error |
 | SD102 | A service referring to another one it shares no network with | error |
 | SD103 | A published host port used between containers (or PostgreSQL on an undeclared port) | error (warning) |
-| SD104 | `localhost` used to reach another service | warning |
+| SD104 | `localhost` used to reach another service, such as a database | warning |
 | SD105 | `condition: service_healthy` on a service without a healthcheck | warning |
 | SD106 | A PostgreSQL client whose password (compared without revealing it) or user differs from the server's | error (warning) |
 | SD107 | The `postgres` image without a superuser password (for example from an unset variable) | warning |

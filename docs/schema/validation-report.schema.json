@@ -308,10 +308,95 @@
       ],
       "title": "Severity",
       "type": "string"
+    },
+    "UncheckedConnection": {
+      "additionalProperties": false,
+      "description": "A connection that could not be judged, and why.\n\nNot a problem: it never affects the exit code. ``rule_id`` is the rule that\nwould have judged it, and ``evidence`` shows the setting and, where there is\none, the cause.",
+      "properties": {
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          },
+          "minItems": 1,
+          "title": "Evidence",
+          "type": "array"
+        },
+        "hint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hint"
+        },
+        "host": {
+          "title": "Host",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "port": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Port"
+        },
+        "reason": {
+          "enum": [
+            "inactive_profile",
+            "external_network",
+            "network_mode",
+            "unclear_connection",
+            "profiles_unreadable",
+            "browser_or_container"
+          ],
+          "title": "Reason",
+          "type": "string"
+        },
+        "rule_id": {
+          "enum": [
+            "SD101",
+            "SD104"
+          ],
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "service": {
+          "title": "Service",
+          "type": "string"
+        },
+        "variable": {
+          "title": "Variable",
+          "type": "string"
+        }
+      },
+      "required": [
+        "service",
+        "variable",
+        "host",
+        "rule_id",
+        "reason",
+        "message",
+        "evidence"
+      ],
+      "title": "UncheckedConnection",
+      "type": "object"
     }
   },
   "additionalProperties": false,
-  "description": "The result of validating one Compose project.\n\n``evidence`` holds every item the findings cite, so a report can be checked\non its own: each reference must name an item in it (enforced here) and\nresolve to its excerpt (checked by `stackdoctor.evidence.check_report`).",
+  "description": "The result of validating one Compose project.\n\n``evidence`` holds every item the findings and unchecked connections cite,\nso a report can be checked on its own: each reference must name an item in\nit (enforced here) and resolve to its excerpt (checked by\n`stackdoctor.evidence.check_report`).",
   "properties": {
     "dependencies": {
       "default": [],
@@ -360,6 +445,19 @@
     "schema_version": {
       "default": 1,
       "title": "Schema Version",
+      "type": "integer"
+    },
+    "unchecked": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/UncheckedConnection"
+      },
+      "title": "Unchecked",
+      "type": "array"
+    },
+    "unchecked_count": {
+      "default": 0,
+      "title": "Unchecked Count",
       "type": "integer"
     },
     "warning_count": {

@@ -24,11 +24,13 @@ from stackdoctor.discovery import (
 from stackdoctor.models import (
     Dependency,
     Healthcheck,
+    InactiveService,
     Network,
     PortMapping,
     ServiceDependency,
 )
 from stackdoctor.redaction import REDACTED
+from stackdoctor.validation import validate_project
 
 SENTINEL = "SD_FAKE_SENTINEL_DISCOVERY_0201"
 
@@ -473,3 +475,229 @@ def test_subprocess_runner_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyP
 def test_fixture_is_valid_json(basic_compose_dir: Path) -> None:
     # Keeps the captured fixture loadable even if someone edits it by hand.
     assert isinstance(json.loads(fixture_output(basic_compose_dir)), dict)
+
+
+# --- Hosts known outside the project ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "extra_hosts",
+    [
+        # The shapes different Compose versions print.
+        ["nas=192.168.1.20", "six=::1"],
+        ["nas:192.168.1.20", "six:::1"],
+        {"nas": "192.168.1.20", "six": "::1"},
+        {"nas": ["192.168.1.20"], "six": ["::1"]},
+        ["Six=::1", "NAS=192.168.1.20"],
+    ],
+)
+def test_extra_hosts_keep_only_names(extra_hosts: Any) -> None:
+    project = parse_compose_config(minimal_config(extra_hosts=extra_hosts))
+
+    assert project.services[0].extra_hosts == ("nas", "six")
+    assert "192.168.1.20" not in project.model_dump_json()
+
+
+def test_external_links_keep_the_name_used_inside() -> None:
+    project = parse_compose_config(minimal_config(external_links=["other_redis_1:redis", "legacy"]))
+
+    assert project.services[0].external_links == ("legacy", "redis")
+
+
+@pytest.mark.parametrize("value", [7, [7], "nas=1.2.3.4"])
+def test_malformed_extra_hosts_are_reported_by_location(value: Any) -> None:
+    with pytest.raises(ComposeOutputError, match=r"services\.app\.extra_hosts"):
+        parse_compose_config(minimal_config(extra_hosts=value))
+
+
+def test_profile_facts_default_to_not_needed() -> None:
+    project = parse_compose_config(minimal_config())
+
+    assert (project.inactive_services, project.profile_lookup) == ((), "not_needed")
+
+
+# --- Services behind inactive profiles -------------------------------------------
+
+FAULTS = Path(__file__).parent / "fixtures" / "compose" / "faults"
+Answer = RunResult | Exception
+
+
+class ProfileRunner:
+    """Answers the three Compose commands separately, and records the calls."""
+
+    def __init__(self, default: Answer, profiles: Answer, expanded: Answer) -> None:
+        self.default, self.profiles, self.expanded = default, profiles, expanded
+        self.calls: list[tuple[list[str], Path, float]] = []
+
+    def __call__(self, args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+        self.calls.append((list(args), cwd, timeout))
+        if "--profiles" in args:
+            answer = self.profiles
+        elif "--profile" in args:
+            answer = self.expanded
+        else:
+            answer = self.default
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def ok(output: object) -> RunResult:
+    return RunResult(0, output if isinstance(output, str) else json.dumps(output), "")
+
+
+def shop(**services: Any) -> dict[str, Any]:
+    api = {"environment": {"REDIS_URL": "redis://Cache:6379"}}
+    return {"name": "shop", "services": {"api": api, **services}}
+
+
+HIDDEN = {
+    "profiles": ["dev", "full"],
+    "container_name": "c1",
+    "networks": {"default": {"aliases": ["c2"]}},
+}
+TIMEOUT = subprocess.TimeoutExpired(["docker"], 30, output=SENTINEL.encode())
+
+
+def lookup(tmp_path: Path, profiles: Answer, expanded: Answer) -> tuple[Any, int]:
+    runner = ProfileRunner(ok(shop()), profiles, expanded)
+    return discover(tmp_path, runner=runner), len(runner.calls)
+
+
+def test_no_extra_call_without_unknown_hosts(basic_compose_dir: Path) -> None:
+    runner = FakeRunner(ok(fixture_output(basic_compose_dir)))
+
+    project = discover(basic_compose_dir, runner=runner)
+
+    assert (project.profile_lookup, len(runner.calls)) == ("not_needed", 1)
+
+
+def test_no_profiles_means_no_second_read(tmp_path: Path) -> None:
+    project, calls = lookup(tmp_path, ok("\n"), TIMEOUT)
+
+    assert (project.profile_lookup, project.inactive_services, calls) == ("no_profiles", (), 2)
+
+
+def test_inactive_services_are_read(tmp_path: Path) -> None:
+    project, calls = lookup(tmp_path, ok("dev\nfull\n"), ok(shop(cache=HIDDEN)))
+
+    assert (project.profile_lookup, calls) == ("read", 3)
+    assert project.inactive_services == (
+        InactiveService(name="cache", names=("c1", "c2"), profiles=("dev", "full")),
+    )
+    assert [service.name for service in project.services] == ["api"]
+
+
+def test_active_services_are_not_listed_as_inactive(tmp_path: Path) -> None:
+    config = shop(tools={"profiles": ["debug"]})
+    runner = ProfileRunner(ok(config), ok("debug\n"), ok(config))
+
+    project = discover(tmp_path, runner=runner)
+
+    assert (project.profile_lookup, project.inactive_services) == ("read", ())
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        RunResult(1, "", f"unknown flag: --profiles {SENTINEL}"),
+        TIMEOUT,
+        FileNotFoundError("docker"),
+        ok(shop()),  # not a list of names
+        ok("full\nnot a name\n"),
+    ],
+)
+def test_listing_failure_is_unlisted(tmp_path: Path, answer: Answer) -> None:
+    project, calls = lookup(tmp_path, answer, ok(shop(cache=HIDDEN)))
+
+    assert (project.profile_lookup, project.inactive_services, calls) == ("unlisted", (), 2)
+    assert SENTINEL not in project.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        RunResult(1, "", f"unknown flag: --profile {SENTINEL}"),
+        TIMEOUT,
+        ok("{not json"),
+        ok([]),
+        ok({"services": []}),
+        ok(shop(cache=7)),
+        ok(shop(cache={"profiles": "full"})),
+        ok(shop(cache={"profiles": [7]})),
+        ok(shop(cache={**HIDDEN, "container_name": 7})),
+        ok(shop(cache={**HIDDEN, "networks": 7})),
+        ok(shop(cache={**HIDDEN, "networks": {"default": {"aliases": 7}}})),
+        ok(shop(cache=HIDDEN, other={})),  # inactive, but by no profile
+    ],
+)
+def test_reading_failure_is_unreadable(tmp_path: Path, answer: Answer) -> None:
+    project, calls = lookup(tmp_path, ok("full\n"), answer)
+
+    assert (project.profile_lookup, project.inactive_services, calls) == ("unreadable", (), 3)
+    assert SENTINEL not in project.model_dump_json()
+
+
+def test_an_ignored_profile_option_is_unreadable(tmp_path: Path) -> None:
+    project, calls = lookup(tmp_path, ok("full\n"), ok(shop()))
+
+    assert (project.profile_lookup, calls) == ("unreadable", 3)
+
+
+def test_profile_commands_use_the_same_files_and_timeout(tmp_path: Path) -> None:
+    runner = ProfileRunner(ok(shop()), ok("dev\nfull\n"), ok(shop(cache=HIDDEN)))
+
+    discover(tmp_path, ["a.yaml"], runner=runner, timeout=7)
+
+    compose = ["docker", "compose", "-f", "a.yaml"]
+    assert runner.calls == [
+        ([*compose, "config", "--format", "json"], tmp_path, 7),
+        ([*compose, "config", "--profiles"], tmp_path, 7),
+        ([*compose, "--profile", "*", "config", "--format", "json"], tmp_path, 7),
+    ]
+
+
+def test_expanded_output_keeps_no_secrets(tmp_path: Path) -> None:
+    cache = {
+        **HIDDEN,
+        "image": f"registry/{SENTINEL}",
+        "environment": {"REDIS_PASSWORD": SENTINEL, "PLAIN": SENTINEL},
+        "labels": {"note": SENTINEL},
+    }
+    expanded = RunResult(0, json.dumps(shop(cache=cache)), f"warning: {SENTINEL}")
+
+    project, _ = lookup(tmp_path, ok("dev\nfull\n"), expanded)
+
+    assert project.profile_lookup == "read"
+    assert SENTINEL not in project.model_dump_json()
+
+
+@pytest.mark.parametrize("option", ["rejected", "ignored"])
+def test_a_typo_still_fails_without_all_profiles_support(option: str) -> None:
+    # The unknown-host example has no profiles, so the option is never needed.
+    example = ok(fixture_output(FAULTS / "unknown-host"))
+    runner = ProfileRunner(
+        default=example,
+        profiles=ok(""),
+        expanded=RunResult(1, "", "unknown profile") if option == "rejected" else example,
+    )
+
+    report = validate_project(discover(FAULTS / "unknown-host", runner=runner))
+
+    assert [(f.rule_id, f.severity.value) for f in report.findings] == [("SD101", "error")]
+    assert not any("--profile" in args for args, _, _ in runner.calls)
+
+
+def test_a_typo_still_fails_when_profiles_are_readable(tmp_path: Path) -> None:
+    services = {
+        "api": {"environment": {"DATABASE_URL": "postgres://app:x@postgress:5432/app"}},
+        "postgres": {},
+    }
+    runner = ProfileRunner(
+        ok(shop(**services)), ok("debug\n"), ok(shop(**services, tools={"profiles": ["debug"]}))
+    )
+
+    project = discover(tmp_path, runner=runner)
+
+    assert project.profile_lookup == "read"
+    assert [f.rule_id for f in validate_project(project).findings] == ["SD101"]

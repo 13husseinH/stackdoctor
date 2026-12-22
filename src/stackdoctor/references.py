@@ -1,0 +1,344 @@
+"""Decide what can be said about hosts that match no service, and localhost.
+
+A host name in a setting is not always a mistake when no service answers to
+it: it may be known to the container alone, live outside the project, or not
+be a connection at all. `assess_references` gives each such reference one
+verdict, and every other part of StackDoctor uses it: SD101 and SD104 report
+the problems, `unchecked_connections` lists what could not be judged, and the
+live probes check only what can be.
+
+The order of the checks matters: the first one that applies wins.
+"""
+
+import difflib
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Literal
+
+from stackdoctor.dependencies import HostReference, find_host_references
+from stackdoctor.evidence import make_evidence
+from stackdoctor.models import (
+    ComposeProject,
+    InactiveService,
+    Service,
+    UncheckedConnection,
+    UncheckedReason,
+)
+
+# URL types that always mean a network connection. Only the part before a `+`
+# is compared, so `postgresql+asyncpg` counts.
+CONNECTION_SCHEMES = frozenset(
+    [
+        "http",
+        "https",
+        "ws",
+        "wss",
+        "postgres",
+        "postgresql",
+        "mysql",
+        "mariadb",
+        "mongodb",
+        "redis",
+        "rediss",
+        "valkey",
+        "amqp",
+        "amqps",
+        "kafka",
+        "nats",
+        "mqtt",
+        "mqtts",
+        "memcached",
+        "clickhouse",
+        "sqlserver",
+        "cassandra",
+        "neo4j",
+        "bolt",
+        "ldap",
+        "ldaps",
+        "smtp",
+        "smtps",
+        "ftp",
+        "sftp",
+        "ssh",
+        "grpc",
+        "tcp",
+        "udp",
+    ]
+)
+# In these, the "host" is a bucket or a path, unless there is a port or login.
+STORAGE_SCHEMES = frozenset({"s3", "s3a", "gs", "az", "abfs", "abfss", "file"})
+# URL types a browser uses too, where localhost means the user's machine.
+BROWSER_SCHEMES = frozenset({"http", "https", "ws", "wss"})
+
+Outcome = Literal["problem", "unchecked", "fine"]
+
+
+@dataclass(frozen=True)
+class Assessment:
+    """The verdict on one reference to an unknown or loopback host."""
+
+    reference: HostReference
+    outcome: Outcome
+    clear: bool  # whether the value is clearly a connection
+    reason: UncheckedReason | None = None  # set exactly when outcome == "unchecked"
+
+
+def assess_references(project: ComposeProject) -> tuple[Assessment, ...]:
+    """Judge every reference to an unknown or loopback host, in reference order."""
+    services = {service.name: service for service in project.services}
+    assessments = []
+    for ref in find_host_references(project.services):
+        if ref.category == "unknown":
+            verdict = _unknown_host(project, services, ref)
+        elif ref.category == "loopback":
+            verdict = _loopback_host(services[ref.source], ref)
+        else:
+            continue
+        outcome, reason = verdict
+        assessments.append(Assessment(ref, outcome, _is_clear(ref), reason))
+    return tuple(assessments)
+
+
+def needs_profiles(project: ComposeProject) -> bool:
+    """Whether knowing the services behind inactive profiles could change a verdict."""
+    return any(
+        item.reference.category == "unknown" and item.outcome != "fine"
+        for item in assess_references(project)
+    )
+
+
+def unchecked_connections(project: ComposeProject) -> tuple[UncheckedConnection, ...]:
+    """The connections that could not be judged, sorted, without duplicates."""
+    items = {
+        _describe(project, item.reference, item.reason): None
+        for item in assess_references(project)
+        if item.reason is not None
+    }
+    return tuple(sorted(items, key=lambda i: (i.service, i.variable, i.host, i.port or 0)))
+
+
+def close_name(project: ComposeProject, host: str) -> str | None:
+    """The name in this project that ``host`` is probably a typo of, if any."""
+    names: set[str] = set()
+    for service in project.services:
+        names.update((service.name, service.container_name or service.name))
+        for aliases in service.network_aliases.values():
+            names.update(aliases)
+    for inactive in project.inactive_services:
+        names.update((inactive.name, *inactive.names))
+    return next(iter(difflib.get_close_matches(host, sorted(names), n=1, cutoff=0.6)), None)
+
+
+def inactive_match(project: ComposeProject, host: str) -> InactiveService | None:
+    """The service behind an inactive profile that would answer to ``host``."""
+    for service in project.inactive_services:
+        names = {name.lower() for name in (service.name, *service.names)}
+        if host in names or _is_default_container_name(project, service.name, host):
+            return service
+    return None
+
+
+def network_owner(services: Mapping[str, Service], name: str) -> str:
+    """The service whose network ``name`` uses: its own, or the one that a chain
+    of `network_mode: service:<x>` ends at."""
+    seen: set[str] = set()
+    while name not in seen:
+        seen.add(name)
+        target = (services[name].network_mode or "").partition("service:")[2]
+        if target in services:
+            name = target
+    return name
+
+
+def external_network(project: ComposeProject, source: str) -> str | None:
+    """The first external network ``source`` is on, if any."""
+    networked = networking({service.name: service for service in project.services}, source)
+    if networked is None:
+        return None
+    return next(
+        (net.name for net in project.networks if net.external and net.name in networked[1]), None
+    )
+
+
+def networking(services: Mapping[str, Service], name: str) -> tuple[str, frozenset[str]] | None:
+    """How a service is networked, following `network_mode: service:<x>`.
+
+    Returns ("compose", networks) for normal Compose networking, ("host", {})
+    or ("none", {}) for those modes, and None for anything not modeled (for
+    example `container:<id>`, or a `service:` loop).
+    """
+    seen: set[str] = set()
+    while name in services and name not in seen:
+        seen.add(name)
+        mode = services[name].network_mode
+        if mode is None:
+            return "compose", frozenset(services[name].networks)
+        if mode in ("host", "none"):
+            return mode, frozenset()
+        if not mode.startswith("service:"):
+            return None
+        name = mode.removeprefix("service:")
+    return None
+
+
+def _unknown_host(
+    project: ComposeProject, services: Mapping[str, Service], ref: HostReference
+) -> tuple[Outcome, UncheckedReason | None]:
+    # A service that uses another one's network also has its hosts file and DNS.
+    for service in (services[ref.source], services[network_owner(services, ref.source)]):
+        aliases = {link.rpartition(":")[2].lower() for link in service.links}
+        if ref.host in {*service.extra_hosts, *service.external_links, *aliases}:
+            return "fine", None
+    if any(
+        not service.container_name and _is_default_container_name(project, service.name, ref.host)
+        for service in project.services
+    ):
+        return "fine", None
+    if _is_storage(ref):
+        return "fine", None
+    if inactive_match(project, ref.host):
+        return "unchecked", "inactive_profile"
+    if external_network(project, ref.source):
+        return "unchecked", "external_network"
+    networked = networking(services, ref.source)
+    if networked is None or networked[0] == "host":
+        return "unchecked", "network_mode"
+    if not _is_clear(ref):
+        return "unchecked", "unclear_connection"
+    if project.profile_lookup == "unreadable":
+        return "unchecked", "profiles_unreadable"
+    return "problem", None
+
+
+def _is_default_container_name(project: ComposeProject, service: str, host: str) -> bool:
+    """Whether ``host`` is a name Compose gives this service's containers.
+
+    That is ``<project>-<service>-<number>``, with ``_`` in older versions.
+    """
+    names = "[-_]".join(re.escape(name.lower()) for name in (project.name, service))
+    return re.fullmatch(rf"{names}[-_]\d+", host) is not None
+
+
+def _loopback_host(source: Service, ref: HostReference) -> tuple[Outcome, UncheckedReason | None]:
+    mode = source.network_mode or ""
+    # With host networking, or a shared network namespace (a sidecar),
+    # localhost really is the other process.
+    if mode == "host" or mode.startswith(("service:", "container:")):
+        return "fine", None
+    if _scheme(ref) in BROWSER_SCHEMES:
+        return "unchecked", "browser_or_container"
+    if _is_storage(ref):
+        return "fine", None
+    if not _is_clear(ref):
+        return "unchecked", "unclear_connection"
+    return "problem", None
+
+
+def _describe(
+    project: ComposeProject, ref: HostReference, reason: UncheckedReason
+) -> UncheckedConnection:
+    """Put one unjudged reference into words, with its evidence."""
+    message, hint, cause = _explain(project, ref, reason)
+    evidence = [make_evidence(project, "services", ref.source, "environment", ref.variable)]
+    if cause:
+        evidence.append(make_evidence(project, *cause))
+    return UncheckedConnection(
+        service=ref.source,
+        variable=ref.variable,
+        host=ref.host,
+        port=ref.port,
+        rule_id="SD101" if ref.category == "unknown" else "SD104",
+        reason=reason,
+        message=message,
+        hint=hint,
+        evidence=tuple(evidence),
+    )
+
+
+def _explain(
+    project: ComposeProject, ref: HostReference, reason: UncheckedReason
+) -> tuple[str, str | None, tuple[str, ...]]:
+    """The message, the hint, and the evidence path of the cause (empty if none)."""
+    if reason == "browser_or_container":
+        return (
+            f"{ref.variable} points at {ref.host}. That is right if a browser on your machine "
+            f"uses it, or if {ref.source} means itself. It is wrong if {ref.source} should "
+            "reach another container.",
+            "Keep it in the first two cases. Otherwise, use the target service's name.",
+            (),
+        )
+
+    inactive = inactive_match(project, ref.host)
+    if reason == "inactive_profile" and inactive:
+        names = ", ".join(f'"{profile}"' for profile in inactive.profiles)
+        return (
+            f'{ref.variable} points at "{ref.host}", '
+            + ("" if ref.host == inactive.name.lower() else f'which is "{inactive.name}", ')
+            + "a service that only runs with "
+            + (
+                f"the profile {names}, which is not active."
+                if len(inactive.profiles) == 1
+                else f"one of the profiles {names}, none of which is active."
+            ),
+            f'If this service needs it, add the profile "{inactive.profiles[0]}" to the ones '
+            "you use, for example in COMPOSE_PROFILES.",
+            ("inactive_services", inactive.name, "profiles"),
+        )
+
+    close = close_name(project, ref.host)
+    hint = f'Did you mean "{close}"?' if close else None
+    if reason == "external_network":
+        network = external_network(project, ref.source) or ""
+        return (
+            f'{ref.source} is on the external network "{network}", so "{ref.host}" may run in '
+            "another project.",
+            hint,
+            ("networks", network, "external"),
+        )
+    if reason == "network_mode":
+        mode = next(s.network_mode for s in project.services if s.name == ref.source)
+        return (
+            f'{ref.source} uses network_mode: {mode}, so "{ref.host}" is looked up outside '
+            "this project.",
+            hint,
+            ("services", ref.source, "network_mode"),
+        )
+    if reason == "profiles_unreadable":
+        return (
+            "This project uses profiles, but Compose could not list the services behind them, "
+            f'so "{ref.host}" may be one of them.',
+            hint,
+            (),
+        )
+    if ref.category == "loopback":
+        hint = f"If this is a connection, use the target service's name instead of {ref.host}."
+    return (
+        f"{ref.variable} may not be a connection: "
+        + (
+            "it has no matching user or password setting."
+            if ref.scheme is None
+            else f'"{ref.scheme}" is not a connection type StackDoctor knows.'
+        ),
+        hint,
+        (),
+    )
+
+
+def _is_clear(ref: HostReference) -> bool:
+    """Whether the setting is clearly a connection.
+
+    For a bare host, a port is not enough: `VIRTUAL_HOST` often comes with
+    `VIRTUAL_PORT`, and names the site a proxy should serve.
+    """
+    if ref.scheme is None:
+        return ref.has_login
+    return _scheme(ref) in CONNECTION_SCHEMES or ref.port is not None or ref.has_login
+
+
+def _is_storage(ref: HostReference) -> bool:
+    return _scheme(ref) in STORAGE_SCHEMES and not _is_clear(ref)
+
+
+def _scheme(ref: HostReference) -> str:
+    return (ref.scheme or "").partition("+")[0]

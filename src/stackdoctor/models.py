@@ -96,6 +96,10 @@ class Service(_Model):
     network_mode: str | None = None
     # Legacy `links:` entries ("db" or "db:alias").
     links: tuple[str, ...] = ()
+    # Names this service can resolve without a Compose service behind them: from
+    # `extra_hosts` (never the addresses) and `external_links` (the alias, if any).
+    extra_hosts: tuple[str, ...] = ()
+    external_links: tuple[str, ...] = ()
     # Equality labels for secret values, per environment variable: equal values
     # share a label within one project ("secret-1", "secret-2", ...). Only the
     # labels are kept, never the values or hashes of them, so they reveal which
@@ -146,6 +150,39 @@ class Dependency(_Model):
     port: int | None = None
 
 
+# What is known about services behind inactive profiles, which Compose leaves
+# out of its output (`stackdoctor.discovery`):
+# - not_needed: no host reference made it worth asking;
+# - no_profiles: the project uses no profiles;
+# - read: `inactive_services` lists them;
+# - unreadable: the project has profiles, but the services could not be read;
+# - unlisted: Compose could not say whether the project has profiles.
+ProfileLookup = Literal["not_needed", "no_profiles", "read", "unreadable", "unlisted"]
+
+
+# Why a connection could not be judged (`stackdoctor.references`).
+UncheckedReason = Literal[
+    "inactive_profile",
+    "external_network",
+    "network_mode",
+    "unclear_connection",
+    "profiles_unreadable",
+    "browser_or_container",
+]
+
+
+class InactiveService(_Model):
+    """A service that is not running because none of its profiles is active.
+
+    Only names are kept. ``names`` holds its other DNS names: the container
+    name and network aliases.
+    """
+
+    name: str
+    names: tuple[str, ...] = ()
+    profiles: tuple[str, ...] = Field(min_length=1)
+
+
 class ComposeProject(_Model):
     """The redacted result of discovering one Compose project."""
 
@@ -153,6 +190,8 @@ class ComposeProject(_Model):
     services: tuple[Service, ...]
     networks: tuple[Network, ...] = ()
     dependencies: tuple[Dependency, ...] = ()
+    inactive_services: tuple[InactiveService, ...] = ()
+    profile_lookup: ProfileLookup = "not_needed"
 
 
 class Severity(StrEnum):
@@ -222,6 +261,25 @@ class Finding(_Model):
     evidence: tuple[EvidenceRef, ...] = Field(min_length=1)
 
 
+class UncheckedConnection(_Model):
+    """A connection that could not be judged, and why.
+
+    Not a problem: it never affects the exit code. ``rule_id`` is the rule that
+    would have judged it, and ``evidence`` shows the setting and, where there is
+    one, the cause.
+    """
+
+    service: str
+    variable: str
+    host: str
+    port: int | None = None
+    rule_id: Literal["SD101", "SD104"]
+    reason: UncheckedReason
+    message: str
+    hint: str | None = None
+    evidence: tuple[EvidenceRef, ...] = Field(min_length=1)
+
+
 class LiveSummary(_Model):
     """What `validate --live` checked."""
 
@@ -241,9 +299,10 @@ class LiveSummary(_Model):
 class ValidationReport(_Model):
     """The result of validating one Compose project.
 
-    ``evidence`` holds every item the findings cite, so a report can be checked
-    on its own: each reference must name an item in it (enforced here) and
-    resolve to its excerpt (checked by `stackdoctor.evidence.check_report`).
+    ``evidence`` holds every item the findings and unchecked connections cite,
+    so a report can be checked on its own: each reference must name an item in
+    it (enforced here) and resolve to its excerpt (checked by
+    `stackdoctor.evidence.check_report`).
     """
 
     schema_version: int = REPORT_SCHEMA_VERSION
@@ -252,6 +311,8 @@ class ValidationReport(_Model):
     findings: tuple[Finding, ...] = ()
     error_count: int = 0
     warning_count: int = 0
+    unchecked: tuple[UncheckedConnection, ...] = ()
+    unchecked_count: int = 0
     evidence: tuple[EvidenceItem, ...] = ()
     # Present only when live checks ran (`validate --live`).
     live: LiveSummary | None = None
@@ -261,11 +322,13 @@ class ValidationReport(_Model):
         ids = [item.id for item in self.evidence]
         if len(ids) != len(set(ids)):
             raise ValueError("evidence item IDs must be unique")
-        missing = sorted(
-            {ref.item for finding in self.findings for ref in finding.evidence} - set(ids)
-        )
+        entries: tuple[Finding | UncheckedConnection, ...] = (*self.findings, *self.unchecked)
+        cited = {ref.item for entry in entries for ref in entry.evidence}
+        missing = sorted(cited - set(ids))
         if missing:
             raise ValueError(f"findings cite evidence items not in the report: {missing}")
+        if self.unchecked_count != len(self.unchecked):
+            raise ValueError("unchecked_count must be the number of unchecked connections")
         return self
 
 

@@ -59,6 +59,7 @@ config`, so no Docker daemon is needed unless `live` is on.
 |---|---|
 | `exit-code` | 0 no findings at or above `fail-on`, 1 such findings, 2 invalid input, 3 the project could not be discovered, 4 live checks could not run. |
 | `errors`, `warnings` | Numbers of findings. |
+| `unchecked` | Number of connections that couldn't be checked. They never fail the step. |
 | `report` | Path of the JSON report (in a new directory under `$RUNNER_TEMP` for each run), for `actions/upload-artifact`. Empty if there is none. Its format is the [validation report schema](schema/validation-report.schema.json). |
 
 To keep going after findings and decide later, add `continue-on-error: true`
@@ -87,8 +88,10 @@ The live checks are read-only. Probe containers (`stackdoctor validate --live
 
 - **Annotations** on the Compose file (the first of `files`, or the file
   Compose would pick). They have no line number: `docker compose config`, which
-  StackDoctor reads, does not keep one.
-- **The job summary**: a table of findings with their evidence.
+  StackDoctor reads, does not keep one. If there are connections StackDoctor
+  couldn't check, one notice gives their number.
+- **The job summary**: a table of findings with their evidence, and a table of
+  the connections that couldn't be checked, with the reasons.
 - **The log**: the full text report.
 
 Secret values never appear: the configuration is redacted inside StackDoctor

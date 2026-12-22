@@ -42,11 +42,23 @@ below (see [Runtime confirmation](#runtime-confirmation)).
   `*_HOST` / `*_ADDR` variable that is a single label (no dot), is not
   loopback or an IP address, and matches no service name, network alias,
   container name or `links` alias. When a close match exists, the hint
-  suggests it ("Did you mean postgres?").
+  suggests it ("Did you mean postgres?"). Otherwise it suggests `extra_hosts`,
+  for a device outside the project.
+- **Not an error.** The connection is listed as
+  ["couldn't check"](usage.md#connections-it-couldnt-check) when the host may
+  exist anyway (an inactive profile, an `external` network, `network_mode`), or
+  when the setting is not clearly a connection. A URL is clear if it has a known
+  type, a port or a login; a bare `*_HOST` is clear if the service also has a
+  matching user or password variable. Names from `extra_hosts` and
+  `external_links`, default container names such as `shop-db-1`, and buckets in
+  URLs such as `s3://`, are not reported.
 - **Evidence.** The environment variable.
-- **Limits.** Names provided by `extra_hosts` or `external_links` are not
-  modeled yet and would be reported. Hosts with a dot are treated as external
-  and ignored.
+- **Limits.** Hosts with a dot are treated as external and ignored. A name that
+  only the service's own `hostname:` provides, or a container that another
+  project attaches to a network that is not `external` here, is still reported.
+  So is a service behind an inactive profile if Compose cannot say whether the
+  project uses profiles. For a default container name, the network and port are
+  not checked.
 
 ## SD102: No shared network
 
@@ -92,7 +104,10 @@ below (see [Runtime confirmation](#runtime-confirmation)).
 - **Detection.** The rule fires for a URL or `*_HOST` / `*_ADDR` value of
   `localhost`, `127.0.0.0/8` or `::1`. It is skipped when the service uses
   `network_mode: host`, `service:<name>` or `container:<id>`, where localhost
-  really is shared. Bind and listen variables (`BIND_*`, `LISTEN_*`, a bare
+  really is shared. It is listed as
+  ["couldn't check"](usage.md#connections-it-couldnt-check) for `http`, `https`,
+  `ws` and `wss` URLs, which a browser on the user's machine may use, and for
+  settings that are not clearly a connection (as for SD101). Bind and listen variables (`BIND_*`, `LISTEN_*`, a bare
   `HOST`) are never considered. When exactly one other service listens on the
   port, the hint names it.
 - **Severity.** Warning, because sidecar patterns can make it intentional.
