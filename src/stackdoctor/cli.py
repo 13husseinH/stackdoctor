@@ -23,14 +23,13 @@ from stackdoctor.models import (
     ComposeProject,
     Dependency,
     Finding,
-    LiveSummary,
     PortMapping,
     Service,
     Severity,
     UncheckedConnection,
     ValidationReport,
 )
-from stackdoctor.scope import format_checked
+from stackdoctor.scope import format_checked, format_live
 from stackdoctor.validation import (
     count_connections,
     fails,
@@ -226,7 +225,8 @@ def validate(
             "--probe",
             help=(
                 "With --live: also run short-lived, hardened probe containers on the "
-                "project's networks to check names, ports and PostgreSQL readiness."
+                "project's networks to check names, ports and PostgreSQL readiness. "
+                "If needed, this downloads the busybox image from Docker Hub, and keeps it."
             ),
         ),
     ] = False,
@@ -257,9 +257,10 @@ def validate(
     --live, the project's running containers are inspected too.
     Exit codes: 0 no findings at or above --fail-on, 1 such findings,
     2 invalid usage, 3 the project could not be discovered, 4 live checks
-    could not run (for example, the Docker daemon is not reachable).
-    --probe is the only option that creates anything: probe containers that
-    are removed when they finish.
+    could not run (for example, the Docker daemon is not reachable; the
+    configuration is still reported). --probe is the only option that creates
+    anything: probe containers that are removed when they finish, and the image
+    they need.
     """
     if probe and not live:
         raise typer.BadParameter("--probe requires --live.", param_hint="--probe")
@@ -269,13 +270,14 @@ def validate(
         )
     project = _discover_or_exit(path, files, timeout)
     snapshot = None
+    live_error = None
     if live:
         try:
             snapshot = collect(project, timeout=timeout, budget=live_timeout, probe=probe)
         except LiveUnavailableError as error:
-            typer.echo(f"Error: live checks could not run: {_printable(str(error))}", err=True)
-            raise typer.Exit(code=EXIT_LIVE_UNAVAILABLE) from None
-    report = validate_project(project, live=snapshot)
+            live_error = str(error)
+    # Without Docker, the configuration findings are still worth showing.
+    report = validate_project(project, live=snapshot, live_error=live_error)
 
     if json_file is not None:
         json_file.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
@@ -292,6 +294,10 @@ def validate(
         typer.echo(report.model_dump_json(indent=2))
     else:
         typer.echo(format_report(report))
+    if live_error is not None:
+        typer.echo(f"Error: live checks could not run: {_printable(live_error)}", err=True)
+        typer.echo("Start Docker, or run without --live.", err=True)
+        raise typer.Exit(code=EXIT_LIVE_UNAVAILABLE)
     if fails(report, fail_on):
         raise typer.Exit(code=EXIT_FINDINGS)
 
@@ -409,7 +415,11 @@ def diagnose(
     probe: Annotated[
         bool,
         typer.Option(
-            "--probe", help="With --live: also let it run short-lived, hardened probe containers."
+            "--probe",
+            help=(
+                "With --live: also let it run short-lived, hardened probe containers. "
+                "If needed, this downloads the busybox image from Docker Hub, and keeps it."
+            ),
         ),
     ] = False,
     json_output: JsonOutput = False,
@@ -619,7 +629,8 @@ def mcp_command(
             "--allow-probes",
             help=(
                 "Let inspect_compose_runtime run probe containers (like validate --live "
-                "--probe). Off by default; clients cannot turn it on."
+                "--probe). If needed, this downloads the busybox image from Docker Hub, and "
+                "keeps it. Off by default; clients cannot turn it on."
             ),
         ),
     ] = False,
@@ -696,8 +707,9 @@ def format_report(report: ValidationReport) -> str:
         lines += ["", *_format_finding(finding)]
     for item in report.unchecked:
         lines += ["", *_format_unchecked(item)]
-    if report.live is not None:
-        lines.append(_format_live(report.live))
+    live = format_live(report)
+    if live is not None:
+        lines.append(live)
     lines += ["", *format_dependencies(report.dependencies)]
     if report.checked is not None:
         lines += ["", f"Checked: {format_checked(report.checked)}"]
@@ -780,22 +792,6 @@ def _format_attempts(diagnosis: "Diagnosis") -> list[str]:
 
 def _count(number: int, singular: str, plural: str | None = None) -> str:
     return f"{number} {singular if number == 1 else plural or singular + 's'}"
-
-
-def _format_live(summary: LiveSummary) -> str:
-    if summary.status == "not_running":
-        return "Live: no containers of this project exist, so no live checks ran."
-    containers = f"{summary.containers} container{'' if summary.containers == 1 else 's'}"
-    checks = f"{summary.host_checks} host port check{'' if summary.host_checks == 1 else 's'}"
-    parts = [f"{containers} inspected", checks]
-    if summary.logs:
-        parts.append(f"{summary.logs} PostgreSQL log{'' if summary.logs == 1 else 's'} read")
-    if summary.probes or summary.probe_errors:
-        parts.append(f"{summary.probes} probe{'' if summary.probes == 1 else 's'}")
-    if summary.probe_errors:
-        parts.append(f"{summary.probe_errors} probe(s) could not run")
-    suffix = "" if summary.complete else " (stopped early: time budget or check limit reached)"
-    return f"Live: {', '.join(parts)}{suffix}."
 
 
 def _format_finding(finding: Finding) -> list[str]:

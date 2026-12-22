@@ -86,7 +86,8 @@ def test_a_port_published_for_ipv4_and_ipv6_is_checked_once() -> None:
         ]
     }
 
-    report, _ = live(container("api", ports=ports, networks=["shop_backend"]), tcp="refused")
+    api = container("api", ports=ports, networks=["shop_backend"])
+    report, _ = live(api, container("db"), tcp="refused")
 
     assert (only(report).rule_id, only(report).title) == (
         "SD204",

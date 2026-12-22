@@ -11,7 +11,8 @@ hardened and bounded:
 - no environment from the project, no volumes, no published ports;
 - a label (`dev.stackdoctor.probe`) and a random name, and `docker rm -f` if the
   probe does not finish in time;
-- a digest-pinned busybox image for DNS and TCP checks (pulled if missing),
+- a digest-pinned busybox image for DNS and TCP checks (downloaded if missing,
+  and kept),
   and the database service's own image for `pg_isready` (never pulled);
 - host names come from the configuration, which is untrusted: only names that
   look like DNS names are probed, and they are passed to a fixed script as
@@ -30,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from stackdoctor.discovery import ComposeRunner
+from stackdoctor.discovery import ComposeRunner, RunResult
 
 # busybox:1.37 (multi-arch index), looked up with
 # `docker buildx imagetools inspect busybox:1.37`.
@@ -40,6 +41,7 @@ BUSYBOX_IMAGE = (
 PROBE_LABEL = "dev.stackdoctor.probe"
 MAX_PROBE_CONTAINERS = 20
 PROBE_TIMEOUT_SECONDS = 60.0
+REMOVE_TIMEOUT_SECONDS = 10.0
 
 HARDENING = (
     "--rm",
@@ -75,6 +77,8 @@ DNS_TCP_SCRIPT = (
 
 _PROBE_HOST = re.compile(r"^[a-z0-9_](?:[a-z0-9_.\-]{0,251}[a-z0-9_])?$")
 _PLAIN_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]{0,62}")
+_NETWORK = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]*")
+_IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-/:@]*")
 _DNS_LINE = re.compile(r"^dns (?P<host>\S+) (?P<result>ok|fail)$")
 _TCP_LINE = re.compile(r"^tcp (?P<host>\S+) (?P<port>\d{1,5}) (?P<result>open|fail)$")
 
@@ -96,6 +100,16 @@ class Target:
 def can_probe(host: str) -> bool:
     """Only plain DNS names are probed (never options, paths or shell syntax)."""
     return bool(_PROBE_HOST.match(host))
+
+
+def can_join(network: str) -> bool:
+    """Not `host`, `none` or `container:<id>`: a probe must stay isolated."""
+    return bool(_NETWORK.fullmatch(network)) and network not in ("host", "none")
+
+
+def is_image_name(image: str) -> bool:
+    """Whether Docker cannot read the image name as one of its options."""
+    return bool(_IMAGE.fullmatch(image))
 
 
 def dns_tcp_command(name: str, networks: Sequence[str], targets: Sequence[Target]) -> list[str]:
@@ -174,18 +188,22 @@ def pg_result(returncode: int) -> PgResult:
     return _PG_ISREADY_CODES.get(returncode, "unknown")
 
 
-def run_probe(runner: ComposeRunner, args: list[str], name: str) -> tuple[int, str] | None:
-    """Run a probe container; return (exit code, stdout), or None on timeout.
+def run_probe(
+    runner: ComposeRunner, args: list[str], name: str, *, timeout: float = PROBE_TIMEOUT_SECONDS
+) -> RunResult | None:
+    """Run a probe container; return its result, or None on timeout.
 
-    On a timeout the container is force-removed, so nothing is left behind.
+    After a timeout or an interruption (Ctrl-C) the container is force-removed,
+    so nothing is left behind.
     """
     try:
-        result = runner(args, cwd=Path.cwd(), timeout=PROBE_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
+        return runner(args, cwd=Path.cwd(), timeout=timeout)
+    except BaseException as error:
         with contextlib.suppress(subprocess.TimeoutExpired, OSError):
-            runner(["docker", "rm", "-f", name], cwd=Path.cwd(), timeout=30)
-        return None
-    return result.returncode, result.stdout
+            runner(["docker", "rm", "-f", name], cwd=Path.cwd(), timeout=REMOVE_TIMEOUT_SECONDS)
+        if isinstance(error, subprocess.TimeoutExpired):
+            return None
+        raise
 
 
 def probe_name() -> str:

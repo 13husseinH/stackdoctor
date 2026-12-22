@@ -8,7 +8,7 @@ were not looked at. Notices are not problems and never affect the exit code.
 
 from collections.abc import Iterator
 
-from stackdoctor.models import Checked, ComposeProject, Notice
+from stackdoctor.models import Checked, ComposeProject, Notice, ValidationReport
 from stackdoctor.postgres import unjudged_servers
 from stackdoctor.references import checked_connections
 
@@ -29,6 +29,44 @@ def notices(project: ComposeProject, *, unchecked: int) -> tuple[Notice, ...]:
 def format_checked(value: Checked) -> str:
     """For example ``3 services, 1 connection``."""
     return f"{_count(value.services, 'service')}, {_count(value.connections, 'connection')}"
+
+
+def has_gaps(report: ValidationReport) -> bool:
+    """Whether a live check that was asked for could not be done."""
+    live = report.live
+    return live is not None and (
+        live.status != "checked"
+        or not live.complete
+        or bool(live.probe_errors)
+        or any(notice.kind == "log_unreadable" for notice in report.notices)
+    )
+
+
+def format_live(report: ValidationReport) -> str | None:
+    """What the live checks did, in one or two sentences."""
+    summary = report.live
+    if summary is None:
+        return None
+    if summary.status == "unavailable":
+        return f"Live: the live checks could not run: {summary.reason}"
+    if summary.status == "not_running":
+        return (
+            "Live: no containers of this project exist, so no live checks ran. Start it with "
+            f'docker compose up -d. If it runs under another name than "{report.project}", set '
+            "COMPOSE_PROJECT_NAME (docker compose ls shows the names)."
+        )
+    parts = [
+        f"{_count(summary.containers, 'container')} inspected",
+        _count(summary.host_checks, "host port check"),
+    ]
+    if summary.logs:
+        parts.append(f"{_count(summary.logs, 'PostgreSQL log')} read")
+    if summary.probes or summary.probe_errors:
+        parts.append(_count(summary.probes, "probe"))
+    if summary.probe_errors:
+        parts.append(f"{summary.probe_errors} probe(s) could not run")
+    suffix = "" if summary.complete else " (stopped early: time budget or check limit reached)"
+    return f"Live: {', '.join(parts)}{suffix}."
 
 
 def _notices(project: ComposeProject, unchecked: int) -> Iterator[Notice]:

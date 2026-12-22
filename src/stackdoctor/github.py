@@ -31,7 +31,7 @@ from pathlib import Path
 
 from stackdoctor.evidence import format_ref
 from stackdoctor.models import Finding, Severity, UncheckedConnection, ValidationReport
-from stackdoctor.scope import format_checked
+from stackdoctor.scope import format_checked, format_live, has_gaps
 from stackdoctor.validation import count_connections, format_connection, result_line
 
 # Compose's own lookup order for the default file in a project directory.
@@ -95,6 +95,15 @@ def annotations(report: ValidationReport, file: str | None) -> list[str]:
         properties = [*location, f"title={escape_property(_title(finding))}"]
         message = _message(finding)[:MAX_MESSAGE]
         lines.append(f"::{command} {','.join(properties)}::{escape_data(message)}")
+    if has_gaps(report):
+        # Not a finding, so it never fails the run, but it must not look like a pass.
+        reasons = [str(format_live(report))]
+        reasons += [
+            n.message for n in report.notices if n.kind in ("probe_failed", "log_unreadable")
+        ]
+        properties = [*location, "title=StackDoctor"]
+        message = "\n".join(reasons)[:MAX_MESSAGE]
+        lines.append(f"::warning {','.join(properties)}::{escape_data(message)}")
     if report.unchecked:
         # One for all: there is no way to dismiss an item, so one each would
         # repeat on every run.
@@ -136,6 +145,9 @@ def summary(report: ValidationReport) -> str:
         lines += [f"Checked: {format_checked(report.checked)}.", ""]
         for notice in report.notices:
             lines += [f"Note: {_cell(notice.message)}", ""]
+    live = format_live(report)
+    if live is not None:
+        lines += [_cell(live), ""]
     result = result_line(report)
     lines += [result, ""] if result else _findings_table(report)
     if report.unchecked:

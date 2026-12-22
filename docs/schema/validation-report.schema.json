@@ -306,10 +306,23 @@
           "title": "Probes",
           "type": "integer"
         },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
         "status": {
           "enum": [
             "checked",
-            "not_running"
+            "not_running",
+            "unavailable"
           ],
           "title": "Status",
           "type": "string"
@@ -332,7 +345,11 @@
             "inactive_profiles",
             "unread_containers",
             "unset_variables",
-            "customized_postgres"
+            "customized_postgres",
+            "services_not_running",
+            "replicas",
+            "log_unreadable",
+            "probe_failed"
           ],
           "title": "Kind",
           "type": "string"

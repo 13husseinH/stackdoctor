@@ -327,6 +327,10 @@ class Notice(_Model):
         "unread_containers",
         "unset_variables",
         "customized_postgres",
+        "services_not_running",
+        "replicas",
+        "log_unreadable",
+        "probe_failed",
     ]
     message: str
     names: tuple[str, ...] = ()
@@ -336,7 +340,9 @@ class LiveSummary(_Model):
     """What `validate --live` checked."""
 
     # "not_running": the project has no containers, so no live check ran.
-    status: Literal["checked", "not_running"]
+    # "unavailable": Docker could not be asked; ``reason`` says why.
+    status: Literal["checked", "not_running", "unavailable"]
+    reason: str | None = None
     containers: int = 0
     host_checks: int = 0
     # PostgreSQL containers whose logs were read for known errors.

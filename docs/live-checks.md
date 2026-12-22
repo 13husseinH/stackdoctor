@@ -9,7 +9,9 @@ the project's containers, and it never reads a container's environment.
 
 `--probe` (only with `--live`) adds checks from **inside** the project's
 networks. It is the one option that creates something: short-lived, hardened
-probe containers that are removed when they finish (see [Probes](#probes)).
+probe containers that are removed when they finish. If the `busybox` image they
+use is missing, Docker downloads it from Docker Hub and keeps it (see
+[Probes](#probes)).
 
 ```bash
 stackdoctor validate --live                  # project in the current directory
@@ -57,7 +59,9 @@ before it is shown.
 **Containers.** Only containers labeled with the project's name are inspected,
 and one-off containers (`docker compose run`) are skipped. Containers of
 services that are not in the configuration (orphans) are ignored. When a
-service has several replicas, the first is used.
+service has several replicas, one is checked and a note says so. Another note
+names the services that are not running, except a finished job that another
+service waits for (`service_completed_successfully`).
 
 **Host checks.** For each running container, every TCP port it publishes is
 checked from the host: StackDoctor connects, waits up to one second without
@@ -112,13 +116,16 @@ name to the host's resolver, as it would for the service itself.)
 Limits: a service with `network_mode` (host, none, or another service's
 namespace) is not probed, and neither is `localhost` (a probe has its own).
 A probe can only join networks that exist, so the networks of a service that
-was never started may not exist yet; such probes count as `probe_errors`.
+was never started may not exist yet; such probes count as `probe_errors`, and a
+note gives the reason. A service on several networks needs Docker Engine 25 or
+later. UDP ports are not tested; only the name is looked up.
 
 ## Bounds
 
-- Each Docker command has the `--timeout` limit (default 30 seconds).
 - All live checks together have the `--live-timeout` budget (default 60
-  seconds). At most 50 host checks and 20 probe containers run, and 500 log
+  seconds). Each Docker command gets the time that is left, and at most
+  `--timeout` (default 30 seconds) or, for a probe, 60 seconds. Removing a probe
+  that did not finish may take 10 seconds more. At most 50 host checks and 20 probe containers run, and 500 log
   lines are read per PostgreSQL container. When a limit is reached, collection
   stops and the report says so (`live.complete: false`).
 - Each TCP connection has a 3 second timeout, plus 1 second of waiting.
@@ -128,7 +135,7 @@ was never started may not exist yet; such probes count as `probe_errors`.
 
 | Rule | Finds | Severity | Evidence |
 |---|---|---|---|
-| SD201 | A container exited with a non-zero code (or was OOM-killed), is restarting, or is dead. A container that exited with 0 is treated as a finished one-shot job. | error | `inspect:<service>` status, exit code, restart count |
+| SD201 | A container exited with a non-zero code (or was OOM-killed), is restarting, or is dead. Also, as a warning: a running service connects to one that has no container, is paused, was never started, or exited with 0. | error (warning) | `inspect:<service>` status, exit code, restart count |
 | SD202 | A running container's health check reports `unhealthy` | error | `inspect:<service>` health |
 | SD203 | A running container is not attached to a network its configuration lists, so it was probably created from an older configuration | error | the configured networks and the container's networks |
 | SD204 | A published port does not accept connections from the host, or closes them at once | warning | `host:<service>:<port>` result |
@@ -157,12 +164,15 @@ SD104 (`localhost`) and SD105 (healthcheck) have no live counterpart: a probe
 has its own localhost, and with SD105 the dependent container never starts.
 
 Live findings count toward `--fail-on` like configuration findings. The
-report's `live` field summarizes what was checked: `status` is `checked`, or
+report's `live` field summarizes what was checked: `status` is `checked`,
 `not_running` when the project has no containers (then no live check runs and
-the exit code depends only on the configuration findings).
+the exit code depends only on the configuration findings), or `unavailable`
+with a `reason` when Docker did not answer. If something could not be checked,
+the result reads "No problems found in what could be checked.", and the GitHub
+Action shows a warning that does not fail the job.
 
 ## Exit codes
 
 `validate --live` uses the same exit codes as `validate`, plus **4** when the
 live checks cannot run at all, for example because the Docker daemon is not
-running or not reachable.
+running or not reachable. The configuration report is still printed.
