@@ -33,6 +33,7 @@ from stackdoctor.models import (
     UncheckedConnection,
     UncheckedReason,
 )
+from stackdoctor.postgres import container_ports
 from stackdoctor.redaction import REDACTED, redact_environment, redact_text
 
 # URL types that always mean a network connection. Only the part before a `+`
@@ -95,6 +96,16 @@ STORAGE_SCHEMES = frozenset({"s3", "s3a", "gs", "az", "abfs", "abfss", "file"})
 # An address that redaction hid as a whole, not only its login.
 _HIDDEN_URL = re.compile(r"://\[REDACTED\](?!@)")
 _URL_SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9.\-]*)(?:\+[A-Za-z0-9+.\-]*)?://")
+
+# Names with fewer letters are easily similar by accident (`mail` and `main`).
+SHORT_NAME = 5
+# The usual image for a URL type, where it has another name.
+_IMAGE_OF_SCHEME = {
+    "amqp": "rabbitmq",
+    "mongodb": "mongo",
+    "postgresql": "postgres",
+    "rediss": "redis",
+}
 
 Outcome = Literal["problem", "unchecked", "fine"]
 
@@ -199,7 +210,59 @@ def close_name(project: ComposeProject, host: str) -> str | None:
             names.update(aliases)
     for inactive in project.inactive_services:
         names.update((inactive.name, *inactive.names))
-    return next(iter(difflib.get_close_matches(host, sorted(names), n=1, cutoff=0.6)), None)
+    scores = {name: _similarity(host.lower(), name.lower()) for name in sorted(names)}
+    best = max(scores, key=lambda name: scores[name], default=None)
+    return best if best is not None and scores[best] > 0 else None
+
+
+def _similarity(host: str, name: str) -> float:
+    """How similar two names are, from 0 (or too different) to 1."""
+    matcher = difflib.SequenceMatcher(None, name, host)
+    if sorted(host) == sorted(name):
+        return 1.0  # the same letters in another order
+    if min(len(host), len(name)) < SHORT_NAME:
+        return matcher.ratio() if matcher.ratio() >= 0.8 else 0
+    # A shared prefix, often the project's name, says nothing about the rest.
+    start = 0
+    for index, (a, b) in enumerate(zip(host, name, strict=False)):
+        if a != b:
+            break
+        if a in "-_":
+            start = index + 1
+    rest = difflib.SequenceMatcher(None, name[start:], host[start:]).ratio()
+    return matcher.ratio() if min(matcher.ratio(), rest) >= 0.6 else 0
+
+
+def similar_name_hint(project: ComposeProject, host: str) -> str | None:
+    """A question about a name that ``host`` may be a typo of, if there is one."""
+    close = close_name(project, host)
+    if close is None:
+        return None
+    inactive = next((s for s in project.inactive_services if close in (s.name, *s.names)), None)
+    if inactive is None:
+        return f'Did you mean "{close}"?'
+    names = " or ".join(f'"{profile}"' for profile in inactive.profiles)
+    return f'Did you mean "{close}"? It only runs with the profile {names}, which is not active.'
+
+
+def likely_service(project: ComposeProject, ref: HostReference) -> str | None:
+    """The only other service with the port or, failing that, the kind of the reference."""
+    others = [service for service in project.services if service.name != ref.source]
+    matches = [service.name for service in others if ref.port in container_ports(service)]
+    if not matches:
+        scheme = _scheme(ref)
+        kinds = {ref.host, _IMAGE_OF_SCHEME.get(scheme, scheme)} - {""}
+        matches = [service.name for service in others if _image_name(service) in kinds]
+    return matches[0] if len(matches) == 1 else None
+
+
+def address(host: str, port: int | None) -> str:
+    return f"{host}:{port}" if port else host
+
+
+def _image_name(service: Service) -> str:
+    """`redis` for `registry.example.com/library/redis:8@sha256:...`."""
+    return re.split("[:@]", (service.image or "").rpartition("/")[2])[0]
 
 
 def inactive_match(project: ComposeProject, host: str) -> InactiveService | None:
@@ -355,12 +418,18 @@ def _explain(
             "If the host comes from a variable, check that the variable is set.",
             (),
         )
+    meant = likely_service(project, ref) if ref.category == "loopback" else None
     if reason == "browser_or_container":
         return (
             f"{ref.variable} points at {ref.host}. That is right if a browser on your machine "
             f"uses it, or if {ref.source} means itself. It is wrong if {ref.source} should "
             "reach another container.",
-            "Keep it in the first two cases. Otherwise, use the target service's name.",
+            "Keep it in the first two cases. "
+            + (
+                f"If you meant {meant}, use {address(meant, ref.port)}."
+                if meant
+                else "Otherwise, use the target service's name."
+            ),
             (),
         )
 
@@ -381,8 +450,7 @@ def _explain(
             ("inactive_services", inactive.name, "profiles"),
         )
 
-    close = close_name(project, ref.host)
-    hint = f'Did you mean "{close}"?' if close else None
+    hint = similar_name_hint(project, ref.host)
     if reason == "external_network":
         network = external_network(project, ref.source) or ""
         return (
@@ -407,7 +475,11 @@ def _explain(
             (),
         )
     if ref.category == "loopback":
-        hint = f"If this is a connection, use the target service's name instead of {ref.host}."
+        hint = (
+            f"If this is a connection to {meant}, use {address(meant, ref.port)}."
+            if meant
+            else f"If this is a connection, use the target service's name instead of {ref.host}."
+        )
     return (
         f"{ref.variable} may not be a connection: "
         + (

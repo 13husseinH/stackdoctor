@@ -307,6 +307,139 @@ def test_sd104_hints(value: str, others: dict[str, Any], hint: str) -> None:
     assert finding.hint == hint
 
 
+# --- Hints -----------------------------------------------------------------------------------
+
+
+def only_hint(services: dict[str, Any]) -> str | None:
+    (finding,) = validate_project(project(services)).findings
+    return finding.hint
+
+
+NAS = (
+    'If "{0}" is a device outside this project, add it to extra_hosts on api, for example '
+    '"{0}:192.168.1.20".'
+)
+
+
+@pytest.mark.parametrize(
+    ("url", "others", "hint"),
+    [
+        # Which service was meant: by its port, its image or the type of the URL.
+        (
+            "http://db:3306",
+            {"database": {"expose": ["3306"]}},
+            "If you meant database, use database:3306.",
+        ),
+        (
+            "tcp://postgres:5432",
+            {"db": {"image": "a/postgres:17"}},
+            "If you meant db, use db:5432.",
+        ),
+        ("redis://kv:6379", {"cache": {"image": "redis:8"}}, "If you meant cache, use cache:6379."),
+        ("http://db:80", {"b": {}, "a": {}}, "The other services here are a and b."),
+        (
+            "http://db:80",
+            {name: {} for name in "abcdefgh"},
+            "The other services here are a, b, c, d, e and 3 more.",
+        ),
+    ],
+)
+def test_an_unknown_host_names_the_services_first(
+    url: str, others: dict[str, Any], hint: str
+) -> None:
+    host = url.split("/")[2].split(":")[0]
+
+    result = only_hint({"api": {"environment": {"A_URL": url}}, **others})
+
+    assert result == f"{hint} {NAS.format(host)}"
+
+
+@pytest.mark.parametrize(
+    ("host", "service", "close"),
+    [
+        ("postgress", "POSTGRES", True),
+        ("bd", "db", True),
+        ("mail", "main", False),
+        ("supabase-mail", "supabase-meta", False),
+        ("supabase-dbb", "supabase-db", True),
+        ("nas", "nats", True),
+    ],
+)
+def test_only_similar_names_are_suggested(host: str, service: str, close: bool) -> None:
+    api = {"environment": {"A_URL": f"http://{host}:8080"}}
+
+    hint = only_hint({"api": api, service: {}}) or ""
+
+    assert hint.startswith(f'Did you mean "{service}"?') is close
+    # A short name is easily similar by accident.
+    assert ("extra_hosts" in hint) is (not close or len(host) < 5)
+
+
+@pytest.mark.parametrize(
+    ("api", "cache", "hint"),
+    [
+        (
+            {"network_mode": "host"},
+            {"ports": [{"target": 1, "published": "2"}, {"target": 6379, "published": "6380"}]},
+            "Use 127.0.0.1:6380, where cache is published on the host.",
+        ),
+        (
+            {"network_mode": "host"},
+            {"ports": [{"target": 6379, "published": "6380", "host_ip": "10.0.0.5"}]},
+            "Use 10.0.0.5:6380, where cache is published on the host.",
+        ),
+        (
+            {"network_mode": "host"},
+            {},
+            "Publish port 6379 of cache on the host, and use 127.0.0.1 with the published port.",
+        ),
+        ({"network_mode": "host"}, {"network_mode": "host"}, "Use 127.0.0.1:6379."),
+        (
+            {},
+            {"network_mode": "host"},
+            'Use host.docker.internal instead of "cache", and add '
+            '"host.docker.internal:host-gateway" to extra_hosts on api.',
+        ),
+        (
+            {"network_mode": "none"},
+            {},
+            "Remove network_mode: none from api.",
+        ),
+        (
+            {},
+            {"network_mode": "none"},
+            "Remove network_mode: none from cache.",
+        ),
+        (
+            {"network_mode": "service:vpn"},
+            {"networks": {"back": None}},
+            "Attach vpn and cache to a shared network.",
+        ),
+    ],
+)
+def test_sd102_hints_fit_the_network_mode(
+    api: dict[str, Any], cache: dict[str, Any], hint: str
+) -> None:
+    default = {"networks": {"default": None}}
+    services = {
+        "api": {"environment": {"A_URL": "redis://cache:6379"}, **(api or default)},
+        "cache": cache if "network_mode" in cache or "networks" in cache else {**cache, **default},
+        "vpn": default,
+    }
+
+    (finding,) = run(rules.no_shared_network, project(services))
+
+    assert finding.hint == hint
+
+
+def test_localhost_names_the_service_of_that_type() -> None:
+    api = {"environment": {"REDIS_URL": "redis://localhost:6379"}}
+
+    hint = only_hint({"api": api, "kv": {"image": "redis:8-alpine"}, "web": {}})
+
+    assert hint == "If you meant kv, use kv:6379."
+
+
 # --- SD105 healthy without healthcheck ------------------------------------------------------
 
 

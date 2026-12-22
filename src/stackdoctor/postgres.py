@@ -29,7 +29,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-from stackdoctor.dependencies import PASSWORD_SUFFIXES, USER_SUFFIXES, find_host_references
+from stackdoctor.dependencies import (
+    PASSWORD_SUFFIXES,
+    USER_SUFFIXES,
+    declared_ports,
+    find_host_references,
+)
 from stackdoctor.evidence import make_evidence
 from stackdoctor.models import (
     ComposeProject,
@@ -42,6 +47,7 @@ from stackdoctor.models import (
 
 POSTGRES_IMAGE = re.compile(r"(^|/)postgres([:@]|$)")
 DEFAULT_USER = "postgres"
+POSTGRES_DEFAULT_PORT = 5432
 
 # The official image, also through a mirror of Docker Hub. Images that only have
 # the same name may create other users and databases.
@@ -56,6 +62,17 @@ _DATABASE_SUFFIXES = ("NAME", "DB", "DATABASE", "DBNAME")
 def is_postgres(service: Service) -> bool:
     """Whether the service runs a PostgreSQL image (by name)."""
     return bool(service.image and POSTGRES_IMAGE.search(service.image))
+
+
+def container_ports(service: Service) -> set[int]:
+    """The ports the service probably listens on."""
+    ports = declared_ports(service)
+    if is_postgres(service):
+        ports.add(service.command_port or POSTGRES_DEFAULT_PORT)
+        pgport = service.environment.get("PGPORT")
+        if pgport and pgport.isdigit():
+            ports.add(int(pgport))
+    return ports
 
 
 def customization(service: Service) -> tuple[str, str] | None:
