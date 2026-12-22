@@ -190,7 +190,10 @@ It runs the same type checker.
   large files, merge-conflict markers, private keys),
 - Ruff lint and format,
 - [Gitleaks](https://github.com/gitleaks/gitleaks) secret detection on staged
-  changes.
+  changes,
+- a check that the commit message credits no AI tool
+  (`scripts/check_commit_message.py`). If you installed the hooks before this
+  check existed, run `uv run pre-commit install` again.
 
 If a hook modifies files, review the changes, stage them, and commit again.
 Keep the `ruff-pre-commit` revision aligned with the `ruff` version in
@@ -214,6 +217,8 @@ StackDoctor follows [GitHub Flow](https://docs.github.com/en/get-started/using-g
 - Open a pull request into `main`. PRs are squash-merged and the branch is
   deleted afterwards.
 - Do not force-push shared branches or rewrite `main` history.
+- Do not credit AI tools in commits, pull requests or docs. The project's
+  other rules are in [AGENTS.md](AGENTS.md).
 
 ### Commit messages
 

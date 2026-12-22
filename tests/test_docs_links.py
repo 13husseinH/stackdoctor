@@ -16,6 +16,7 @@ README = ROOT / "README.md"
 RELATIVE_DOCS = sorted(
     [
         *(ROOT / "docs").rglob("*.md"),
+        ROOT / "AGENTS.md",
         ROOT / "CONTRIBUTING.md",
         ROOT / "SECURITY.md",
         ROOT / "CHANGELOG.md",
