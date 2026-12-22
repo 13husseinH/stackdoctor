@@ -90,7 +90,12 @@ from stackdoctor.agent.providers.base import (
 )
 from stackdoctor.evidence import config_item
 from stackdoctor.models import ComposeProject, EvidenceItem, EvidenceRef, ValidationReport
-from stackdoctor.redaction import redact_json, redact_text, sensitive_environment_values
+from stackdoctor.redaction import (
+    distinctive_secrets,
+    redact_json,
+    redact_text,
+    sensitive_environment_values,
+)
 
 DISCOVER_TOOL = "discover_compose_project"
 VALIDATE_TOOL = "validate_compose_project"
@@ -630,7 +635,7 @@ class _Run:
             payload: JsonValue = {"error": text or "the tool failed"}
         else:
             payload = cast(JsonValue, result.structured_content)
-            self._collect(result.structured_content)
+            self._collect(redact_json(result.structured_content, distinctive_secrets(self.secrets)))
         return {"untrusted_tool_output": self._redact_json(payload)}
 
     def _collect(self, data: dict[str, Any]) -> None:

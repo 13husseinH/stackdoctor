@@ -640,6 +640,18 @@ def test_model_text_is_redacted() -> None:
     assert secret not in diagnosis.model_dump_json()
 
 
+def test_a_known_secret_is_hidden_in_cited_evidence() -> None:
+    # Any value of the fixture project will do: here, an image name.
+    path = ["services", "postgres", "image"]
+    answer = submission(findings=[[cite("config", path)]])
+    provider = ScriptedProvider([tools(call(VALIDATE_TOOL)), submit(answer)])
+
+    diagnosis = run(provider, known_secrets=["postgres:17-alpine"])
+
+    assert "postgres:17-alpine" not in diagnosis.model_dump_json()
+    assert [f.evidence[0].excerpt for f in diagnosis.findings] == ["[REDACTED]"]
+
+
 # --- Starting the server --------------------------------------------------------
 
 

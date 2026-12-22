@@ -20,7 +20,7 @@ Design choices:
 import os
 import re
 import string
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import Any, NamedTuple
 
 REDACTED = "[REDACTED]"
@@ -50,6 +50,13 @@ _SENSITIVE_SUBSTRINGS = (
 # `STRIPE_KEY`) or as the end of the key (`DBPASS`, `SIGNINGKEY`).
 _SENSITIVE_SEGMENTS = ("pass", "key")
 
+# Words for values that are secret as a whole, but where a URL is an ordinary
+# address (`WEBHOOK_URL=http://n8n:5678/`): its host and port are kept.
+_SENSITIVE_UNLESS_URL_SUBSTRINGS = ("cookie", "jwt", "webhook", "bearer")
+_SENSITIVE_UNLESS_URL_SEGMENTS = frozenset(
+    {"cred", "creds", "keys", "otp", "pat", "pin", "pw", "salt", "sas", "seed"}
+)
+
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _SEGMENT_SEPARATORS = re.compile(r"[^a-z0-9]+")
 
@@ -58,7 +65,8 @@ _SEGMENT_SEPARATORS = re.compile(r"[^a-z0-9]+")
 _SCHEME_CHARACTERS = frozenset(string.ascii_letters + string.digits + "+.-_")
 # Where the part with the login and host ends in a well-formed URL.
 _AUTHORITY_END = re.compile(r"[\s/?#]")
-_WHITESPACE = re.compile(r"\s")
+_WHITESPACE = re.compile(r"\s+")
+_SCHEME = re.compile(r"[A-Za-z0-9+.\-_:]+://")
 # One or more `host` or `host:port`, separated by commas.
 _HOSTS = re.compile(
     r"(?:[\w.\-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?"
@@ -88,18 +96,56 @@ _WORD_BREAK = re.compile(r"[\s\"']")
 _KEY_SEPARATOR = re.compile(
     r"""(?<![A-Za-z0-9_.])
         (?P<key>[A-Za-z_][A-Za-z0-9_.\-]*+)
-        (?P<sep>["']?\s*+[=:]\s*)?""",
+        (?P<sep>(?:\\{0,3}["'])?\s*+[=:]\s*(?:[bu](?=["']))?)?""",
     re.VERBOSE,
 )
-# A quoted string (with escaped quotes), or a run of characters up to a quote or
-# whitespace. A quote that is never closed takes the rest of the line. `,`, `;`
-# and `&` end the value only before whitespace, the end or another `key=`:
-# elsewhere they can be part of the secret.
+# A quoted string (with escaped quotes, also as the shell writes them: `'\\''`), a
+# string in quotes that are themselves escaped, text in braces, or a run of
+# characters up to whitespace. A quote that is never closed takes the rest of the
+# line. `,`, `;` and `&` end a run only before whitespace, the end or another
+# `key=`, and a quote only where it can close a string: elsewhere they can be part
+# of the secret.
 _VALUE = re.compile(
-    r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|"[^"]*"|'[^']*'|["'][^\n]*
-        |(?:[^\s,;&"']|[,;&]++(?![\s"']|$|[A-Za-z_][A-Za-z0-9_.\-]*\s*[=:]))+""",
+    r"""\[REDACTED\](?=[}\])])|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'(?:\\''[^']*')*|"[^"]*"|'[^']*'|["'][^\n]*
+        |\\+["'](?:[^"'\\]|\\(?!["'\\]))*+|\{[^{}\n]*\}
+        |(?:[^\s,;&"'\\]|\\[ ]?|["'](?=[^\s"',;:&\])}<>])
+            |[,;&]++(?![\s"']|$|[A-Za-z_][A-Za-z0-9_.\-]*\s*[=:]))+""",
     re.VERBOSE | re.DOTALL,
 )
+_OPENING_QUOTE = re.compile(r"""\\*["']""")
+# Between `--password` and its value: a space, or the next item of a JSON list.
+_OPTION_GAP = re.compile(r"""[ \t]+(?=[^\s\-])|["']\s*,\s*(?=["'][^\-])""")
+# `Authorization: Bearer TOKEN`: the secret is the second word.
+_AUTH_SCHEMES = frozenset({"basic", "bearer", "digest", "token"})
+_AUTH_HEADER = re.compile(r"\b(?:bearer|basic)[ \t]+(?P<value>[\w.~+/=\-]{8,})", re.IGNORECASE)
+
+# Secrets recognizable by their form, whatever the name of the variable is.
+_TOKEN = re.compile(
+    r"""(?<![A-Za-z0-9])(?:
+        gh[pousr]_[A-Za-z0-9]{20,} | github_pat_\w{20,} | glpat-[\w\-]{16,}   # GitHub, GitLab
+        | (?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,} | whsec_[\w+/=]{16,}       # Stripe
+        | sk-(?=[\w\-]{0,60}\d)[\w\-]{20,} | gsk_\w{20,} | hf_[A-Za-z0-9]{20,}  # AI providers
+        | A(?:KI|SI)A[A-Z0-9]{16}(?![A-Za-z0-9]) | AIza[\w\-]{35}            # AWS, Google
+        | xox[a-z]-[\w\-]{10,} | xapp-[\w\-]{10,}                           # Slack
+        | npm_[A-Za-z0-9]{30,} | pypi-[\w\-]{20,} | dckr_pat_[\w\-]{20,}    # Package registries
+        | SG\.[\w\-]{16,64}\.[\w\-]{16,} | tskey-[\w\-]{16,} | hvs\.[\w\-]{20,}
+      )
+      | (?<![\w\-])eyJ[\w\-]{10,}+(?:\.[\w\-]*+){1,4}                      # JSON Web Token
+    """,
+    re.VERBOSE,
+)
+# The part of a URL that alone gives access. What is before it is kept.
+_URL_SECRET = re.compile(
+    r"""(?:hooks\.slack(?:-gov)?\.com/(?:services|workflows|triggers)/
+          |discord(?:app)?\.com/api/(?:v\d{1,3}/)?webhooks/
+          |\.webhook\.office\.com/
+          |api\.telegram\.org/(?:file/)?bot
+          |[?&](?:sig|signature)=)
+        (?P<value>[^\s"'<>,;&?]+)""",
+    re.VERBOSE | re.IGNORECASE,
+)
+_PRIVATE_KEY_START = re.compile(r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----")
+_PRIVATE_KEY_END = re.compile(r"-----END [A-Z0-9 ]{0,40}-----")
 
 # Shell variables that `is_sensitive_key` matches (`PWD`, `AUTH`) but that hold
 # paths. Hiding the current directory everywhere makes errors unreadable.
@@ -108,16 +154,35 @@ _PATH_VARIABLES = frozenset({"PWD", "OLDPWD", "SSH_AUTH_SOCK", "XAUTHORITY"})
 # Known secret values shorter than this are not replaced literally: they would
 # match innocent text too often.
 _MIN_KNOWN_VALUE_LENGTH = 4
+# In results, where a hidden host or user name means a missed problem, only
+# values are replaced that cannot be ordinary words or addresses.
+_MIN_DISTINCTIVE_LENGTH = 8
+_ORDINARY_VALUE = re.compile(r"[a-z]{1,12}|\d+|[A-Za-z][A-Za-z0-9+.\-]*://.*", re.DOTALL)
 
 
 def is_sensitive_key(key: str) -> bool:
-    """Return whether a variable or field name probably holds a secret."""
-    # Segments are computed before separators are stripped, so `STRIPE_KEY`
-    # yields the segment `key` while `KEYBOARD_LAYOUT` does not.
-    segments = [s for s in _SEGMENT_SEPARATORS.split(_CAMEL_BOUNDARY.sub("_", key).lower()) if s]
+    """Whether a variable or field with this name can hold a secret."""
+    return _is_always_sensitive(key) or _is_sensitive_unless_url(key)
+
+
+def _segments(key: str) -> list[str]:
+    """The words of a key, without a number at the end: `apiKey2` is `api`, `key`."""
+    spaced = _CAMEL_BOUNDARY.sub("_", key).lower()
+    words = (word.rstrip(string.digits) for word in _SEGMENT_SEPARATORS.split(spaced))
+    return [word for word in words if word]
+
+
+def _is_sensitive_unless_url(key: str) -> bool:
+    segments = _segments(key)
     compact = "".join(segments)
-    if not compact:
-        return False
+    return any(word in compact for word in _SENSITIVE_UNLESS_URL_SUBSTRINGS) or any(
+        word in _SENSITIVE_UNLESS_URL_SEGMENTS for word in segments
+    )
+
+
+def _is_always_sensitive(key: str) -> bool:
+    segments = _segments(key)
+    compact = "".join(segments)
     if any(word in compact for word in _SENSITIVE_SUBSTRINGS):
         return True
     return any(word in segments or compact.endswith(word) for word in _SENSITIVE_SEGMENTS)
@@ -257,6 +322,11 @@ def _end(pattern: re.Pattern[str], text: str, start: int, limit: int) -> int:
     return match.start() if match else limit
 
 
+def _end_of(pattern: re.Pattern[str], text: str, start: int) -> int:
+    match = pattern.search(text, start)
+    return match.end() if match else len(text)
+
+
 def _url_secrets(text: str, urls: Iterable[_Url]) -> Iterator[_Span]:
     for url in urls:
         if url.unclear:
@@ -269,10 +339,11 @@ def _url_secrets(text: str, urls: Iterable[_Url]) -> Iterator[_Span]:
 
 
 def _other_logins(text: str) -> Iterator[_Span]:
+    previous = 0
     for address in _GO_ADDRESS.finditer(text):
         start = address.start()
         while (
-            start
+            start > previous
             and not _WORD_BREAK.match(text[start - 1])
             and address.start() - start < _MAX_LOGIN_LENGTH
         ):
@@ -280,6 +351,7 @@ def _other_logins(text: str) -> Iterator[_Span]:
         colon = text.find(":", start, address.start())
         if colon != -1 and not text.startswith("://", colon):
             yield colon + 1, address.start()
+        previous = address.end()
     word_end = 0
     for login in _ORACLE_LOGIN.finditer(text):
         if login.start() < word_end:
@@ -289,6 +361,22 @@ def _other_logins(text: str) -> Iterator[_Span]:
         slash = text.find("/", login.end(), max(at, login.end()))
         if slash != -1:
             yield slash + 1, at
+
+
+def _recognizable(text: str) -> Iterator[_Span]:
+    """Secrets with a known form, such as `ghp_...` or a private key."""
+    for token in _TOKEN.finditer(text):
+        yield token.span()
+    for part in _URL_SECRET.finditer(text):
+        yield part.span("value")
+    for header in _AUTH_HEADER.finditer(text):
+        # Not "Basic authentication failed".
+        if not (header["value"].isalpha() and header["value"][1:].islower()):
+            yield header.span("value")
+    position = 0
+    while begin := _PRIVATE_KEY_START.search(text, position):
+        position = _end_of(_PRIVATE_KEY_END, text, begin.end())
+        yield begin.start(), position
 
 
 def _key_values(text: str, urls: Iterable[_Url]) -> Iterator[_Span]:
@@ -303,14 +391,31 @@ def _key_values(text: str, urls: Iterable[_Url]) -> Iterator[_Span]:
         if url is not None and url.start <= match.start():
             position = url.end
             continue
-        if match["sep"] is None or not is_sensitive_key(match["key"]):
+        if not is_sensitive_key(match["key"]):
             continue
+        if match["sep"] is None:
+            is_option = text.startswith("--", max(match.start() - 2, 0))
+            gap = _OPTION_GAP.match(text, position) if is_option else None
+            if gap is None:
+                continue
+            position = gap.end()
         value = _VALUE.match(text, position)
         if value is None:
             continue
-        opened = value[0][0] in "\"'"
-        closed = opened and len(value[0]) > 1 and value[0][-1] == value[0][0]
-        yield value.start() + opened, value.end() - closed
+        quote = _OPENING_QUOTE.match(value[0])
+        start, end = value.span()
+        if quote:
+            start += quote.end()
+            if start < end and len(quote[0]) == 1 and value[0][-1] == quote[0]:
+                end -= 1
+        elif value[0].lower() in _AUTH_SCHEMES:
+            space = _WHITESPACE.match(text, end)
+            credentials = _VALUE.match(text, space.end()) if space else None
+            end = credentials.end() if credentials else end
+            position = end
+            yield start, end
+            continue
+        yield start, end
         position = value.end()
 
 
@@ -360,6 +465,7 @@ def redact_text(text: str, known_values: Iterable[str] = (), *, one_value: bool 
         [
             *_url_secrets(text, urls),
             *_other_logins(text),
+            *_recognizable(text),
             *_key_values(text, urls),
             *_occurrences(text, known_values),
         ],
@@ -400,6 +506,35 @@ def sensitive_environment_values(environ: Mapping[str, str] | None = None) -> li
     ]
 
 
+def distinctive_secrets(values: Iterable[str], names: Collection[str] = ()) -> list[str]:
+    """Those of ``values`` that can be hidden in results without hiding other things.
+
+    A password such as `postgres` is often also a user, a database or a host, so
+    words, numbers, URLs and ``names`` (of services) are left out.
+    """
+    return [
+        value
+        for value in values
+        if len(value) >= _MIN_DISTINCTIVE_LENGTH
+        and value not in names
+        and not _ORDINARY_VALUE.fullmatch(value)
+    ]
+
+
+def _address_only(value: str) -> str | None:
+    """A URL without the secrets that can be in it, or None for anything else."""
+    urls = _urls(value, one_value=True)
+    if len(urls) != 1 or urls[0].unclear or not _SCHEME.fullmatch(value, 0, urls[0].start):
+        return None
+    url = urls[0]
+    host_start = url.start if url.login_end is None else url.login_end + 1
+    if not _HOSTS.fullmatch(value, host_start, url.end):
+        return None
+    address = redact_url_credentials(value[: url.end], one_value=True)
+    rest = value[url.end :]
+    return address + (rest if len(rest) < 2 else rest[0] + REDACTED)
+
+
 def redact_environment(environment: Mapping[str, str | None]) -> dict[str, str | None]:
     """Redact a service's environment variables.
 
@@ -415,7 +550,8 @@ def redact_environment(environment: Mapping[str, str | None]) -> dict[str, str |
         if value is None or value == "":
             redacted[key] = value
         elif is_sensitive_key(key):
-            redacted[key] = REDACTED
+            address = None if _is_always_sensitive(key) else _address_only(value)
+            redacted[key] = address or REDACTED
         else:
             redacted[key] = redact_text(value, one_value=True)
     return redacted

@@ -135,7 +135,7 @@ def summary(report: ValidationReport) -> str:
     if report.unchecked:
         lines += _unchecked_table(report)
     if report.findings or report.unchecked:
-        lines += ["The evidence is the redacted configuration; secret values never appear.", ""]
+        lines += ["The evidence is from the configuration, with secrets redacted.", ""]
     return "\n".join(lines).rstrip("\n") + "\n"
 
 

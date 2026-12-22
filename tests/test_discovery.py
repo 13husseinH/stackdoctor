@@ -19,6 +19,7 @@ from stackdoctor.discovery import (
     RunResult,
     discover,
     parse_compose_config,
+    safe_stderr,
     subprocess_runner,
 )
 from stackdoctor.models import (
@@ -701,3 +702,89 @@ def test_a_typo_still_fails_when_profiles_are_readable(tmp_path: Path) -> None:
 
     assert project.profile_lookup == "read"
     assert [f.rule_id for f in validate_project(project).findings] == ["SD101"]
+
+
+# --- Values that Compose quotes in errors ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("stderr", "kept"),
+    [
+        ('failed to read /p/.env: line 4: unterminated quoted value "{} b\nC=2', "line 4"),
+        ("failed to read /p/.env: line 4: unterminated quoted value '{}", "line 4"),
+        (
+            'failed to read /p/.env: line 1: unexpected character "%" in variable name "A B%{}=1"',
+            'unexpected character "%"',
+        ),
+        ('failed to read /p/.env: Invalid template: "{}${{ss"', "/p/.env"),
+        (
+            "invalid interpolation format for services.a.environment.DB_PASSWORD.\n"
+            "You may need to escape any $ with another $.\n{}pa${{ss",
+            "services.a.environment.DB_PASSWORD.\nYou may need to escape any $ with another $.",
+        ),
+        ("yaml: line 3: cannot unmarshal !!str `{}...` into map", "into map"),
+    ],
+)
+def test_values_that_compose_quotes_are_hidden(stderr: str, kept: str) -> None:
+    text = safe_stderr(stderr.format("SDFAKEquoted"))
+
+    assert "SDFAKEquoted" not in text
+    assert "C=2" not in text
+    assert kept in text
+
+
+def test_a_missing_required_variable_is_still_explained() -> None:
+    message = (
+        "error while interpolating services.a.environment.A: "
+        "required variable NEEDED is missing a value: set NEEDED first"
+    )
+
+    assert safe_stderr(message) == message
+
+
+# --- Secrets of the caller that the project interpolates -------------------------------
+
+CALLER_SECRET = "SDFAKEcaller0123456789"
+
+
+def caller_config() -> dict[str, Any]:
+    config = minimal_config(
+        image=f"registry/{CALLER_SECRET}",
+        container_name=CALLER_SECRET,
+        environment={
+            "FOO": f"redis://{CALLER_SECRET}:6379",
+            f"X_{CALLER_SECRET}": "1",
+            "DB_PASSWORD": CALLER_SECRET,
+            "DB_HOST": "postgres",
+        },
+    )
+    config["services"]["postgres"] = {"image": "postgres:17"}
+    return config
+
+
+def test_secrets_of_the_caller_are_hidden_everywhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MY_API_TOKEN", CALLER_SECRET)
+    monkeypatch.setenv("POSTGRES_PASSWORD", "postgres")
+    runner = FakeRunner(RunResult(0, json.dumps(caller_config()), ""))
+
+    project = discover(tmp_path, runner=runner)
+    report = validate_project(project)
+
+    assert CALLER_SECRET not in project.model_dump_json()
+    assert CALLER_SECRET not in report.model_dump_json()
+    # A common word is not hidden: it is a host here.
+    environment = next(s for s in project.services if s.name != "postgres").environment
+    assert environment["DB_HOST"] == "postgres"
+    assert environment["DB_PASSWORD"] == REDACTED
+
+
+def test_labels_still_compare_a_secret_of_the_caller() -> None:
+    config = minimal_config(environment={"DB_PASSWORD": CALLER_SECRET})
+    config["services"]["db"] = {"environment": {"POSTGRES_PASSWORD": CALLER_SECRET}}
+
+    project = parse_compose_config(config, known_secrets=[CALLER_SECRET])
+
+    labels = [label for s in project.services for label in s.secret_labels.values()]
+    assert labels == ["secret-1", "secret-1"]

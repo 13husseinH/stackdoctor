@@ -33,6 +33,15 @@ secrets, with equality labels instead of values.
 
 ## Secrets that redaction cannot recognize
 
+- A secret in a variable with an ordinary name and without a known form, such as
+  `GREETING=hunter2`, or a password in a command (`psql -pSECRET`,
+  `curl -u user:SECRET`, `redis-cli -a SECRET`).
+- The part of an inline password after a separator that looks like the next
+  setting: in `password=A;B=x`, `B=x` can be either.
+- A multi-line value under a key in embedded YAML, or a value in embedded XML.
+- A weak secret from the caller's environment (a short lowercase word, a number)
+  that the project inserts into an ordinary variable. Hiding `postgres`
+  everywhere would also hide hosts and users.
 - A token in a URL with a raw `/` and a dot before it
   (`https://to.ken/part@host`): it looks like a host and a path.
 - `user:password@host` without a scheme: it looks like an image digest

@@ -28,9 +28,18 @@ judge. It now says that it couldn't check it, why, and what to do.
   logins such as `user:password@tcp(db:3306)`, Oracle JDBC logins, and
   passwords with a line break or `://` in them are now redacted.
 - Redacting a long crafted value no longer takes minutes.
-- Secrets in inline options such as `--password=...` are now redacted in full
-  when they contain `,`, `;`, `&` or an escaped quote. Before, the part after it
-  was shown.
+- Secrets in inline options such as `--password=...` are now also redacted after
+  a `,`, `;`, `&`, quote or escaped space in them, in `--password VALUE`, and in
+  escaped JSON. Some unusual shapes [remain](docs/known-issues.md).
+- More secrets are recognized: the token after `Bearer` or `Basic`, tokens with a
+  known form (GitHub, AWS, Slack and others), JSON Web Tokens, private keys,
+  webhook URLs, and variables named like `COOKIE`, `JWT`, `SALT`, `WEBHOOK`,
+  `CREDS`, `KEYS`, `PW`, `PAT`, `PIN`, `OTP`, `SAS` or `SEED`.
+- Compose errors no longer show the value they are about, for example from a
+  `.env` file with a missing quote.
+- A project can no longer show secrets from the caller's environment by
+  inserting them into an ordinary setting (`FOO: ${MY_API_TOKEN}`). This matters
+  most for `stackdoctor mcp`.
 
 ### Added
 
