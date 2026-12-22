@@ -1,0 +1,27 @@
+{
+  "name": "stackdoctor-working-extra-hosts",
+  "networks": {
+    "default": {
+      "name": "stackdoctor-working-extra-hosts_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "api": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "DATABASE_URL": "postgres://app:SD_FAKE_SENTINEL_WORKING_0001@legacydb:5432/app",
+        "MEDIA_URL": "http://nas:8080"
+      },
+      "extra_hosts": [
+        "legacydb=192.168.1.10",
+        "nas=192.168.1.20"
+      ],
+      "image": "example/api:1.0",
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}

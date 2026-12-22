@@ -1,0 +1,24 @@
+{
+  "name": "stackdoctor-working-external-network",
+  "networks": {
+    "shared": {
+      "name": "shared",
+      "ipam": {},
+      "external": true
+    }
+  },
+  "services": {
+    "api": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "API_TOKEN": "SD_FAKE_SENTINEL_WORKING_0004",
+        "REDIS_URL": "redis://redis:6379"
+      },
+      "image": "example/api:1.0",
+      "networks": {
+        "shared": null
+      }
+    }
+  }
+}

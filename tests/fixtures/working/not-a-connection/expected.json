@@ -1,0 +1,13 @@
+{
+  "findings": [],
+  "unchecked": [
+    {
+      "service": "api",
+      "variable": "VIRTUAL_HOST",
+      "host": "myapp",
+      "port": 80,
+      "rule_id": "SD101",
+      "reason": "unclear_connection"
+    }
+  ]
+}

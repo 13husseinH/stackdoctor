@@ -27,9 +27,16 @@ from stackdoctor.models import (
     PortMapping,
     Service,
     Severity,
+    UncheckedConnection,
     ValidationReport,
 )
-from stackdoctor.validation import fails, validate_project
+from stackdoctor.validation import (
+    count_connections,
+    fails,
+    format_connection,
+    result_line,
+    validate_project,
+)
 
 if TYPE_CHECKING:
     # Only for annotations: `scan`, `validate` and `mcp` never import the agent.
@@ -681,13 +688,13 @@ def format_report(report: ValidationReport) -> str:
     """Render a validation report as plain, human-readable text."""
     errors = f"{report.error_count} error{'' if report.error_count == 1 else 's'}"
     warnings = f"{report.warning_count} warning{'' if report.warning_count == 1 else 's'}"
-    lines = [f"Project: {report.project}"]
-    if report.findings:
-        lines.append(f"Findings: {errors}, {warnings}")
-        for finding in report.findings:
-            lines += ["", *_format_finding(finding)]
-    else:
-        lines.append("No problems found.")
+    lines = [f"Project: {report.project}", result_line(report) or f"Findings: {errors}, {warnings}"]
+    if report.findings and report.unchecked:
+        lines.append(f"Not checked: {count_connections(report)}")
+    for finding in report.findings:
+        lines += ["", *_format_finding(finding)]
+    for item in report.unchecked:
+        lines += ["", *_format_unchecked(item)]
     if report.live is not None:
         lines.append(_format_live(report.live))
     lines += ["", *format_dependencies(report.dependencies)]
@@ -789,13 +796,21 @@ def _format_live(summary: LiveSummary) -> str:
 
 def _format_finding(finding: Finding) -> list[str]:
     service = f"  {finding.service}" if finding.service else ""
-    lines = [
+    return [
         f"{finding.severity.value:<8}{finding.rule_id}{service}  {finding.title}",
-        f"  {finding.message}",
+        *_format_details(finding),
     ]
-    if finding.hint:
-        lines.append(f"  hint: {finding.hint}")
-    lines += [f"  evidence: {format_ref(ref)} = {ref.excerpt}" for ref in finding.evidence]
+
+
+def _format_unchecked(item: UncheckedConnection) -> list[str]:
+    return [f"unchecked  {item.service}  {format_connection(item)}", *_format_details(item)]
+
+
+def _format_details(entry: Finding | UncheckedConnection) -> list[str]:
+    lines = [f"  {entry.message}"]
+    if entry.hint:
+        lines.append(f"  hint: {entry.hint}")
+    lines += [f"  evidence: {format_ref(ref)} = {ref.excerpt}" for ref in entry.evidence]
     return lines
 
 

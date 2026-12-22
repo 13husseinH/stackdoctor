@@ -1,0 +1,17 @@
+# Working example, for tests only. Credentials are fake SD_FAKE_SENTINEL_ values.
+# The cache is optional: it only runs with the profile "full".
+name: stackdoctor-working-inactive-profile
+
+services:
+  api:
+    image: example/api:1.0
+    environment:
+      API_TOKEN: SD_FAKE_SENTINEL_WORKING_0002
+      REDIS_URL: redis://cache:6379
+
+  cache:
+    image: redis:7-alpine
+    profiles:
+      - full
+    environment:
+      REDIS_PASSWORD: SD_FAKE_SENTINEL_WORKING_0003

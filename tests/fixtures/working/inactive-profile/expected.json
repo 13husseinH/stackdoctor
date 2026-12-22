@@ -1,0 +1,13 @@
+{
+  "findings": [],
+  "unchecked": [
+    {
+      "service": "api",
+      "variable": "REDIS_URL",
+      "host": "cache",
+      "port": 6379,
+      "rule_id": "SD101",
+      "reason": "inactive_profile"
+    }
+  ]
+}

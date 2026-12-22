@@ -1,0 +1,21 @@
+{
+  "findings": [],
+  "unchecked": [
+    {
+      "service": "api",
+      "variable": "CORS_ORIGINS",
+      "host": "localhost",
+      "port": 3000,
+      "rule_id": "SD104",
+      "reason": "browser_or_container"
+    },
+    {
+      "service": "web",
+      "variable": "NEXT_PUBLIC_API_URL",
+      "host": "localhost",
+      "port": 8000,
+      "rule_id": "SD104",
+      "reason": "browser_or_container"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+# Working example, for tests only. Credentials are fake SD_FAKE_SENTINEL_ values.
+# Both localhost addresses are for the browser, on the user's own machine.
+name: stackdoctor-working-browser-localhost
+
+services:
+  web:
+    image: example/web:1.0
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+
+  api:
+    image: example/api:1.0
+    ports:
+      - "8000:8000"
+    environment:
+      API_TOKEN: SD_FAKE_SENTINEL_WORKING_0005
+      CORS_ORIGINS: http://localhost:3000

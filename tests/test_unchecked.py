@@ -14,7 +14,7 @@ from stackdoctor.models import (
     UncheckedConnection,
     ValidationReport,
 )
-from stackdoctor.validation import fails, result_line, validate_project
+from stackdoctor.validation import fails, format_connection, result_line, validate_project
 
 FULL = InactiveService(name="cache", names=("c1",), profiles=("full",))
 SHARED = {"shared": {"external": True}}
@@ -77,6 +77,12 @@ def test_result_line() -> None:
         "No problems found in what could be checked. 2 connections couldn't be checked."
     )
     assert result_line(validate({"A_URL": "redis://x", "B_HOST": "y"})) is None
+
+
+def test_ipv6_addresses_are_shown_in_brackets() -> None:
+    item = only(validate({"PUBLIC_URL": "http://[::1]:8000"}))
+
+    assert format_connection(item) == "PUBLIC_URL -> [::1]:8000"
 
 
 # --- Each reason: message, hint and evidence ---------------------------------------

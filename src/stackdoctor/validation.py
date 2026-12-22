@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from stackdoctor import rules as rules_module
 from stackdoctor.evidence import check_report, config_item
 from stackdoctor.live import Snapshot, live_findings
-from stackdoctor.models import ComposeProject, Severity, ValidationReport
+from stackdoctor.models import ComposeProject, Severity, UncheckedConnection, ValidationReport
 from stackdoctor.references import unchecked_connections
 from stackdoctor.rules import Rule
 
@@ -76,6 +76,13 @@ def count_connections(report: ValidationReport) -> str:
     """The number of unchecked connections, as text ("1 connection")."""
     count = report.unchecked_count
     return f"{count} connection{'' if count == 1 else 's'}"
+
+
+def format_connection(item: UncheckedConnection) -> str:
+    """An unchecked connection in a few words, for example ``DB_HOST -> db:5432``."""
+    host = f"[{item.host}]" if ":" in item.host else item.host
+    port = "" if item.port is None else f":{item.port}"
+    return f"{item.variable} -> {host}{port}"
 
 
 def fails(report: ValidationReport, threshold: Severity) -> bool:

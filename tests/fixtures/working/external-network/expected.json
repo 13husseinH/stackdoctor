@@ -1,0 +1,13 @@
+{
+  "findings": [],
+  "unchecked": [
+    {
+      "service": "api",
+      "variable": "REDIS_URL",
+      "host": "redis",
+      "port": 6379,
+      "rule_id": "SD101",
+      "reason": "external_network"
+    }
+  ]
+}
