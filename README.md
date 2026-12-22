@@ -24,8 +24,10 @@ StackDoctor checks those connections:
   no API key. They check the Compose configuration, and with `--live` the
   running containers too.
 - **Read-only.** It never starts, stops or changes your project.
-- **Secrets stay secret.** Passwords, tokens and keys are redacted before
-  anything is printed, saved or sent to an AI provider.
+- **Secrets are redacted.** Passwords, tokens and keys are recognized by the
+  variable's name or their form, and hidden before anything is printed, saved or
+  sent to an AI provider. See the
+  [limits](https://github.com/13husseinH/stackdoctor/blob/main/docs/known-issues.md#secrets-that-redaction-cannot-recognize).
 - **Evidence for every finding.** Each finding points at the exact value it
   is based on.
 

@@ -6,6 +6,7 @@ import pytest
 
 from stackdoctor.redaction import (
     REDACTED,
+    distinctive_secrets,
     is_sensitive_key,
     redact_environment,
     redact_json,
@@ -58,6 +59,22 @@ SENTINEL_TOKEN = "SD_FAKE_SENTINEL_TOKEN_0002"
         "PASS",
         # Fail closed: any whole `key` segment counts, even when harmless.
         "KEY_COUNT",
+        "MYSQL_ROOT_PW",
+        "RABBITMQ_ERLANG_COOKIE",
+        "JWT",
+        "PASSWORD_SALT",
+        "SLACK_WEBHOOK_URL",
+        "BEARER",
+        "SMTP_CRED",
+        "SMTP_CREDS",
+        "SSH_KEYS",
+        "GH_PAT",
+        "AZURE_SAS",
+        "OTP",
+        "PIN",
+        "WALLET_SEED",
+        "KEY1",
+        "DB_PASS2",
     ],
 )
 def test_sensitive_keys_are_detected(key: str) -> None:
@@ -80,6 +97,13 @@ def test_sensitive_keys_are_detected(key: str) -> None:
         "PASSENGER_COUNT",
         "KEYBOARD_LAYOUT",
         "KEYCLOAK_URL",
+        # Neither do the other short words.
+        "PATH",
+        "SPINNER",
+        "OPTIONS",
+        "PINGORA_PORT",
+        "SEEDER_IMAGE",
+        "SASL_MECHANISM",
     ],
 )
 def test_ordinary_keys_are_not_flagged(key: str) -> None:
@@ -509,3 +533,114 @@ def test_a_line_break_in_one_url_value() -> None:
 )
 def test_other_urls_with_an_at_sign_are_kept(text: str) -> None:
     assert redact_text(text) == text
+
+
+# --- More kinds of secrets -----------------------------------------------------------
+
+# Put together here, so that secret scanners do not mistake them for real ones.
+FAKE = "SDFAKE0123456789abcdefABCDEF0123456789ab"
+TOKENS = [
+    "ghp" + "_" + FAKE,
+    "github" + "_pat_" + FAKE,
+    "glpat" + "-" + FAKE,
+    "sk" + "_live_" + FAKE,
+    "sk" + "-proj-" + FAKE,
+    "AKIA" + "SDFAKE0123456789",
+    "xoxb" + "-" + FAKE,
+    "AIza" + FAKE[:35],
+    "gsk" + "_" + FAKE,
+    "hf" + "_" + FAKE,
+    "npm" + "_" + FAKE,
+    "eyJ" + FAKE + "." + "eyJ" + FAKE + "." + FAKE,
+]
+
+
+@pytest.mark.parametrize("token", TOKENS)
+@pytest.mark.parametrize("text", ["{}", "run --with {} now", "a={},b=c", '["{}"]'])
+def test_known_token_shapes_are_redacted_anywhere(token: str, text: str) -> None:
+    assert redact_text(text.format(token)) == text.format(REDACTED)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (f"Authorization=Bearer {LEFT}", f"Authorization={REDACTED}"),
+        (f"Authorization: Basic {LEFT}, x", f"Authorization: {REDACTED}, x"),
+        (f'"Authorization": "Bearer {LEFT}"', f'"Authorization": "{REDACTED}"'),
+        (f"sent Bearer {LEFT}", f"sent Bearer {REDACTED}"),
+        ("Bearer authentication required", "Bearer authentication required"),
+    ],
+)
+def test_the_word_after_an_authorization_scheme_is_redacted(text: str, expected: str) -> None:
+    assert redact_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://hooks.slack.com/services/T0/B0/{}", "https://hooks.slack.com/services/{}"),
+        ("https://discord.com/api/webhooks/1/{}", "https://discord.com/api/webhooks/{}"),
+        ("https://api.telegram.org/bot1:{}/send", "https://api.telegram.org/bot{}"),
+        ("https://x.blob.example/c?sv=1&sig={}&se=2", "https://x.blob.example/c?sv=1&sig={}&se=2"),
+    ],
+)
+def test_secret_parts_of_known_urls_are_redacted(url: str, expected: str) -> None:
+    assert redact_text(url.format(LEFT)) == expected.format(REDACTED)
+
+
+@pytest.mark.parametrize("end", ["", "\n-----END RSA PRIVATE KEY-----"])
+@pytest.mark.parametrize("newline", ["\n", "\\n"])
+def test_a_private_key_is_redacted(newline: str, end: str) -> None:
+    key = ("-----BEGIN RSA " + f"PRIVATE KEY-----\n{LEFT}\n{RIGHT}{end}").replace("\n", newline)
+
+    assert redact_text(f"cert {key}") == f"cert {REDACTED}"
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "expected"),
+    [
+        ("WEBHOOK_URL", "http://n8n:5678/", "http://n8n:5678/"),
+        ("WEBHOOK_URL", f"http://n8n:5678/hook/{LEFT}", f"http://n8n:5678/{REDACTED}"),
+        ("JWT_ISSUER_URL", "http://keycloak:8080", "http://keycloak:8080"),
+        ("COOKIE", LEFT, REDACTED),
+        ("WEBHOOK_URL", f"http://u:{LEFT}@n8n/{RIGHT}", f"http://u:{REDACTED}@n8n/{REDACTED}"),
+        ("WEBHOOK_URL", f"http://n8n:{LEFT}/x", REDACTED),
+        ("AUTH_TOKEN_URL", "http://n8n:5678/", REDACTED),
+    ],
+)
+def test_the_host_in_a_webhook_url_is_kept(key: str, value: str, expected: str) -> None:
+    assert redact_environment({key: value}) == {key: expected}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'password={LEFT}"{RIGHT}',
+        f"password={LEFT}'{RIGHT} x",
+        f"--password='{LEFT}'\\''{RIGHT}'",
+        f"password={LEFT}\\ {RIGHT}",
+        f"Pwd={{{LEFT};B={RIGHT}}}",
+        f"--password {LEFT}{RIGHT}",
+        f'["--password", "{LEFT}{RIGHT}"]',
+        f'{{\\"password\\": \\"{LEFT} {RIGHT}\\"}}',
+        f"{{'password': u'{LEFT} {RIGHT}'}}",
+        f'{{"password": {{"value": "{LEFT}"}}}}',
+    ],
+)
+def test_more_inline_shapes_are_redacted(text: str) -> None:
+    once = redact_text(text)
+
+    assert_no_half(once)
+    assert redact_text(once) == once
+
+
+def test_the_text_after_an_inline_secret_is_kept() -> None:
+    assert redact_text(f'["password={LEFT}","port=1"]') == f'["password={REDACTED}","port=1"]'
+    assert redact_text("--password --port 1") == "--password --port 1"
+
+
+def test_only_distinctive_secrets_are_hidden_in_results() -> None:
+    ordinary = ["postgres", "changeme", "true", "5432", "http://auth:9000"]
+
+    assert distinctive_secrets([*ordinary, LEFT, "db"], names={"db"}) == [LEFT]
+    assert distinctive_secrets(["my-service-1"], names={"my-service-1"}) == []

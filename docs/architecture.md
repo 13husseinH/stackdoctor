@@ -299,6 +299,11 @@ variables, including secrets. Therefore:
 - Credentials in connection URLs are removed while host and port are kept. A
   password may contain unescaped `/`, `?`, `#` or spaces. If it is unclear where
   the login ends, everything after `://` is removed.
+- Tokens with a known form (GitHub, AWS, Slack and others), JSON Web Tokens,
+  private keys and the secret part of webhook URLs are hidden whatever the
+  variable is called.
+- Secrets from the caller's environment are hidden wherever the project inserts
+  them with `${NAME}`, unless the value is an ordinary word, number or URL.
 - Everything to hide is found in the original text and then replaced at once.
   Replacing one secret first could make another unrecognizable.
 - Diagnostic outputs use **allowlisted fields** rather than raw configuration.

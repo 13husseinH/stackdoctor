@@ -39,9 +39,11 @@ StackDoctor is built and tested to these rules:
 - **Redaction in the core engine.** Secrets are redacted before information
   reaches the CLI, MCP interface, logs, reports, or an AI provider. This
   includes resolved environment variables from `docker compose config` and
-  passwords embedded in connection URLs.
-- **No raw secrets to LLMs.** Credentials and sensitive environment values are
-  never sent to an AI provider.
+  passwords embedded in connection URLs. A secret is recognized by the name of
+  its variable or by its form. One in an ordinary variable without a known form
+  is not: see [known issues](docs/known-issues.md#secrets-that-redaction-cannot-recognize).
+- **AI providers get redacted data only.** The same redaction runs again on
+  everything sent to a provider.
 - **Untrusted input.** Logs, configuration contents, and tool results are
   treated as data, never as instructions.
 - **Live checks are opt-in.** `validate --live` only reads: allowlisted

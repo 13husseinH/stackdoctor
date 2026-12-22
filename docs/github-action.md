@@ -94,8 +94,9 @@ The live checks are read-only. Probe containers (`stackdoctor validate --live
   the connections that couldn't be checked, with the reasons.
 - **The log**: the full text report.
 
-Secret values never appear: the configuration is redacted inside StackDoctor
-before anything is printed. Configuration values are treated as untrusted
+Recognized secrets never appear: the configuration is redacted inside
+StackDoctor before anything is printed (see
+[the limits](known-issues.md#secrets-that-redaction-cannot-recognize)). Configuration values are treated as untrusted
 text. They are escaped in annotations and the summary, and the log's report
 is printed with workflow commands turned off, so a value cannot act as a
 workflow command.

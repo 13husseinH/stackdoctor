@@ -17,17 +17,16 @@ Secrets: the resolved output can contain real credentials, so
   such as `json.JSONDecodeError`, `subprocess.TimeoutExpired` and Pydantic's
   `ValidationError`, carry the raw output.
 
-Known limit: stderr redaction uses key patterns, URL credentials and the values
-of sensitive-named variables in the current environment. A secret that exists
-only in a `.env` file, under a key that does not look sensitive, cannot be
-recognized if Compose echoes it. Compose errors normally name variables rather
-than print their values.
+Known limit: when Compose quotes a value in an error, it does not say which
+variable it is from. The messages known to do that are cut. In any other message,
+a secret is recognized only by its form, or if it is the value of a
+sensitive-named variable in the current environment.
 """
 
 import json
 import re
 import subprocess
-from collections.abc import Callable, Iterator, Mapping, Sequence, Set
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,6 +46,8 @@ from stackdoctor.models import (
     ServiceDependency,
 )
 from stackdoctor.redaction import (
+    REDACTED,
+    distinctive_secrets,
     is_sensitive_key,
     redact_text,
     sensitive_environment_values,
@@ -155,7 +156,8 @@ def discover(
         size = len(result.stdout.encode("utf-8"))
         raise ComposeOutputError(f"Compose returned invalid JSON ({size} bytes).") from None
 
-    project = parse_compose_config(data)
+    known_secrets = sensitive_environment_values()
+    project = parse_compose_config(data, known_secrets=known_secrets)
     if not needs_profiles(project):
         return project
 
@@ -168,14 +170,17 @@ def discover(
         return extra.stdout if extra.returncode == 0 else None
 
     active = {service.name for service in project.services}
-    profile_lookup, inactive_services = _look_up_profiles(run, active)
+    profile_lookup, inactive_services = _look_up_profiles(run, active, known_secrets)
     return parse_compose_config(
-        data, inactive_services=inactive_services, profile_lookup=profile_lookup
+        data,
+        inactive_services=inactive_services,
+        profile_lookup=profile_lookup,
+        known_secrets=known_secrets,
     )
 
 
 def _look_up_profiles(
-    run: Callable[..., str | None], active: Set[str]
+    run: Callable[..., str | None], active: Set[str], known_secrets: Iterable[str]
 ) -> tuple[ProfileLookup, tuple[InactiveService, ...]]:
     """Find the services behind inactive profiles. Never fails and reports no details."""
     listing = run("config", "--profiles")
@@ -198,6 +203,7 @@ def _look_up_profiles(
         }
         if not used.issuperset(profiles):
             return "unreadable", ()  # Compose ignored the option
+        specs = _hide(specs, distinctive_secrets(known_secrets, specs))
         return "read", tuple(
             _parse_inactive_service(name, spec)
             for name, spec in specs.items()
@@ -212,11 +218,15 @@ def parse_compose_config(
     *,
     inactive_services: Sequence[InactiveService] = (),
     profile_lookup: ProfileLookup = "not_needed",
+    known_secrets: Iterable[str] = (),
 ) -> ComposeProject:
     """Build a redacted `ComposeProject` from parsed `docker compose config` JSON.
 
     Services behind inactive profiles are not in that JSON; what is known about
     them is passed in.
+
+    ``known_secrets`` are values from the caller's environment. Compose puts them
+    wherever a project says `${NAME}`, so they are hidden in every setting.
     """
     root = _mapping(data, "the top level")
     services = _mapping(root.get("services"), "services")
@@ -224,6 +234,11 @@ def parse_compose_config(
 
     specs = {name: _mapping(spec, f"services.{name}") for name, spec in sorted(services.items())}
     labels = _secret_labels(specs)
+    # Only now: the labels compare the original values.
+    hidden = distinctive_secrets(known_secrets, specs)
+    root, specs, networks, labels = (
+        _hide(part, hidden) for part in (root, specs, networks, labels)
+    )
     service_models = tuple(_parse_service(name, spec, labels[name]) for name, spec in specs.items())
     network_models = tuple(
         _parse_network(name, _mapping(spec, where, allow_missing=True), where)
@@ -239,6 +254,21 @@ def parse_compose_config(
             inactive_services=tuple(inactive_services),
             profile_lookup=profile_lookup,
         )
+
+
+def _hide(value: Any, secrets: Sequence[str]) -> Any:
+    """Replace ``secrets`` in every string and key of a JSON-like value."""
+    if not secrets:
+        return value
+    if isinstance(value, str):
+        for secret in sorted(secrets, key=len, reverse=True):
+            value = value.replace(secret, REDACTED)
+        return value
+    if isinstance(value, dict):
+        return {_hide(key, secrets): _hide(item, secrets) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_hide(item, secrets) for item in value]
+    return value
 
 
 def _secret_labels(specs: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, str]]:
@@ -457,12 +487,25 @@ def _describe_validation_error(error: ValidationError, where: str) -> str:
     return f"Compose output has unexpected values at {where}: {shown}{more}."
 
 
+# Compose errors that end with the value they are about.
+_REST_IS_A_VALUE = re.compile(
+    r"""(?P<message>unterminated\ quoted\ value|\ in\ variable\ name|Invalid\ template:
+        |invalid\ interpolation\ format\ for\ \S+
+         (?:\s+You\ may\ need\ to\ escape\ any\ \$\ with\ another\ \$\.)?)
+        \s.*""",
+    re.VERBOSE | re.DOTALL,
+)
+_VALUE_IN_BACKTICKS = re.compile(r"(?P<message>cannot unmarshal !!\w+ )`[^`]*`")
+
+
 def safe_stderr(stderr: str) -> str:
     """Redact, then truncate, a command's error output so it is safe to show."""
     known_secrets = sensitive_environment_values()
+    text = _REST_IS_A_VALUE.sub(rf"\g<message> {REDACTED}", stderr.strip())
+    text = _VALUE_IN_BACKTICKS.sub(rf"\g<message>`{REDACTED}`", text)
     # Redact first, then truncate, so a cut can never leave part of a secret
     # that the redaction patterns would no longer recognize.
-    text = redact_text(stderr.strip(), known_values=known_secrets)
+    text = redact_text(text, known_values=known_secrets)
     if len(text) > MAX_STDERR_CHARS:
         text = text[:MAX_STDERR_CHARS] + " [truncated]"
     return text
