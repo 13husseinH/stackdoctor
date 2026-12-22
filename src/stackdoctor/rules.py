@@ -12,20 +12,23 @@ sure, they report a warning or nothing, rather than guess. Whether an unknown or
 localhost address can be judged at all is decided in `stackdoctor.references`.
 """
 
-import re
 from collections.abc import Callable, Iterable
 
-from stackdoctor.dependencies import HostReference, find_host_references
+from stackdoctor.dependencies import (
+    HostReference,
+    declared_ports,
+    find_host_references,
+    network_owner,
+)
 from stackdoctor.evidence import make_evidence
 from stackdoctor.models import ComposeProject, EvidenceRef, Finding, Service, Severity
 from stackdoctor.postgres import RULES as POSTGRES_RULES
 from stackdoctor.postgres import is_postgres
-from stackdoctor.references import assess_references, close_name, network_owner, networking
+from stackdoctor.references import assess_references, close_name, networking
 
 Rule = Callable[[ComposeProject], Iterable[Finding]]
 
 POSTGRES_DEFAULT_PORT = 5432
-_PORT_SPEC = re.compile(r"^(?P<start>\d{1,5})(?:-(?P<end>\d{1,5}))?(?:/\w+)?$")
 
 
 # --- SD101 -------------------------------------------------------------------------
@@ -73,7 +76,7 @@ def no_shared_network(project: ComposeProject) -> Iterable[Finding]:
     services = {service.name: service for service in project.services}
     by_pair: dict[tuple[str, str], list[HostReference]] = {}
     for ref in find_host_references(project.services):
-        if ref.category == "service" and ref.target and ref.target != ref.source:
+        if ref.target and ref.target != ref.source and not ref.mapped:
             by_pair.setdefault((ref.source, ref.target), []).append(ref)
 
     for (source, target), refs in sorted(by_pair.items()):
@@ -117,8 +120,10 @@ def host_port_used_internally(project: ComposeProject) -> Iterable[Finding]:
     """SD103: a reference uses a port the target does not listen on inside the network."""
     services = {service.name: service for service in project.services}
     for ref in find_host_references(project.services):
-        if ref.category != "service" or ref.target is None or ref.port is None:
+        if ref.target is None or ref.port is None:
             continue
+        if ref.target == ref.source or ref.mapped:
+            continue  # its own public address, or a port on the host
         target = services[ref.target]
         container_ports = _container_ports(target)
         if ref.port in container_ports:
@@ -265,12 +270,7 @@ def _network_evidence(project: ComposeProject, service: Service) -> EvidenceRef:
 
 
 def _container_ports(service: Service) -> set[int]:
-    ports = {mapping.target for mapping in service.ports}
-    for spec in service.expose:
-        match = _PORT_SPEC.match(spec)
-        if match:
-            start = int(match["start"])
-            ports.update(range(start, int(match["end"] or start) + 1))
+    ports = declared_ports(service)
     if is_postgres(service):
         ports.add(POSTGRES_DEFAULT_PORT)
         pgport = service.environment.get("PGPORT")

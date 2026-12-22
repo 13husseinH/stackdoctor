@@ -12,6 +12,9 @@ CACHE = {"REDIS_URL": "redis://Cache:6379"}  # mixed case on purpose
 EXTERNAL = {"shared": {"external": True}, "internal": {}}
 
 
+PORT = {"target": 3000, "published": "3001"}
+
+
 def build(
     environment: dict[str, str],
     service: dict[str, Any] | None = None,
@@ -55,8 +58,13 @@ def verdict(environment: dict[str, str], *args: Any, **kwargs: Any) -> tuple[str
         ({"A_URL": "redis://cache"}, ("problem", None)),
         ({"A_URL": "postgresql+asyncpg://cache/app"}, ("problem", None)),
         ({"A_URL": "http://nas:8080"}, ("problem", None)),
-        ({"A_URL": "foo://cache:99"}, ("problem", None)),
-        ({"A_URL": "foo://u:p@cache"}, ("problem", None)),
+        # An unknown URL type can be anything: a tag, or the ID of a chat.
+        ({"A_URL": "foo://cache:99"}, ("unchecked", "unclear_connection")),
+        ({"A_URL": "foo://u:p@cache"}, ("unchecked", "unclear_connection")),
+        ({"A_URL": "discord://token@123456789"}, ("unchecked", "unclear_connection")),
+        ({"A_URL": "ubuntu:docker://node:16-bullseye"}, ("unchecked", "unclear_connection")),
+        ({"A_URL": "zookeeper://cache:2181"}, ("problem", None)),
+        ({"A_URL": "postgres://app:pw@:5432/app"}, ("unchecked", "empty_host")),
         ({"A_URL": "foo://cache"}, ("unchecked", "unclear_connection")),
         ({"A_URL": "s3://mybucket/x"}, ("fine", None)),
         ({"A_URL": "s3://minio:9000/x"}, ("problem", None)),
@@ -265,3 +273,31 @@ def test_needs_profiles(
     environment: dict[str, str], service: dict[str, Any], expected: bool
 ) -> None:
     assert needs_profiles(build(environment, service)) is expected
+
+
+# --- Localhost that is right -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("environment", "service", "expected"),
+    [
+        ({"A_URL": "redis://localhost:6379"}, {"expose": ["6379"]}, ("fine", None)),
+        ({"A_URL": "redis://localhost:6379"}, {"expose": ["6370-6380"]}, ("fine", None)),
+        ({"A_URL": "tcp://localhost:3000"}, {"ports": [PORT]}, ("fine", None)),
+        # Inside the container, the published port is closed.
+        ({"A_URL": "redis://localhost:3001"}, {"ports": [PORT]}, ("problem", None)),
+    ],
+)
+def test_localhost_on_a_port_of_the_service_itself(
+    environment: dict[str, str], service: dict[str, Any], expected: tuple[str, str | None]
+) -> None:
+    assert verdict(environment, service) == expected
+
+
+@pytest.mark.parametrize("variable", ["MARIADB_ROOT_HOST", "KAFKA_ADVERTISED_HOST"])
+def test_server_settings_are_not_connections(variable: str) -> None:
+    prefix = variable.removesuffix("_HOST")
+
+    project = build({variable: "localhost", f"{prefix}_PASSWORD": "pw"})
+
+    assert assess_references(project) == ()

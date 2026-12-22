@@ -1,0 +1,18 @@
+# The client reaches the server by its `hostname:`, which Docker's DNS answers to.
+# Test fixture only. Credentials are fake SD_FAKE_SENTINEL_ values.
+name: stackdoctor-runtime-hostname
+
+services:
+  api:
+    image: example/api:1.0
+    environment:
+      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_HOSTNAME_PASSWORD_0702@dbhost:5432/app
+    depends_on:
+      - db
+
+  db:
+    image: postgres:17-alpine
+    hostname: dbhost
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: SD_FAKE_SENTINEL_HOSTNAME_PASSWORD_0702

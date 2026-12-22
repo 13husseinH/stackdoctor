@@ -45,9 +45,25 @@ def references(*services: Service) -> list[tuple[str, int | None, str | None, st
         ("http://[::1]:3000", [("::1", 3000, "http", "loopback", None)]),
         ("http://10.0.0.5:80", [("10.0.0.5", 80, "http", "ip", None)]),
         ("http://db:99999", [("db", None, "http", "service", "db")]),
+        (
+            "mongodb://u:p@db:27017,m2x:27018,cache/app",
+            [
+                ("db", 27017, "mongodb", "service", "db"),
+                ("m2x", 27018, "mongodb", "unknown", None),
+                ("cache", None, "mongodb", "service", "cache"),
+            ],
+        ),
+        # In a list of web addresses, what follows a comma can be anything.
+        ("http://db,true", [("db", None, "http", "service", "db")]),
+        (
+            '["redis://cachee","http://nas"]',
+            [("cachee", None, "redis", "unknown", None), ("nas", None, "http", "unknown", None)],
+        ),
+        ("<http://db>", [("db", None, "http", "service", "db")]),
+        ("http://{host}:80 http://db{x}:80 http://db<x>", []),
         ("no url here", []),
         # The user name is never mistaken for a missing or hidden host.
-        (f"postgres://db:{SENTINEL}@:5432/app", []),
+        (f"postgres://db:{SENTINEL}@:5432/app", [("", 5432, "postgres", "empty", None)]),
         (f"postgres://db:{SENTINEL}@/app?host=/cloudsql/x", []),
         ("postgres://db@", []),
         (f"redis://token:{SENTINEL}", []),
@@ -268,3 +284,31 @@ def test_dependencies_never_contain_values() -> None:
 
     assert SENTINEL not in dumped
     assert REDACTED not in dumped
+
+
+# --- The same name in several places ------------------------------------------------
+
+
+def test_an_alias_is_looked_up_on_the_networks_of_the_source() -> None:
+    pg1 = service("pg1", networks=("n1",), network_aliases={"n1": ("db",)})
+    pg2 = service("pg2", networks=("n2",), network_aliases={"n2": ("db",)})
+    environment = {"DATABASE_URL": "postgres://db/app"}
+    app1 = service("app1", networks=("n1",), environment=environment)
+    app2 = service("app2", networks=("n2",), environment=environment)
+    side = service("side", network_mode="service:app2", environment=environment)
+
+    found = find_host_references([app1, app2, pg1, pg2, side])
+
+    assert [(ref.source, ref.target) for ref in found] == [
+        ("app1", "pg1"),
+        ("app2", "pg2"),
+        ("side", "pg2"),
+    ]
+
+
+def test_a_hostname_is_a_name_of_the_service() -> None:
+    api = service("api", environment={"REDIS_URL": "redis://CacheHost:6379"})
+
+    (reference,) = find_host_references([api, service("cache", hostname="cachehost")])
+
+    assert reference.target == "cache"

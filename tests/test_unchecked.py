@@ -242,3 +242,16 @@ def test_reports_without_the_new_fields_are_still_valid() -> None:
 
     assert (report.unchecked, report.unchecked_count) == ((), 0)
     assert report.schema_version == REPORT_SCHEMA_VERSION == 1
+
+
+def test_a_url_without_a_host_is_explained() -> None:
+    report = validate({"DATABASE_URL": "postgres://app:x@:5432/app"}, ["api2"])
+
+    item = only(report)
+    assert (item.reason, item.host, item.port, item.hint) == (
+        "empty_host",
+        "",
+        5432,
+        "If the host comes from a variable, check that the variable is set.",
+    )
+    assert format_connection(item) == "DATABASE_URL -> (no host)"

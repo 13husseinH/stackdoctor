@@ -91,6 +91,8 @@ def format_connection(item: UncheckedConnection) -> str:
     """An unchecked connection in a few words, for example ``DB_HOST -> db:5432``."""
     if item.host is None:
         return f"{item.variable} -> (hidden)"
+    if not item.host:
+        return f"{item.variable} -> (no host)"
     host = f"[{item.host}]" if ":" in item.host else item.host
     port = "" if item.port is None else f":{item.port}"
     return f"{item.variable} -> {host}{port}"

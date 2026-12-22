@@ -336,3 +336,38 @@ def test_sd105_disabled_healthcheck_counts_as_none() -> None:
     (finding,) = run(rules.healthy_without_healthcheck, project(services))
 
     assert finding.rule_id == "SD105"
+
+
+# --- Correct projects that were reported before --------------------------------------
+
+
+def findings(services: dict[str, Any]) -> list[str]:
+    for spec in services.values():
+        if "network_mode" not in spec:
+            spec.setdefault("networks", {"default": None})
+    return [f.rule_id for f in validate_project(project(services)).findings]
+
+
+def test_extra_hosts_come_before_a_service_with_the_same_name() -> None:
+    environment = {"HA_URL": "http://ha:8123"}
+    proxy = {"environment": environment, "extra_hosts": ["ha=host-gateway"]}
+    services = {"proxy": proxy, "ha": {"network_mode": "host"}}
+
+    assert findings(services) == []
+    # A sidecar uses the hosts file of the service whose network it shares.
+    sidecar = {"environment": environment, "network_mode": "service:proxy"}
+    assert findings({**services, "sidecar": sidecar}) == []
+    del proxy["extra_hosts"]
+    assert findings(services) == ["SD102"]
+
+
+def test_a_service_can_name_its_own_public_address() -> None:
+    port = {"target": 3000, "published": "3001"}
+
+    assert findings({"g": {"ports": [port], "environment": {"ROOT_URL": "http://g:3001"}}}) == []
+
+
+def test_a_project_that_uses_a_hostname() -> None:
+    environment = {"AMQP_URL": "amqp://rabbit:5672"}
+
+    assert findings({"api": {"environment": environment}, "mq": {"hostname": "rabbit"}}) == []

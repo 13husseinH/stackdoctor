@@ -75,11 +75,11 @@ What `validate` reports now, compared with 1.0.1:
 | Host is a service behind an inactive profile | error | couldn't check |
 | Unknown host, service with `network_mode` other than `none`, such as `host` or `container:` | error | couldn't check |
 | Unknown host in a bare `*_HOST`, `*_ADDR` or `*_ADDRESS` with no user or password setting | error | couldn't check |
-| Unknown host in a URL of an unrecognized type, without port or login | error | couldn't check |
+| Unknown host in a URL of an unrecognized type | error | couldn't check |
 | Unknown host in a project whose profiles exist but cannot be read | error | couldn't check |
 | `localhost` in an `http`, `https`, `ws` or `wss` URL | warning | couldn't check |
 | `localhost` in a bare `*_HOST`, `*_ADDR` or `*_ADDRESS` with no user or password setting | warning | couldn't check |
-| `localhost` in a URL of an unrecognized type, without port or login | warning | couldn't check |
+| `localhost` in a URL of an unrecognized type | warning | couldn't check |
 | Host listed in `extra_hosts` or `external_links`, also of the service whose network is used (`network_mode: service:`) | error | not reported |
 | Default container name of a service, such as `shop-db-1` | error | not reported |
 | Bucket or path in an `s3`-style or `file` URL | error or warning | not reported |
@@ -94,7 +94,19 @@ What `validate` reports now, compared with 1.0.1:
   hosts.
 - Two alternative services with the same `container_name` no longer keep
   StackDoctor from reading the services behind profiles.
-- A user name is no longer taken as the host when a URL has no host.
+- A user name is no longer taken as the host when a URL has no host. With a login
+  and a port, the connection is listed as one that couldn't be checked.
+- A URL of an unknown type, such as `discord://TOKEN@123` or `docker://node:16`,
+  is no longer reported as an unknown host.
+- A name in the service's `extra_hosts` is no longer reported as unreachable when
+  a service has the same name.
+- A container's `hostname` is known as a name of its service.
+- If services on different networks share an alias, the one the caller can reach
+  is used.
+- A service that names its own published port, or `localhost` on its own port, is
+  no longer reported. Neither are `*_ROOT_HOST` and advertised addresses.
+- Every host in a URL such as `mongodb://a,b` is checked, and so are URLs in
+  quotes, lists and brackets.
 - Compose errors show the project's path again instead of `[REDACTED]`.
 
 ### Known limits

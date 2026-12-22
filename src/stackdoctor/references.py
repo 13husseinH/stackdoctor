@@ -17,10 +17,13 @@ from dataclasses import dataclass
 from typing import Literal
 
 from stackdoctor.dependencies import (
+    WEB_SCHEMES,
     HostReference,
+    declared_ports,
     find_host_references,
     is_listen_variable,
     names_only_outside_hosts,
+    network_owner,
 )
 from stackdoctor.evidence import make_evidence
 from stackdoctor.models import (
@@ -70,12 +73,24 @@ CONNECTION_SCHEMES = frozenset(
         "grpc",
         "tcp",
         "udp",
+        "plaintext",
+        "ssl",
+        "zookeeper",
+        "etcd",
+        "pulsar",
+        "elasticsearch",
+        "influxdb",
+        "couchdb",
+        "ecto",
+        "tds",
+        "mssql",
+        "oracle",
+        "stomp",
+        "rtsp",
     ]
 )
 # In these, the "host" is a bucket or a path, unless there is a port or login.
 STORAGE_SCHEMES = frozenset({"s3", "s3a", "gs", "az", "abfs", "abfss", "file"})
-# URL types a browser uses too, where localhost means the user's machine.
-BROWSER_SCHEMES = frozenset({"http", "https", "ws", "wss"})
 
 # An address that redaction hid as a whole, not only its login.
 _HIDDEN_URL = re.compile(r"://\[REDACTED\](?!@)")
@@ -86,7 +101,7 @@ Outcome = Literal["problem", "unchecked", "fine"]
 
 @dataclass(frozen=True)
 class Assessment:
-    """The verdict on one reference to an unknown or loopback host."""
+    """The verdict on one reference to an unknown, loopback or empty host."""
 
     reference: HostReference
     outcome: Outcome
@@ -95,14 +110,16 @@ class Assessment:
 
 
 def assess_references(project: ComposeProject) -> tuple[Assessment, ...]:
-    """Judge every reference to an unknown or loopback host, in reference order."""
+    """Judge every reference that matches no service, in reference order."""
     services = {service.name: service for service in project.services}
     assessments = []
     for ref in find_host_references(project.services):
         if ref.category == "unknown":
             verdict = _unknown_host(project, services, ref)
         elif ref.category == "loopback":
-            verdict = _loopback_host(services[ref.source], ref)
+            verdict = _loopback_host(services, ref)
+        elif ref.category == "empty":
+            verdict = "unchecked", "empty_host"
         else:
             continue
         outcome, reason = verdict
@@ -175,7 +192,9 @@ def close_name(project: ComposeProject, host: str) -> str | None:
     """The name in this project that ``host`` is probably a typo of, if any."""
     names: set[str] = set()
     for service in project.services:
-        names.update((service.name, service.container_name or service.name))
+        names.update(
+            name for name in (service.name, service.container_name, service.hostname) if name
+        )
         for aliases in service.network_aliases.values():
             names.update(aliases)
     for inactive in project.inactive_services:
@@ -190,18 +209,6 @@ def inactive_match(project: ComposeProject, host: str) -> InactiveService | None
         if host in names or _is_default_container_name(project, service.name, host):
             return service
     return None
-
-
-def network_owner(services: Mapping[str, Service], name: str) -> str:
-    """The service whose network ``name`` uses: its own, or the one that a chain
-    of `network_mode: service:<x>` ends at."""
-    seen: set[str] = set()
-    while name not in seen:
-        seen.add(name)
-        target = (services[name].network_mode or "").partition("service:")[2]
-        if target in services:
-            name = target
-    return name
 
 
 def external_network(project: ComposeProject, source: str) -> str | None:
@@ -273,18 +280,23 @@ def _is_default_container_name(project: ComposeProject, service: str, host: str)
     return re.fullmatch(rf"{names}[-_]\d+", host) is not None
 
 
-def _loopback_host(source: Service, ref: HostReference) -> tuple[Outcome, UncheckedReason | None]:
-    mode = source.network_mode or ""
+def _loopback_host(
+    services: Mapping[str, Service], ref: HostReference
+) -> tuple[Outcome, UncheckedReason | None]:
+    mode = services[ref.source].network_mode or ""
     # With host networking, or a shared network namespace (a sidecar),
     # localhost really is the other process.
     if mode == "host" or mode.startswith(("service:", "container:")):
         return "fine", None
-    if _scheme(ref) in BROWSER_SCHEMES:
+    if _scheme(ref) in WEB_SCHEMES:
         return "unchecked", "browser_or_container"
     if _is_storage(ref):
         return "fine", None
     if not _is_clear(ref):
         return "unchecked", "unclear_connection"
+    listening = [name for name, service in services.items() if ref.port in declared_ports(service)]
+    if listening == [ref.source]:
+        return "fine", None  # the service itself, and no other one is meant
     return "problem", None
 
 
@@ -301,7 +313,7 @@ def _describe(
         variable=ref.variable,
         host=ref.host,
         port=ref.port,
-        rule_id="SD101" if ref.category == "unknown" else "SD104",
+        rule_id="SD104" if ref.category == "loopback" else "SD101",
         reason=reason,
         message=message,
         hint=hint,
@@ -337,6 +349,12 @@ def _explain(
     project: ComposeProject, ref: HostReference, reason: UncheckedReason
 ) -> tuple[str, str | None, tuple[str, ...]]:
     """The message, the hint, and the evidence path of the cause (empty if none)."""
+    if reason == "empty_host":
+        return (
+            f"The address in {ref.variable} has a login and a port, but no host.",
+            "If the host comes from a variable, check that the variable is set.",
+            (),
+        )
     if reason == "browser_or_container":
         return (
             f"{ref.variable} points at {ref.host}. That is right if a browser on your machine "
@@ -406,11 +424,15 @@ def _is_clear(ref: HostReference) -> bool:
     """Whether the setting is clearly a connection.
 
     For a bare host, a port is not enough: `VIRTUAL_HOST` often comes with
-    `VIRTUAL_PORT`, and names the site a proxy should serve.
+    `VIRTUAL_PORT`, and names the site a proxy should serve. For an unknown URL
+    type, a port or a login is not enough either: `docker://node:16` is an image,
+    and `discord://token@123` is a chat.
     """
     if ref.scheme is None:
         return ref.has_login
-    return _scheme(ref) in CONNECTION_SCHEMES or ref.port is not None or ref.has_login
+    if _scheme(ref) in STORAGE_SCHEMES:
+        return ref.port is not None or ref.has_login
+    return _scheme(ref) in CONNECTION_SCHEMES
 
 
 def _is_storage(ref: HostReference) -> bool:

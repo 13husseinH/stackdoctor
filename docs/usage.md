@@ -35,7 +35,7 @@ The output ends with a dependency map. Declared dependencies come from
 from environment variables that name another service: connection URLs such as
 `DATABASE_URL=postgres://…@db:5432/app`, and `*_HOST` / `*_ADDR` variables
 with an optional matching `*_PORT`. A host is matched against service names,
-network aliases and container names.
+network aliases, container names and hostnames.
 
 If a host matches nothing, StackDoctor also asks Compose about services behind
 inactive profiles, with one or two more `docker compose config` commands. Only
@@ -107,6 +107,7 @@ They are not problems: they never change the exit code, even with
 | `network_mode` | The service's `network_mode` (such as `host`) looks names up outside this project. |
 | `unclear_connection` | The setting may not be a connection. A bare `*_HOST` with no matching `*_USER` or `*_PASSWORD` can mean something else, as `VIRTUAL_HOST` does. So can a URL type StackDoctor does not know. |
 | `profiles_unreadable` | The project uses profiles, but Compose could not list the services behind them. |
+| `empty_host` | The address has a login and a port, but no host, often because a variable is not set. |
 | `hidden_address` | The address is hidden because its variable is named like a secret (`AUTH_URL`, `*_DSN`), or because a part of it may be a password. |
 | `browser_or_container` | A web address on `localhost` is right for a browser on your machine, and wrong for another container. |
 

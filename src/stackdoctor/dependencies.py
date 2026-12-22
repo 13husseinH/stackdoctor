@@ -22,25 +22,40 @@ from typing import Literal
 from stackdoctor.models import Dependency, Service
 from stackdoctor.redaction import REDACTED
 
-HostCategory = Literal["service", "loopback", "ip", "external", "unknown"]
+# "empty": a URL with a login and a port, but no host.
+HostCategory = Literal["service", "loopback", "ip", "external", "unknown", "empty"]
 
 # scheme://[userinfo@]host[:port]. Hosts are parsed by hand because
 # urllib.parse treats "[REDACTED]" in the userinfo as a malformed IPv6 address.
 # Every part is possessive (`+`): the user name before a missing host must never
 # be tried as the host itself. Neither is a name followed by a hidden value.
+# A host in a template (`http://{name}`) is not a name. Further hosts follow
+# after commas, as in `mongodb://a:27017,b:27017/x`.
+_HOST_IN_URL = r"""(?:\[[0-9A-Fa-f:.]+\]|[^:/\s?#@\[\],;"'`<>(){}]++)(?![{<(])"""
 _URL = re.compile(
-    r"""(?P<scheme>(?<![A-Za-z0-9_+.\-])[A-Za-z][A-Za-z0-9+.\-]*+)://
-        (?P<login>[^/\s?#]*@)?+
-        (?P<host>\[[0-9A-Fa-f:.]+\]|[^:/\s?#@\[\],;]++)
-        (?::(?P<port>\d{1,5}))?+(?!:?\[REDACTED)""",
+    rf"""(?P<scheme>(?<![A-Za-z0-9_+.\-])[A-Za-z][A-Za-z0-9+.\-]*+)://
+        (?P<login>[^/\s?\#]*@)?+
+        (?P<host>{_HOST_IN_URL})
+        (?::(?P<port>\d{{1,5}}))?+(?!:?\[REDACTED)
+        (?P<more>(?:,(?![A-Za-z][A-Za-z0-9+.\-]*://){_HOST_IN_URL}(?::\d{{1,5}})?+)*+)""",
     re.VERBOSE,
 )
+# A login and a port with nothing between them, as in `redis://u:p@${UNSET}:6379`.
+_URL_WITHOUT_HOST = re.compile(
+    r"(?P<scheme>[A-Za-z][A-Za-z0-9+.\-]*)://[^/\s?#]*@:(?P<port>\d{1,5})(?=[/?#\s]|$)"
+)
+# In a list of web addresses (`http://a,b`), what follows a comma can be anything.
+WEB_SCHEMES = frozenset({"http", "https", "ws", "wss"})
 # A bare "host" or "host:port" value.
 _HOST_PORT = re.compile(r"(?P<host>\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9_.\-]+)(?::(?P<port>\d{1,5}))?")
+# The hosts after the first one in a URL.
+_HOST_AND_PORT = re.compile(r",(\[[0-9A-Fa-f:.]+\]|[^:,]+)(?::(\d{1,5}))?")
+_PORT_SPEC = re.compile(r"^(?P<start>\d{1,5})(?:-(?P<end>\d{1,5}))?(?:/\w+)?$")
 # Keys whose value is a host or host:port. A bare `HOST`, and keys that name a
 # bind or listen address, describe where a server listens, not what it calls.
-_HOST_KEY = re.compile(r"^(?P<prefix>.+)_(?:HOST|ADDR|ADDRESS)$")
-_BIND_WORDS = ("BIND", "LISTEN")
+# `MARIADB_ROOT_HOST` says from where root may log in.
+_HOST_KEY = re.compile(r"^(?P<prefix>.+)(?<!_ROOT)_(?:HOST|ADDR|ADDRESS)$")
+_BIND_WORDS = ("BIND", "LISTEN", "ADVERTISED")
 # Variables next to `<prefix>_HOST` that hold its login: `<prefix>_USER`, ...
 USER_SUFFIXES = ("USER", "USERNAME")
 PASSWORD_SUFFIXES = ("PASSWORD", "PASS", "PASSWD", "PWD")
@@ -70,30 +85,67 @@ class HostReference:
     # Whether a user or password comes with it: in the URL, or in a matching
     # variable such as DB_USER for DB_HOST.
     has_login: bool = False
+    # Whether the service maps the name itself (`extra_hosts`, `external_links`), so
+    # it does not ask Compose's DNS for it.
+    mapped: bool = False
 
 
 def find_host_references(services: Sequence[Service]) -> tuple[HostReference, ...]:
     """Return every host referenced from the services' environment variables."""
-    global_names = _service_names(services)
+    by_name = {service.name: service for service in services}
+    known = _service_names(services)
     references: list[HostReference] = []
     for service in services:
-        names = {**global_names, **_link_names(service)}
+        owner = by_name[network_owner(by_name, service.name)]
+        links = _link_names(service)
+        mapped = {name for s in (service, owner) for name in (*s.extra_hosts, *s.external_links)}
         for variable, value in sorted(service.environment.items()):
             if not value or value == REDACTED:
                 continue
             for host, port, scheme, has_login in _hosts_in(variable, value, service.environment):
-                category, target = _classify(host, names)
+                target = links.get(host) or _answering(known.get(host, ()), owner)
                 references.append(
                     HostReference(
-                        service.name, variable, host, port, scheme, category, target, has_login
+                        service.name,
+                        variable,
+                        host,
+                        port,
+                        scheme,
+                        "service" if target else _classify(host),
+                        target,
+                        has_login,
+                        host in mapped,
                     )
                 )
     return tuple(references)
 
 
+def network_owner(services: Mapping[str, Service], name: str) -> str:
+    """The service whose network ``name`` uses: its own, or the one that a chain
+    of `network_mode: service:<x>` ends at."""
+    seen: set[str] = set()
+    while name not in seen:
+        seen.add(name)
+        target = (services[name].network_mode or "").partition("service:")[2]
+        if target in services:
+            name = target
+    return name
+
+
+def declared_ports(service: Service) -> set[int]:
+    """The container ports in a service's `ports` and `expose`."""
+    ports = {mapping.target for mapping in service.ports}
+    for spec in service.expose:
+        match = _PORT_SPEC.match(spec)
+        if match:
+            start = int(match["start"])
+            ports.update(range(start, int(match["end"] or start) + 1))
+    return ports
+
+
 def names_only_outside_hosts(variable: str, value: str) -> bool | None:
     """Whether every host in a value is outside the project. None if there is no host."""
-    categories = {_classify(host, {})[0] for host, *_ in _hosts_in(variable, value, {})}
+    categories = {_classify(host) for host, *_ in _hosts_in(variable, value, {})}
     return categories <= {"external", "ip"} if categories else None
 
 
@@ -154,17 +206,30 @@ def _network_mode_service(service: Service) -> str | None:
     return mode.removeprefix("service:") if mode.startswith("service:") else None
 
 
-def _service_names(services: Sequence[Service]) -> dict[str, str]:
-    """Map every DNS name a service answers to (lowercased) to the service."""
-    names: dict[str, str] = {}
+# A service that answers to a name, and the networks where it does.
+_Answer = tuple[str, frozenset[str]]
+
+
+def _service_names(services: Sequence[Service]) -> dict[str, list[_Answer]]:
+    """Map every DNS name (lowercased) to the services that answer to it."""
+    names: dict[str, list[_Answer]] = {}
     for service in services:
-        candidates = [service.name, service.container_name or ""]
-        for aliases in service.network_aliases.values():
-            candidates.extend(aliases)
-        for candidate in candidates:
-            if candidate:
-                names.setdefault(candidate.lower(), service.name)
+        everywhere = frozenset(service.networks)
+        answers = [
+            (name, everywhere) for name in (service.name, service.container_name, service.hostname)
+        ]
+        for network, aliases in service.network_aliases.items():
+            answers += [(alias, frozenset({network})) for alias in aliases]
+        for name, networks in answers:
+            if name:
+                names.setdefault(name.lower(), []).append((service.name, networks))
     return names
+
+
+def _answering(answers: Sequence[_Answer], source: Service) -> str | None:
+    """The service that answers ``source``: one on a common network if there is any."""
+    shared = [name for name, networks in answers if not networks.isdisjoint(source.networks)]
+    return next(iter([*shared, *(name for name, _ in answers)]), None)
 
 
 def _link_names(service: Service) -> dict[str, str]:
@@ -188,10 +253,17 @@ def _hosts_in(
         return
     urls = list(_URL.finditer(value))
     for match in urls:
-        host = _clean_host(match["host"])
-        if _is_host(host):
-            yield host, _port(match["port"]), match["scheme"].lower(), bool(match["login"])
-    if urls:
+        scheme = match["scheme"].lower()
+        more = "" if scheme in WEB_SCHEMES else match["more"]
+        first = (match["host"], match["port"])
+        for name, port in (first, *_HOST_AND_PORT.findall(more)):
+            host = _clean_host(name)
+            if _is_host(host):
+                yield host, _port(port), scheme, bool(match["login"])
+    empty = list(_URL_WITHOUT_HOST.finditer(value))
+    for match in empty:
+        yield "", _port(match["port"]), match["scheme"].lower(), True
+    if urls or empty:
         return
     key = _HOST_KEY.match(variable.upper())
     if key is None:
@@ -233,14 +305,15 @@ def _port(text: str | None) -> int | None:
     return number if 0 < number < 65536 else None
 
 
-def _classify(host: str, names: Mapping[str, str]) -> tuple[HostCategory, str | None]:
-    if host in names:
-        return "service", names[host]
+def _classify(host: str) -> HostCategory:
+    """The category of a host that no service answers to."""
+    if not host:
+        return "empty"
     if host in _LOOPBACK_NAMES:
-        return "loopback", None
+        return "loopback"
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
-        return ("external" if "." in host else "unknown"), None
+        return "external" if "." in host else "unknown"
     # Wildcard addresses such as 0.0.0.0 are not loopback; they land in "ip".
-    return ("loopback" if address.is_loopback else "ip"), None
+    return "loopback" if address.is_loopback else "ip"

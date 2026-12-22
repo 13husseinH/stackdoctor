@@ -423,7 +423,8 @@
             "unclear_connection",
             "profiles_unreadable",
             "browser_or_container",
-            "hidden_address"
+            "hidden_address",
+            "empty_host"
           ],
           "title": "Reason",
           "type": "string"

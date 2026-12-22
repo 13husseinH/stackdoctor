@@ -394,7 +394,8 @@ def _run_probes(
         and (item.outcome == "problem" or (item.reason == "external_network" and item.clear))
     }
     for ref in find_host_references(project.services):
-        if (ref.category == "service" or ref in judged) and can_probe(ref.host):
+        # A probe does not have the names the service maps itself.
+        if (ref.category == "service" or ref in judged) and not ref.mapped and can_probe(ref.host):
             by_source.setdefault(ref.source, []).append(ref)
 
     def budget_left() -> bool:

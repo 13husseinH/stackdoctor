@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from runtime_harness import IsolatedProject
+from stackdoctor.dependencies import find_host_references
 from stackdoctor.evidence import check_report
 from stackdoctor.live import collect
 from stackdoctor.models import Finding, ValidationReport
@@ -62,6 +63,19 @@ def test_healthy_project_has_no_live_findings(tmp_path: Path) -> None:
     ]
     assert [item.data["result"] for _, _, item in snapshot.pg_checks] == ["accepting"]
     assert snapshot.probe_errors == 0
+
+
+def test_docker_resolves_the_hostname_of_a_container(tmp_path: Path) -> None:
+    with IsolatedProject(FIXTURES / "runtime" / "hostname", tmp_path) as harness:
+        assert harness.start("db").returncode == 0
+        harness.wait_until_ready("db", "app")
+        project = harness.project()
+        report = validate_project(project, live=collect(project, probe=True))
+        client = harness.run_client()
+
+    assert client.returncode == 0, client.stderr
+    assert [ref.target for ref in find_host_references(project.services)] == ["db"]
+    assert live_only(report.findings) == []
 
 
 @dataclass(frozen=True)
