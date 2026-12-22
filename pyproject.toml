@@ -88,6 +88,10 @@ select = [
     "RUF", # Ruff-specific rules
 ]
 
+[tool.ruff.lint.per-file-ignores]
+# SVG drawing data: broken lines would be harder to read, not easier.
+"scripts/render_readme.py" = ["E501"]
+
 [tool.ruff.lint.flake8-bugbear]
 # Typer declares CLI options via function defaults, e.g. `typer.Option(...)`.
 extend-immutable-calls = ["typer.Option", "typer.Argument"]

@@ -127,4 +127,5 @@ def test_readme_images_are_raw_files() -> None:
     images += re.findall(r"!\[[^\]]*\]\(([^)\s]+)\)", text)
 
     assert images
-    assert [image for image in images if not image.startswith(RAW)] == []
+    allowed = (RAW, "https://img.shields.io/")  # the badges
+    assert [image for image in images if not image.startswith(allowed)] == []

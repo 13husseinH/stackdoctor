@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 170" width="840" height="170" role="img" aria-labelledby="title">
+  <title id="title">How it works: read compose.yaml, hide secrets, check rules, show evidence.</title>
+  <style>
+    text { font-family: ui-sans-serif,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; }
+    .mono { font-family: ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace; }
+  </style>
+  <circle cx="105" cy="66" r="48" fill="#f8fafc" stroke="#334155" stroke-width="4"/>
+  <path transform="translate(79 40) scale(2.17)" d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6" fill="none" stroke="#059669" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="105" y="152" font-size="27" text-anchor="middle" fill="#334155">compose.yaml</text>
+  <path d="M161 66H253m-11-9l11 9-11 9" fill="none" stroke="#059669" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="315" cy="66" r="48" fill="#f8fafc" stroke="#334155" stroke-width="4"/>
+  <path transform="translate(289 40) scale(2.17)" d="M5 11h14v10H5zM8 11V7.500a4 4 0 0 1 8 0V11M12 15v2" fill="none" stroke="#059669" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="315" y="152" font-size="27" text-anchor="middle" fill="#334155">hide secrets</text>
+  <path d="M371 66H463m-11-9l11 9-11 9" fill="none" stroke="#059669" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="525" cy="66" r="48" fill="#f8fafc" stroke="#334155" stroke-width="4"/>
+  <path transform="translate(499 40) scale(2.17)" d="M4 6l1.500 1.500L8 5M4 12l1.500 1.500L8 11M4 18l1.500 1.500L8 17M12 6h8M12 12h8M12 18h8" fill="none" stroke="#059669" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="525" y="152" font-size="27" text-anchor="middle" fill="#334155">check rules</text>
+  <path d="M581 66H673m-11-9l11 9-11 9" fill="none" stroke="#059669" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="735" cy="66" r="48" fill="#f8fafc" stroke="#334155" stroke-width="4"/>
+  <path transform="translate(709 40) scale(2.17)" d="M13 3H6v18h6M13 3l5 5v2M13 3v5h5M16 16m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0M18.200 18.200L21 21" fill="none" stroke="#059669" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="735" y="152" font-size="27" text-anchor="middle" fill="#334155">show evidence</text>
+</svg>

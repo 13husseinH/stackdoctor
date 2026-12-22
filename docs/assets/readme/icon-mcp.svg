@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-labelledby="title">
+  <title id="title">Icon: mcp</title>
+  <style>
+    text { font-family: ui-sans-serif,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; }
+    .mono { font-family: ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace; }
+  </style>
+  <rect width="48" height="48" rx="12" fill="#059669"/>
+  <path transform="translate(9.6 9.6) scale(1.2)" d="M9 7H6.500a5 5 0 0 0 0 10H9M15 7h2.500a5 5 0 0 1 0 10H15M8.500 12h7" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
