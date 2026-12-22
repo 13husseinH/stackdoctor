@@ -1,7 +1,7 @@
 # StackDoctor Architecture
 
 This document records the architectural decisions StackDoctor is built on.
-As of M7, the following exist:
+These parts exist:
 
 - **Compose discovery and secret redaction** (sections 1 and 6) back
   `stackdoctor scan`.
@@ -237,7 +237,7 @@ explicitly, removed from the MCP server's environment, and redacted from
 everything sent to any provider. Details per provider are in
 [providers.md](providers.md).
 
-**Gemini** is the first provider, through Google's official `google-genai`
+**Gemini** is the default provider, through Google's official `google-genai`
 SDK (`generate_content`), selected with `--provider gemini`. Its SDK is an
 optional extra (`stackdoctor-cli[gemini]`), imported only when that provider is
 chosen, so `scan`, `validate` and `mcp` need neither the SDK nor a key.

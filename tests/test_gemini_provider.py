@@ -350,7 +350,7 @@ def test_create_provider_without_the_sdk(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_install_hint_names_stackdoctor_cli_never_stackdoctor() -> None:
     # PyPI's "stackdoctor" is an unrelated project: installing it from there
     # would give users someone else's code. StackDoctor is "stackdoctor-cli".
-    hint = providers.INSTALL_HINT
+    hint = providers.install_hint(providers.GEMINI)
 
     assert re.search(r"(?<![\w-])stackdoctor\[", hint) is None
     assert "pip install" not in hint

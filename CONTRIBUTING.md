@@ -51,7 +51,7 @@ uv add --dev <package>    # development tool
 uv lock --upgrade-package <package>
 ```
 
-Only add dependencies the current milestone actually needs.
+Only add dependencies the change actually needs.
 
 ## Quality checks
 
@@ -73,8 +73,8 @@ code and explain why in a comment.
 ### Live Docker tests
 
 Tests marked `docker` run the real `docker compose config` against every
-fixture in `tests/fixtures/compose/`: `basic/` and each fault scenario in
-`faults/`. They check that the installed Compose version still produces the
+fixture in `tests/fixtures/compose/`: `basic/`, and each scenario in `faults/`
+and `benchmark/`. They check that the installed Compose version still produces the
 captured `config.json`, and that validation yields the fixture's
 `expected.json`. They need the Docker CLI with the Compose v2 plugin and do not
 start any containers.
@@ -88,8 +88,7 @@ uv run pytest --run-docker -m docker    # only the live tests
 
 If Docker or the Compose plugin is missing, they are skipped even with
 `--run-docker`, and `-ra` prints the reason. In CI they run in the separate
-Ubuntu-only `Docker integration` workflow, which is not part of `ci-success`
-yet.
+Ubuntu-only `Docker integration` workflow, which is not part of `ci-success`.
 
 ### Live Gemini tests
 
@@ -147,8 +146,8 @@ redacted `ComposeProject` to findings, registered in `ALL_RULES`.
 5. **Test the edges** in `tests/test_rules.py`, especially the cases that
    must *not* fire. Every fixture, including `basic`, must produce exactly its
    `expected.json`.
-6. **Document it** in `docs/fault-scenarios.md` and the rule table in the
-   README.
+6. **Document it** in `docs/fault-scenarios.md` and the rule table in
+   `docs/usage.md`.
 7. **Confirm it at runtime.** Add a `Scenario` to `tests/test_fault_runtime.py`
    with the symptom you documented, and run
    `uv run pytest --run-runtime -m runtime`. This starts the broken fixture in
