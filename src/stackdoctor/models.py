@@ -160,6 +160,17 @@ class Dependency(_Model):
 ProfileLookup = Literal["not_needed", "no_profiles", "read", "unreadable", "unlisted"]
 
 
+# Why a connection could not be judged (`stackdoctor.references`).
+UncheckedReason = Literal[
+    "inactive_profile",
+    "external_network",
+    "network_mode",
+    "unclear_connection",
+    "profiles_unreadable",
+    "browser_or_container",
+]
+
+
 class InactiveService(_Model):
     """A service that is not running because none of its profiles is active.
 

@@ -20,6 +20,7 @@ from stackdoctor.evidence import make_evidence
 from stackdoctor.models import ComposeProject, EvidenceRef, Finding, Service, Severity
 from stackdoctor.postgres import RULES as POSTGRES_RULES
 from stackdoctor.postgres import is_postgres
+from stackdoctor.references import networking
 
 Rule = Callable[[ComposeProject], Iterable[Finding]]
 
@@ -64,8 +65,8 @@ def no_shared_network(project: ComposeProject) -> Iterable[Finding]:
             by_pair.setdefault((ref.source, ref.target), []).append(ref)
 
     for (source, target), refs in sorted(by_pair.items()):
-        source_net = _networking(services, source)
-        target_net = _networking(services, target)
+        source_net = networking(services, source)
+        target_net = networking(services, target)
         if source_net is None or target_net is None:
             continue  # a network mode StackDoctor does not model
         (source_mode, source_networks), (target_mode, target_networks) = source_net, target_net
@@ -265,27 +266,6 @@ def _dns_names(project: ComposeProject) -> set[str]:
         for aliases in service.network_aliases.values():
             names.update(aliases)
     return names
-
-
-def _networking(services: dict[str, Service], name: str) -> tuple[str, frozenset[str]] | None:
-    """How a service is networked, following `network_mode: service:<x>`.
-
-    Returns ("compose", networks) for normal Compose networking, ("host", {})
-    or ("none", {}) for those modes, and None for anything not modeled (for
-    example `container:<id>`, or a `service:` loop).
-    """
-    seen: set[str] = set()
-    while name in services and name not in seen:
-        seen.add(name)
-        mode = services[name].network_mode
-        if mode is None:
-            return "compose", frozenset(services[name].networks)
-        if mode in ("host", "none"):
-            return mode, frozenset()
-        if not mode.startswith("service:"):
-            return None
-        name = mode.removeprefix("service:")
-    return None
 
 
 def _container_ports(service: Service) -> set[int]:
