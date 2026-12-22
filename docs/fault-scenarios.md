@@ -42,15 +42,17 @@ below (see [Runtime confirmation](#runtime-confirmation)).
   `*_HOST` / `*_ADDR` variable that is a single label (no dot), is not
   loopback or an IP address, and matches no service name, network alias,
   container name, `hostname` or `links` alias. In a URL with several hosts, each
-  one is checked. When a close match exists, the hint
-  suggests it ("Did you mean postgres?"). Otherwise it suggests `extra_hosts`,
-  for a device outside the project.
+  one is checked.
+- **Hint.** A similar name ("Did you mean postgres?"), or the service with that
+  port or type, or the names of the other services. Without a similar name, or
+  with a short one, it also mentions `extra_hosts`, for a device outside the
+  project.
 - **Not an error.** The connection is listed as
   ["couldn't check"](usage.md#connections-it-couldnt-check) when the host may
   exist anyway (an inactive profile, an `external` network, `network_mode`), or
   when the setting is not clearly a connection. A URL is clear if it has a known
-  type (`docker://node:16` is an image, not a connection); a bare `*_HOST` is clear if the service also has a
-  matching user or password variable. Names from `extra_hosts` and
+  type (`docker://node:16` is an image, not a connection); a bare `*_HOST` is
+  clear if the service also has a matching user or password variable. Names from `extra_hosts` and
   `external_links`, default container names such as `shop-db-1`, and buckets in
   URLs such as `s3://`, are not reported.
 - **Evidence.** The environment variable.
@@ -76,6 +78,9 @@ below (see [Runtime confirmation](#runtime-confirmation)).
   skipped, and so is a name that the caller maps itself in `extra_hosts` or
   `external_links`. If several services answer to a name, the one on a common
   network counts.
+- **Hint.** A shared network, or what fits the `network_mode`, because Compose
+  refuses `networks` next to it: a published port, `host.docker.internal`, or
+  removing `none`.
 - **Evidence.** The referring variables, plus both services' `networks` (or
   `network_mode`).
 
@@ -115,7 +120,7 @@ below (see [Runtime confirmation](#runtime-confirmation)).
   reported, on a port that only the service itself declares. Bind, listen and
   advertised addresses (`BIND_*`, `LISTEN_*`, `*_ADVERTISED_*`, a bare `HOST`) and
   `*_ROOT_HOST` are never considered. When exactly one other service listens on the
-  port, the hint names it.
+  port, or runs the image for that type of URL, the hint names it.
 - **Severity.** Warning, because sidecar patterns can make it intentional.
 - **Evidence.** The environment variable.
 

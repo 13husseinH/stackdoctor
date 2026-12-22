@@ -12,23 +12,34 @@ sure, they report a warning or nothing, rather than guess. Whether an unknown or
 localhost address can be judged at all is decided in `stackdoctor.references`.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from stackdoctor.dependencies import (
     HostReference,
-    declared_ports,
     find_host_references,
     network_owner,
 )
 from stackdoctor.evidence import make_evidence
 from stackdoctor.models import ComposeProject, EvidenceRef, Finding, Service, Severity
+from stackdoctor.postgres import (
+    POSTGRES_DEFAULT_PORT,
+    container_ports,
+    customization,
+    is_postgres,
+)
 from stackdoctor.postgres import RULES as POSTGRES_RULES
-from stackdoctor.postgres import customization, is_postgres
-from stackdoctor.references import assess_references, close_name, networking
+from stackdoctor.references import (
+    SHORT_NAME,
+    address,
+    assess_references,
+    likely_service,
+    networking,
+    similar_name_hint,
+)
 
 Rule = Callable[[ComposeProject], Iterable[Finding]]
 
-POSTGRES_DEFAULT_PORT = 5432
+MAX_NAMES_IN_HINT = 5
 
 
 # --- SD101 -------------------------------------------------------------------------
@@ -41,15 +52,13 @@ def unknown_host(project: ComposeProject) -> Iterable[Finding]:
         ref = item.reference
         if item.outcome != "problem" or ref.category != "unknown":
             continue
-        close = close_name(project, ref.host)
+        close = similar_name_hint(project, ref.host)
+        hints = [close or _services_hint(project, ref)]
         # Docker takes extra_hosts only on the service that owns the network.
         owner = network_owner(services, ref.source)
-        if close:
-            hint = f'Did you mean "{close}"?'
-        elif services[owner].network_mode == "none":
-            hint = None
-        else:
-            hint = (
+        # A short name is easily similar to another one by accident.
+        if services[owner].network_mode != "none" and (not close or len(ref.host) < SHORT_NAME):
+            hints.append(
                 f'If "{ref.host}" is a device outside this project, add it to extra_hosts '
                 f'on {owner}, for example "{ref.host}:192.168.1.20".'
             )
@@ -63,9 +72,26 @@ def unknown_host(project: ComposeProject) -> Iterable[Finding]:
                 "inside the container."
             ),
             service=ref.source,
-            hint=hint,
+            hint=" ".join(hint for hint in hints if hint) or None,
             evidence=(_env_evidence(project, ref),),
         )
+
+
+def _services_hint(project: ComposeProject, ref: HostReference) -> str | None:
+    """The service that is probably meant, or the names there are."""
+    meant = likely_service(project, ref)
+    if meant:
+        return f"If you meant {meant}, use {address(meant, ref.port)}."
+    services = {service.name: service for service in project.services}
+    own = {ref.source, network_owner(services, ref.source)}
+    names = sorted(services.keys() - own)
+    if not names:
+        return None
+    if len(names) == 1:
+        return f"The other service here is {names[0]}."
+    shown = names[:MAX_NAMES_IN_HINT]
+    last = f"{len(names) - len(shown)} more" if len(names) > len(shown) else shown.pop()
+    return f"The other services here are {', '.join(shown)} and {last}."
 
 
 # --- SD102 -------------------------------------------------------------------------
@@ -104,13 +130,47 @@ def no_shared_network(project: ComposeProject) -> Iterable[Finding]:
                 f"but {reason}. The name will not resolve."
             ),
             service=source,
-            hint=f"Attach {source} and {target} to a shared network.",
+            hint=_network_hint(services, refs, source_mode, target_mode),
             evidence=(
                 *(_env_evidence(project, ref) for ref in refs),
                 _network_evidence(project, services[source]),
                 _network_evidence(project, services[target]),
             ),
         )
+
+
+def _network_hint(
+    services: Mapping[str, Service], refs: Sequence[HostReference], source_mode: str, mode: str
+) -> str:
+    """What makes the target reachable. Compose refuses `networks` with `network_mode`."""
+    ref = refs[0]
+    target = services[ref.target or ""]
+    # Networks, ports and extra_hosts belong to the service that owns the network.
+    owner, target_owner = network_owner(services, ref.source), network_owner(services, target.name)
+    for name, its_mode in ((owner, source_mode), (target_owner, mode)):
+        if its_mode == "none":
+            return f"Remove network_mode: none from {name}."
+    if mode == "host":
+        if source_mode == "host":
+            return f"Use {address('127.0.0.1', ref.port)}."
+        return (
+            f'Use host.docker.internal instead of "{ref.host}", and add '
+            f'"host.docker.internal:host-gateway" to extra_hosts on {owner}.'
+        )
+    if source_mode == "host":
+        for port in services[target_owner].ports:
+            if port.published and port.target == ref.port:
+                ip = port.host_ip if port.host_ip not in (None, "", "0.0.0.0", "::") else None
+                return (
+                    f"Use {ip or '127.0.0.1'}:{port.published}, where {target.name} is published "
+                    "on the host."
+                )
+        what = f"port {ref.port}" if ref.port else "the port"
+        return (
+            f"Publish {what} of {target_owner} on the host, and use 127.0.0.1 with the "
+            "published port."
+        )
+    return f"Attach {owner} and {target_owner} to a shared network."
 
 
 # --- SD103 -------------------------------------------------------------------------
@@ -125,8 +185,8 @@ def host_port_used_internally(project: ComposeProject) -> Iterable[Finding]:
         if ref.target == ref.source or ref.mapped:
             continue  # its own public address, or a port on the host
         target = services[ref.target]
-        container_ports = _container_ports(target)
-        if ref.port in container_ports:
+        known_ports = container_ports(target)
+        if ref.port in known_ports:
             continue
         published = [
             index
@@ -180,18 +240,10 @@ def localhost_reference(project: ComposeProject) -> Iterable[Finding]:
         ref = item.reference
         if item.outcome != "problem" or ref.category != "loopback":
             continue
-        candidates = (
-            sorted(
-                service.name
-                for service in project.services
-                if service.name != ref.source and ref.port in _container_ports(service)
-            )
-            if ref.port is not None
-            else []
-        )
+        meant = likely_service(project, ref)
         hint = (
-            f"If you meant {candidates[0]}, use {candidates[0]}:{ref.port}."
-            if len(candidates) == 1
+            f"If you meant {meant}, use {address(meant, ref.port)}."
+            if meant
             else "Use the target service's name instead of localhost."
         )
         yield Finding(
@@ -268,13 +320,3 @@ def _env_evidence(project: ComposeProject, ref: HostReference) -> EvidenceRef:
 def _network_evidence(project: ComposeProject, service: Service) -> EvidenceRef:
     field = "network_mode" if service.network_mode else "networks"
     return make_evidence(project, "services", service.name, field)
-
-
-def _container_ports(service: Service) -> set[int]:
-    ports = declared_ports(service)
-    if is_postgres(service):
-        ports.add(service.command_port or POSTGRES_DEFAULT_PORT)
-        pgport = service.environment.get("PGPORT")
-        if pgport and pgport.isdigit():
-            ports.add(int(pgport))
-    return ports

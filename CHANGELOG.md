@@ -62,8 +62,9 @@ judge. It now says that it couldn't check it, why, and what to do.
 - When a host matches nothing, `scan`, `validate` and the MCP tools ask Compose
   about services behind inactive profiles. This takes one or two more read-only
   `docker compose config` commands (one, to list the profiles, always runs).
-- An unknown-host error (SD101) with no similar name now suggests
-  `extra_hosts`, for a device outside the project.
+- An unknown-host error (SD101) with no similar name now names the service that
+  is probably meant, or the services there are, and suggests `extra_hosts`, for a
+  device outside the project.
 
 ### Changed
 
@@ -114,6 +115,11 @@ What `validate` reports now, compared with 1.0.1:
   database given in a file, a client that uses the `postgres` image, or a port
   set in the command. With several URLs in one variable, each is compared with its
   own user and database.
+- The hint for services without a shared network (SD102) fits their
+  `network_mode`. Before, it suggested a change that Compose refuses.
+- Names are no longer called similar because of a shared prefix or two common
+  letters (`mail` and `main`). Upper and lower case no longer matter, and the hint
+  says if the service is behind an inactive profile.
 - Every host in a URL such as `mongodb://a,b` is checked, and so are URLs in
   quotes, lists and brackets.
 - Compose errors show the project's path again instead of `[REDACTED]`.

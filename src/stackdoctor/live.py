@@ -36,7 +36,7 @@ from stackdoctor.discovery import (
 from stackdoctor.evidence import config_item, make_item_evidence
 from stackdoctor.models import ComposeProject, EvidenceItem, Finding, LiveSummary, Severity
 from stackdoctor.pglog import LOG_TAIL_LINES, parse_events
-from stackdoctor.postgres import is_postgres
+from stackdoctor.postgres import POSTGRES_DEFAULT_PORT, is_postgres
 from stackdoctor.probes import (
     MAX_PROBE_CONTAINERS,
     Target,
@@ -49,7 +49,6 @@ from stackdoctor.probes import (
     run_probe,
 )
 from stackdoctor.references import assess_references
-from stackdoctor.rules import POSTGRES_DEFAULT_PORT
 
 DEFAULT_BUDGET_SECONDS = 60.0
 TCP_TIMEOUT_SECONDS = 3.0

@@ -171,7 +171,7 @@ def test_message_hint_and_evidence(
     assert paths == [f"services.api.environment.{item.variable}", *([evidence] if evidence else [])]
 
 
-def test_the_localhost_hint_names_no_service() -> None:
+def test_the_localhost_hint_names_the_service_on_that_port() -> None:
     config = {
         "name": "demo",
         "services": {
@@ -183,14 +183,16 @@ def test_the_localhost_hint_names_no_service() -> None:
     item = only(validate_project(parse_compose_config(config)))
 
     assert (item.rule_id, item.reason) == ("SD104", "browser_or_container")
-    assert "backend" not in f"{item.message} {item.hint}"
+    assert item.hint == "Keep it in the first two cases. If you meant backend, use backend:8000."
 
 
 @pytest.mark.parametrize("name", ["cachee", "c11"])
 def test_a_typo_of_an_inactive_service_gets_a_hint(name: str) -> None:
     report = validate({"REDIS_HOST": name}, inactive_services=[FULL], profile_lookup="read")
 
-    assert only(report).hint == f'Did you mean "{name[:-1]}"?'
+    assert only(report).hint == (
+        f'Did you mean "{name[:-1]}"? It only runs with the profile "full", which is not active.'
+    )
 
 
 def test_a_typo_of_a_network_alias_gets_a_hint() -> None:
