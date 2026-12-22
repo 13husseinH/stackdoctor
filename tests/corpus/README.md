@@ -15,8 +15,8 @@ uv run python scripts/corpus.py capture   # rewrite the captures below
 ```
 
 Each `<source>/<project>/` holds `config.json` (the sanitized capture) and
-`expected.json` (the reviewed findings, in the same shape as the fault
-fixtures). Only sources whose license allows redistributing derived files are
+`expected.json` (the reviewed findings and unchecked connections, in the same
+shape as the fault fixtures). Only sources whose license allows redistributing derived files are
 captured here.
 
 ## Sources and attribution

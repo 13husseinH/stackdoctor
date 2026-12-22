@@ -44,6 +44,7 @@ def test_every_manifest_project_is_captured() -> None:
 @pytest.mark.parametrize("capture", CAPTURES, ids=lambda p: p.name)
 def test_capture_yields_the_reviewed_findings(capture: Path) -> None:
     report = validate_project(parse_compose_config(load(capture / "config.json")))
+    expected = load(capture / "expected.json")
 
     check_report(report)
     assert [
@@ -54,7 +55,11 @@ def test_capture_yields_the_reviewed_findings(capture: Path) -> None:
             "evidence": [list(ref.path) for ref in f.evidence],
         }
         for f in report.findings
-    ] == load(capture / "expected.json")["findings"]
+    ] == expected["findings"]
+    assert [
+        {"rule_id": u.rule_id, "service": u.service, "variable": u.variable, "reason": u.reason}
+        for u in report.unchecked
+    ] == expected["unchecked"]
 
 
 @pytest.mark.parametrize("capture", CAPTURES, ids=lambda p: p.name)

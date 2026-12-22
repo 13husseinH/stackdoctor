@@ -5,6 +5,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      python:
+        patterns: ["*"]
+        # On its own: .pre-commit-config.yaml must get the same version.
+        exclude-patterns: ["ruff"]
 
   # SHA-pinned actions in .github/workflows; Dependabot updates the SHA and
   # the trailing version comment together.
@@ -12,3 +17,6 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      actions:
+        patterns: ["*"]

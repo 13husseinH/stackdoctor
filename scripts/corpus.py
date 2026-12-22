@@ -9,10 +9,10 @@ to a commit, and the projects inside it. Three commands:
 
 ``fetch`` clones into .corpus-cache/ (gitignored). ``run`` calls the real CLI
 on each checkout and classifies the outcome: ``ok``, ``discovery_failed``
-(exit 3, an expected failure such as a missing variable) or ``crash`` (a
-traceback or an exit code StackDoctor does not define). It also reports
-findings that differ from the committed expected.json. It exits 1 on any
-crash or difference. ``capture`` writes, per project, a sanitized config.json
+(exit 3) or ``crash`` (a traceback or an exit code StackDoctor does not
+define). It also reports findings and unchecked connections that differ from the
+committed expected.json. It exits 1 unless every project is ``ok``: a project
+that can no longer be read was not checked. ``capture`` writes, per project, a sanitized config.json
 and its expected.json into tests/corpus/<source>/<project>/, which the
 Docker-free unit tests use.
 
@@ -214,15 +214,18 @@ def capture(project: Project) -> None:
     sanitizer.check(data)
     project.capture_dir.mkdir(parents=True, exist_ok=True)
     (project.capture_dir / "config.json").write_text(text, encoding="utf-8", newline="\n")
-    expected = expected_findings(json.loads(text))
+    expected = expected_results(json.loads(text))
     (project.capture_dir / "expected.json").write_text(
         json.dumps(expected, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
-    print(f"{project.name}: {len(expected['findings'])} finding(s)")
+    print(
+        f"{project.name}: {len(expected['findings'])} finding(s), "
+        f"{len(expected['unchecked'])} unchecked"
+    )
 
 
-def expected_findings(config: Any) -> dict[str, Any]:
-    """Findings in the same shape as the fault fixtures' expected.json."""
+def expected_results(config: Any) -> dict[str, Any]:
+    """Findings and unchecked connections, as the fault fixtures' expected.json."""
     report = validate_project(parse_compose_config(config))
     return {
         "findings": [
@@ -233,7 +236,16 @@ def expected_findings(config: Any) -> dict[str, Any]:
                 "evidence": [list(ref.path) for ref in f.evidence],
             }
             for f in report.findings
-        ]
+        ],
+        "unchecked": [
+            {
+                "rule_id": u.rule_id,
+                "service": u.service,
+                "variable": u.variable,
+                "reason": u.reason,
+            }
+            for u in report.unchecked
+        ],
     }
 
 
@@ -260,15 +272,23 @@ def run(project: Project) -> Outcome:
         if completed.returncode == EXIT_DISCOVERY_FAILED:
             return Outcome(project.name, "discovery_failed", completed.stderr.strip()[:200])
     report = json.loads(completed.stdout)
-    found = [(f["rule_id"], f["severity"], f["service"]) for f in report["findings"]]
+    found = _summary(report)
     expected_file = project.capture_dir / "expected.json"
     if not expected_file.exists():
         return Outcome(project.name, "changed", "no committed capture")
     expected = json.loads(expected_file.read_text(encoding="utf-8"))
-    wanted = [(f["rule_id"], f["severity"], f["service"]) for f in expected["findings"]]
+    wanted = _summary(expected)
     if found != wanted:
         return Outcome(project.name, "changed", f"found {found}, expected {wanted}")
-    return Outcome(project.name, "ok", ", ".join(f"{r} {s}" for r, _, s in found))
+    return Outcome(project.name, "ok", ", ".join(f"{line[0]} {line[2]}" for line in found))
+
+
+def _summary(results: dict[str, Any]) -> list[tuple[str, ...]]:
+    """What must not change: every finding, then every unchecked connection."""
+    return [(f["rule_id"], f["severity"], f["service"]) for f in results["findings"]] + [
+        (u["rule_id"], "unchecked", u["service"], u["variable"], u["reason"])
+        for u in results["unchecked"]
+    ]
 
 
 # --- helpers -------------------------------------------------------------------------
@@ -366,12 +386,12 @@ def main() -> None:
     for outcome in outcomes:
         print(f"{outcome.status:<17}{outcome.project:<32}{outcome.detail}")
     counts = {s: sum(o.status == s for o in outcomes) for s in ("ok", "discovery_failed")}
-    bad = [o for o in outcomes if o.status in ("crash", "changed")]
+    other = len(outcomes) - sum(counts.values())
     print(
         f"\n{len(outcomes)} projects: {counts['ok']} ok, "
-        f"{counts['discovery_failed']} discovery failed, {len(bad)} crashed or changed"
+        f"{counts['discovery_failed']} discovery failed, {other} crashed or changed"
     )
-    sys.exit(1 if bad else 0)
+    sys.exit(0 if outcomes and counts["ok"] == len(outcomes) else 1)
 
 
 if __name__ == "__main__":
