@@ -151,7 +151,16 @@ A client is a service with a connection URL to a PostgreSQL service, or a
 `<P>_HOST` variable naming one, together with optional `<P>_USER`,
 `<P>_PASSWORD` (or `_PASS`, `_PASSWD`, `_PWD`) and `<P>_NAME` (or `_DB`,
 `_DATABASE`, `_DBNAME`) variables, for example `DB_HOST`, `DB_USER`,
-`DB_PASSWORD`, `DB_NAME`.
+`DB_PASSWORD`, `DB_NAME`. If a variable has several URLs, each has its own user
+and database, and their passwords are not compared.
+
+SD106 to SD108 only judge the official `postgres` image. A service with a
+`build`, another image named `postgres` (such as `supabase/postgres`), or its own
+entrypoint or program may create other users and databases. So may files in
+`/docker-entrypoint-initdb.d/`. A login that does not match such a service is
+listed as one that couldn't be checked (`customized_postgres`), except for a
+wrong password next to init scripts, which rarely change it. A user or database
+given with `POSTGRES_USER_FILE` or `POSTGRES_DB_FILE` is unknown and not compared.
 
 ### Comparing passwords without seeing them
 
@@ -170,10 +179,11 @@ nothing else. Empty values and `*_FILE` paths get no label.
   `FATAL: password authentication failed for user "app"`.
 - **Why Compose accepts it.** Compose does not know the two values are related.
 - **Detection.** For each client, if its user differs from the user the server
-  creates, the rule reports a **warning** (an init script may have created that
+  creates, the rule reports a **warning** (an earlier setup may have created that
   user) and does not compare passwords, which would be meaningless. Otherwise,
   if the client's password label differs from the label of the server's
-  `POSTGRES_PASSWORD`, it reports an **error**.
+  `POSTGRES_PASSWORD`, it reports an **error**, or a **warning** if the client's
+  user is unknown. URLs are decoded first, so `%40` equals `@`.
 - **Evidence.** Both equality labels (`services.api.secret_labels.DATABASE_URL`
   and `services.db.secret_labels.POSTGRES_PASSWORD`), or both user settings.
 - **Limits.** No comparison when the server uses `POSTGRES_PASSWORD_FILE`
@@ -205,8 +215,8 @@ nothing else. Empty values and `*_FILE` paths get no label.
 - **Detection.** A client's database (URL path or `<P>_NAME` variable) differs
   from the database the server creates. Skipped when the user is also unknown
   (SD106 reports that).
-- **Severity.** Warning: an init script (`/docker-entrypoint-initdb.d/`) may
-  create more databases.
+  The built-in databases `postgres` and `template1` always exist.
+- **Severity.** Warning: an earlier setup may have created more databases.
 - **Evidence.** The client's database setting, and the server's `POSTGRES_DB`
   (or its environment, when the default applies).
 

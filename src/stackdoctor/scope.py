@@ -9,6 +9,7 @@ were not looked at. Notices are not problems and never affect the exit code.
 from collections.abc import Iterator
 
 from stackdoctor.models import Checked, ComposeProject, Notice
+from stackdoctor.postgres import unjudged_servers
 from stackdoctor.references import checked_connections
 
 # Names shown in a message. The notice itself carries all of them.
@@ -49,6 +50,14 @@ def _notices(project: ComposeProject, unchecked: int) -> Iterator[Notice]:
             message=f"Services behind inactive profiles were not checked: {_list(names)}. "
             "To check them too, add them to COMPOSE_PROFILES.",
             names=names,
+        )
+    servers = unjudged_servers(project)
+    if servers:
+        yield Notice(
+            kind="customized_postgres",
+            message=f"No password is set for {_list(servers)}. That was not judged, because "
+            "StackDoctor only knows the official postgres image.",
+            names=servers,
         )
     parts = [
         _count(number, noun)

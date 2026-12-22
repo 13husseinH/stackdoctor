@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import unquote
 
 from pydantic import ValidationError
 
@@ -62,6 +63,9 @@ MAX_STDERR_CHARS = 2000
 _CONFIG_JSON = ("config", "--format", "json")
 # What Compose allows as a profile name.
 _PROFILE_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
+_INIT_SCRIPTS = "/docker-entrypoint-initdb.d/"
+# `-p 5433`, `-c port=5433` or `--port=5433` in a `postgres` command.
+_POSTGRES_PORT = re.compile(r"(?:^| )(?:-p ?|(?:-c ?|--)port ?= ?)(\d{1,5})(?= |$)")
 # `The "NAME" variable is not set.`, a warning that Compose prints on success.
 _UNSET_VARIABLE = re.compile(r'The \\?"([A-Za-z_][A-Za-z0-9_]*)\\?" variable is not set')
 _USUAL_NAME = re.compile(r"[A-Z]+|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
@@ -327,6 +331,13 @@ def _secret_labels(specs: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str
     sensitive variable means it is empty.
     """
     labels: dict[str, dict[str, str]] = {name: {} for name in specs}
+    whole_values = {
+        value
+        for spec in specs.values()
+        if isinstance(spec.get("environment"), dict)
+        for variable, value in spec["environment"].items()
+        if isinstance(value, str) and is_sensitive_key(variable)
+    }
     assigned: dict[str, str] = {}
     for name, spec in specs.items():
         environment = spec.get("environment")
@@ -338,6 +349,11 @@ def _secret_labels(specs: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str
             passwords = url_passwords(value)
             if passwords:
                 secret = passwords[0]
+                # Special characters are encoded in a URL, but not elsewhere. A
+                # password with a `%` that was never encoded stays as it is.
+                decoded = unquote(secret)
+                if decoded in whole_values or secret not in whole_values:
+                    secret = decoded
             elif is_sensitive_key(variable) and not variable.upper().endswith("_FILE"):
                 secret = value
             else:
@@ -420,7 +436,33 @@ def _parse_service(name: str, spec: Mapping[str, Any], secret_labels: dict[str, 
             external_links=_external_links(spec.get("external_links"), f"{where}.external_links"),
             secret_labels=secret_labels,
             hidden_addresses=hidden_addresses(environment),
+            has_init_scripts=_has_init_scripts(spec),
+            **_command_facts(spec),
         )
+
+
+def _has_init_scripts(spec: Mapping[str, Any]) -> bool:
+    """Whether something is mounted where the postgres image looks for scripts."""
+    for key in ("volumes", "configs", "secrets"):
+        mounts = spec.get(key)
+        for mount in mounts if isinstance(mounts, list) else []:
+            target = mount.get("target") if isinstance(mount, dict) else None
+            if isinstance(target, str) and f"{target}/".startswith(_INIT_SCRIPTS):
+                return True
+    return False
+
+
+def _command_facts(spec: Mapping[str, Any]) -> dict[str, Any]:
+    """What the PostgreSQL rules need from the command, which itself is not kept."""
+    command = spec.get("command")
+    words = [str(word) for word in command] if isinstance(command, list) else []
+    # The image's entrypoint adds `postgres` in front of options.
+    is_server = not words or words[0] == "postgres" or words[0].startswith("-")
+    port = _POSTGRES_PORT.search(" ".join(words)) if is_server else None
+    return {
+        "runs_other_program": bool(spec.get("entrypoint")) or not is_server,
+        "command_port": int(port[1]) if port else None,
+    }
 
 
 def _extra_hosts(value: object, where: str) -> tuple[str, ...]:

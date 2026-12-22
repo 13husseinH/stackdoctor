@@ -108,6 +108,7 @@ They are not problems: they never change the exit code, even with
 | `unclear_connection` | The setting may not be a connection. A bare `*_HOST` with no matching `*_USER` or `*_PASSWORD` can mean something else, as `VIRTUAL_HOST` does. So can a URL type StackDoctor does not know. |
 | `profiles_unreadable` | The project uses profiles, but Compose could not list the services behind them. |
 | `empty_host` | The address has a login and a port, but no host, often because a variable is not set. |
+| `customized_postgres` | The user, password or database does not match the PostgreSQL service, but that service has init scripts, its own command or build, or an image other than the official one, and may be set up differently. |
 | `hidden_address` | The address is hidden because its variable is named like a secret (`AUTH_URL`, `*_DSN`), or because a part of it may be a password. |
 | `browser_or_container` | A web address on `localhost` is right for a browser on your machine, and wrong for another container. |
 

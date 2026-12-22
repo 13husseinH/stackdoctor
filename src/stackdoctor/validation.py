@@ -15,6 +15,7 @@ from stackdoctor import rules as rules_module
 from stackdoctor.evidence import check_report, config_item
 from stackdoctor.live import Snapshot, dns_answers, live_findings
 from stackdoctor.models import ComposeProject, Severity, UncheckedConnection, ValidationReport
+from stackdoctor.postgres import unchecked_logins
 from stackdoctor.references import unchecked_connections
 from stackdoctor.rules import Rule
 from stackdoctor.scope import checked, notices
@@ -49,7 +50,7 @@ def validate_project(
     answered = dns_answers(live) if live is not None else frozenset()
     unchecked = tuple(
         item
-        for item in unchecked_connections(project)
+        for item in (*unchecked_connections(project), *unchecked_logins(project))
         if not (item.reason == "external_network" and (item.service, item.host) in answered)
     )
     report = ValidationReport(

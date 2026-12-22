@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from stackdoctor.discovery import parse_compose_config
 from stackdoctor.evidence import check_report
-from stackdoctor.models import ComposeProject, Finding, Service
+from stackdoctor.models import ComposeProject, Finding, Service, ValidationReport
 from stackdoctor.postgres import credential_mismatch, database_mismatch, missing_superuser_password
 from stackdoctor.validation import validate_project
 
@@ -207,10 +207,7 @@ def test_missing_or_empty_password(
     ],
 )
 def test_password_present_or_not_the_official_image(services: dict[str, Any]) -> None:
-    findings = list(missing_superuser_password(project(**services)))
-
-    expected = 1 if services["db"]["image"].endswith("team/postgres:17") else 0
-    assert len(findings) == expected
+    assert list(missing_superuser_password(project(**services))) == []
 
 
 # --- SD108 database mismatch --------------------------------------------------------------
@@ -269,3 +266,198 @@ def test_full_reports_with_postgres_findings_check_out() -> None:
         ("SD107", "warning", "other"),
         ("SD108", "warning", "api"),
     ]
+
+
+# --- Correct projects that were reported before --------------------------------------------
+
+
+def report(client: dict[str, str], **server: Any) -> ValidationReport:
+    environment = {"POSTGRES_USER": "app", "POSTGRES_PASSWORD": PW_A}
+    spec = {**db(**{**environment, **server.pop("environment", {})}), **server}
+    result = validate_project(project(api=api(**client), db=spec))
+    check_report(result)
+    return result
+
+
+@pytest.mark.parametrize(
+    ("client", "server"),
+    [
+        # Encoded in the URL, as it must be, and plain on the server.
+        ({"A_URL": "postgres://my%2Duser:SDF%40X%2F1@db/my%2Ddb"}, ("my-user", "SDF@X/1", "my-db")),
+        # A % that was never encoded.
+        ({"A_URL": "postgres://app:SDF%40X@db/app"}, ("app", "SDF%40X", "app")),
+    ],
+)
+def test_url_parts_are_decoded(client: dict[str, str], server: tuple[str, str, str]) -> None:
+    names = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
+
+    result = report(client, environment=dict(zip(names, server, strict=True)))
+
+    assert result.findings == ()
+
+
+@pytest.mark.parametrize("database", ["postgres", "template1"])
+def test_built_in_databases_exist(database: str) -> None:
+    client = {"DATABASE_URL": f"postgres://app:{PW_A}@db/{database}"}
+
+    assert report(client).findings == ()
+
+
+@pytest.mark.parametrize(
+    "environment",
+    [
+        {"POSTGRES_USER": None, "POSTGRES_USER_FILE": "/run/secrets/u"},
+        {"POSTGRES_DB_FILE": "/run/secrets/d"},
+    ],
+)
+def test_settings_in_files_are_unknown(environment: dict[str, str | None]) -> None:
+    user = "shop" if "POSTGRES_USER_FILE" in environment else "app"
+    client = {"DATABASE_URL": f"postgres://{user}:{PW_A}@db/shop"}
+
+    result = report(client, environment=environment)
+
+    assert (result.findings, result.unchecked) == ((), ())
+
+
+INIT = {"type": "bind", "source": "./init", "target": "/docker-entrypoint-initdb.d"}
+OTHER_USER = {"DATABASE_URL": f"postgres://shop:{PW_B}@db/shop"}
+OTHER_DATABASE = {"DB_HOST": "db", "DB_USER": "app", "DB_NAME": "shop"}
+
+
+@pytest.mark.parametrize(
+    ("server", "cause"),
+    [
+        ({"volumes": [INIT]}, "has_init_scripts"),
+        ({"volumes": [{**INIT, "target": INIT["target"] + "/a.sql"}]}, "has_init_scripts"),
+        ({"configs": [{"source": "a", "target": INIT["target"] + "/a.sql"}]}, "has_init_scripts"),
+        ({"image": "supabase/postgres:17"}, "image"),
+        ({"build": {"context": "."}}, "has_build"),
+        ({"entrypoint": ["/my-entrypoint.sh"]}, "runs_other_program"),
+        ({"command": ["sh", "-c", f"start {PW_B}"]}, "runs_other_program"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("client", "rule"), [(OTHER_USER, "SD106"), (OTHER_DATABASE, "SD108")], ids=["user", "database"]
+)
+def test_a_customized_server_is_not_judged(
+    client: dict[str, str], rule: str, server: dict[str, Any], cause: str
+) -> None:
+    result = report(client, **server)
+
+    assert result.findings == ()
+    (item,) = result.unchecked
+    assert (item.rule_id, item.reason, item.service) == (rule, "customized_postgres", "api")
+    assert (item.variable, item.host) == (next(iter(client)), "db")
+    assert item.evidence[-1].path == ("services", "db", cause)
+    assert PW_B not in result.model_dump_json()
+
+
+def test_a_customized_server_that_matches_is_not_listed() -> None:
+    client = {"DATABASE_URL": f"postgres://app:{PW_A}@db/app"}
+
+    assert report(client, volumes=[INIT]).unchecked == ()
+
+
+def test_init_scripts_do_not_excuse_a_wrong_password() -> None:
+    client = {"DATABASE_URL": f"postgres://app:{PW_B}@db/app"}
+
+    assert ids(report(client, volumes=[INIT]).findings) == [("SD106", "error", "api")]
+
+
+@pytest.mark.parametrize("command", [["postgres", "-c", "max_connections=9"], ["-c", "a=b"], None])
+@pytest.mark.parametrize("image", ["postgres", "docker.io/library/postgres:17@sha256:0a"])
+def test_the_official_image_with_options_is_judged(command: list[str] | None, image: str) -> None:
+    assert ids(report(OTHER_USER, command=command, image=image).findings) == [
+        ("SD106", "warning", "api")
+    ]
+
+
+@pytest.mark.parametrize("port", [["-p", "5433"], ["-p5433"], ["-c", "port=5433"]])
+def test_a_port_in_the_command_is_known(port: list[str]) -> None:
+    client = {"DATABASE_URL": f"postgres://app:{PW_A}@db:5433/app"}
+
+    assert report(client, command=["postgres", *port]).findings == ()
+    assert ids(report(client).findings) == [("SD103", "warning", "api")]
+
+
+def test_a_client_that_uses_the_postgres_image_needs_no_password() -> None:
+    backup = {"image": "postgres:17", "entrypoint": ["pg_dump"], "networks": NETWORKS}
+
+    result = validate_project(project(backup=backup))
+
+    assert result.findings == ()
+
+
+def test_an_unknown_postgres_image_without_a_password_is_noted() -> None:
+    spec = {"image": "team/postgres:17", "networks": NETWORKS}
+
+    result = validate_project(project(db=spec, other=db(POSTGRES_PASSWORD=PW_A)))
+
+    assert result.findings == ()
+    assert [n.names for n in result.notices if n.kind == "customized_postgres"] == [("db",)]
+
+
+@pytest.mark.parametrize(
+    "client",
+    [
+        {"DB_HOST": "db", "DB_LOGIN": "shop", "DB_PASSWORD": PW_B},
+        {"DATABASE_URL": f"postgres://:{PW_B}@db/app"},
+    ],
+)
+def test_a_password_without_a_known_user_is_a_warning(client: dict[str, str]) -> None:
+    (finding,) = report(client).findings
+
+    assert ids([finding]) == [("SD106", "warning", "api")]
+    assert "another user" in (finding.hint or "")
+
+
+def test_each_url_in_a_list_has_its_own_user_and_database() -> None:
+    urls = f"postgres://one:{PW_A}@db1/one,postgres://two:{PW_B}@db2/two"
+    servers = {
+        "db1": db(POSTGRES_USER="one", POSTGRES_PASSWORD=PW_A),
+        "db2": db(POSTGRES_USER="two", POSTGRES_PASSWORD=PW_B),
+    }
+
+    assert validate_project(project(api=api(URLS=urls), **servers)).findings == ()
+    wrong = urls.replace("@db2/two", "@db2/three")
+    (finding,) = validate_project(project(api=api(URLS=wrong), **servers)).findings
+    assert (finding.rule_id, '"three"' in finding.title) == ("SD108", True)
+
+
+def test_the_plain_and_the_encoded_password_may_both_be_variables() -> None:
+    client = {
+        "DATABASE_URL": "postgres://app:SDF%40X@db/app",
+        "DB_PASSWORD_ENCODED": "SDF%40X",
+    }
+
+    assert report(client, environment={"POSTGRES_PASSWORD": "SDF@X"}).findings == ()
+
+
+@pytest.mark.parametrize("part", ["a%1B%5B2Jb", "a%0A%3A%3Aerror"])
+def test_decoded_names_never_contain_control_characters(part: str) -> None:
+    for url in (f"postgres://{part}:{PW_A}@db/app", f"postgres://app:{PW_A}@db/{part}"):
+        (finding,) = report({"DATABASE_URL": url}).findings
+        assert (finding.title + finding.message + (finding.hint or "")).isprintable()
+        assert part in finding.message
+
+
+def test_an_unjudged_password_cites_both_labels() -> None:
+    client = {"DB_HOST": "db", "DB_USER": "app", "DB_NAME": "app", "DB_PASSWORD": PW_B}
+
+    (item,) = report(client, image="team/postgres:17").unchecked
+
+    assert item.rule_id == "SD106"
+    assert [ref.path[2:] for ref in item.evidence] == [
+        ("secret_labels", "DB_PASSWORD"),
+        ("secret_labels", "POSTGRES_PASSWORD"),
+        ("image",),
+    ]
+
+
+def test_the_hint_names_the_port_in_the_command() -> None:
+    client = {"DATABASE_URL": f"postgres://app:{PW_A}@db:5432/app"}
+
+    (finding,) = report(client, command=["-p", "5433"]).findings
+
+    assert (finding.rule_id, "listens on 5433" in finding.message) == ("SD103", True)
+    assert (finding.hint or "").startswith("Use db:5433,")

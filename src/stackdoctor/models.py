@@ -109,6 +109,12 @@ class Service(_Model):
     secret_labels: dict[str, str] = Field(default_factory=dict)
     # Variables holding an address that redaction hides, so it is not checked.
     hidden_addresses: tuple[str, ...] = ()
+    # What the PostgreSQL rules need to know about settings that are not kept:
+    # files mounted into /docker-entrypoint-initdb.d, a command or entrypoint that
+    # starts something else than `postgres`, and the port in a `postgres` command.
+    has_init_scripts: bool = False
+    runs_other_program: bool = False
+    command_port: int | None = None
 
     @field_validator("environment")
     @classmethod
@@ -174,6 +180,7 @@ UncheckedReason = Literal[
     "browser_or_container",
     "hidden_address",
     "empty_host",
+    "customized_postgres",
 ]
 
 
@@ -288,7 +295,7 @@ class UncheckedConnection(_Model):
     variable: str
     host: str | None  # None if redaction hides it, empty if the address has none
     port: int | None = None
-    rule_id: Literal["SD101", "SD104"]
+    rule_id: Literal["SD101", "SD104", "SD106", "SD108"]
     reason: UncheckedReason
     message: str
     hint: str | None = None
@@ -309,8 +316,8 @@ class Checked(_Model):
 class Notice(_Model):
     """Something the user should know about what was not checked.
 
-    Not a problem: it never affects the exit code. ``names`` are the variables
-    or profiles it is about, if any.
+    Not a problem: it never affects the exit code. ``names`` are the variables,
+    profiles or services it is about, if any.
     """
 
     kind: Literal[
@@ -319,6 +326,7 @@ class Notice(_Model):
         "inactive_profiles",
         "unread_containers",
         "unset_variables",
+        "customized_postgres",
     ]
     message: str
     names: tuple[str, ...] = ()
