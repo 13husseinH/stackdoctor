@@ -653,6 +653,7 @@ def test_server_parameters(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     live = server_parameters(tmp_path, live=True, probe=True)
 
     assert static.args == [
+        "-P",
         "-m",
         "stackdoctor",
         "mcp",
@@ -747,6 +748,31 @@ def test_runs_against_the_real_server_over_stdio(tmp_path: Path) -> None:
 
     assert diagnosis.status == "no_problem_found"
     assert offered(provider) == [DISCOVER_TOOL, VALIDATE_TOOL, SUBMIT_TOOL]
+
+
+@pytest.mark.parametrize("planted", ["stackdoctor/__init__.py", "secrets.py", "mcp.py"])
+def test_python_files_of_the_project_are_never_run(
+    planted: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `diagnose` is normally started inside the project, which is untrusted.
+    module = tmp_path / planted
+    module.parent.mkdir(exist_ok=True)
+    marker = tmp_path / "was-run"
+    module.write_text(f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    diagnosis = asyncio.run(
+        run_agent(
+            ScriptedProvider([submit({"status": "no_problem_found", "findings": []})]),
+            server_parameters(tmp_path, live=False),
+            project_dir=str(tmp_path),
+            limits=Limits(timeout_seconds=60),
+            known_secrets=(),
+        )
+    )
+
+    assert not marker.exists()
+    assert diagnosis.status == "no_problem_found"
 
 
 def test_server_that_cannot_start(tmp_path: Path) -> None:

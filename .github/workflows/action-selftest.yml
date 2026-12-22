@@ -100,7 +100,11 @@ jobs:
           test "$FAULT_CODE" = 1
           test "$FAULT_ERRORS" -ge 1
           jq -e '[.findings[].rule_id] | index("SD101") != null' "$FAULT_REPORT"
-          ! grep -q SD_FAKE_SENTINEL "$FAULT_REPORT"
+          # Not `! grep`: bash does not stop at a failing negated command.
+          if grep -q SD_FAKE_SENTINEL "$FAULT_REPORT"; then
+            echo "::error::The report contains a fixture secret."
+            exit 1
+          fi
           test "$FAULT_UNCHECKED" = 0
           test "$UNCHECKED_CODE" = 0
           test "$UNCHECKED_ERRORS" = 0
