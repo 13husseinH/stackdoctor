@@ -59,6 +59,8 @@ from stackdoctor.redaction import (
 from stackdoctor.references import hidden_addresses, needs_profiles
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
+# Longest time limit a user may set. `inf` would make subprocess crash.
+MAX_TIMEOUT_SECONDS = 3600.0
 MAX_STDERR_CHARS = 2000
 _CONFIG_JSON = ("config", "--format", "json")
 # What Compose allows as a profile name.
@@ -138,11 +140,21 @@ def discover(
         DiscoveryError: or one of its subclasses, with a redacted message.
     """
     directory = Path(project_dir)
+    if directory.is_file():
+        raise DiscoveryError(
+            f"{directory} is a file. Give its directory, and the file with -f: "
+            f"{directory.parent} -f {directory.name}"
+        )
     if not directory.is_dir():
         raise DiscoveryError(f"Project directory not found: {directory}")
 
     compose = ["docker", "compose"]
     for compose_file in compose_files:
+        if not (directory / compose_file).exists() and Path(compose_file).is_file():
+            raise DiscoveryError(
+                f"Compose file not found: {compose_file} is relative to the project directory "
+                f"({directory}), not to the current one."
+            )
         compose += ["-f", str(compose_file)]
 
     try:
@@ -150,6 +162,11 @@ def discover(
     except FileNotFoundError:
         raise DockerNotFoundError(
             "Docker CLI not found on PATH. Install Docker with the Compose plugin."
+        ) from None
+    except OSError as error:
+        raise DiscoveryError(
+            f"The Docker CLI could not be started ({error.strerror or type(error).__name__}). "
+            "Check the docker command on PATH."
         ) from None
     except subprocess.TimeoutExpired:
         raise ComposeTimeoutError(
@@ -583,6 +600,10 @@ _REST_IS_A_VALUE = re.compile(
         \s.*""",
     re.VERBOSE | re.DOTALL,
 )
+_COMPOSE_WARNING = re.compile(r"\blevel=warning\b|^WARN\[")
+_NO_COMPOSE_PLUGIN = re.compile(r"unknown flag: --format|is not a docker command")
+# Compose 2.2.3 and older refuse the `name` in a Compose file.
+_OLD_COMPOSE = re.compile(r"\(root\) Additional property name is not allowed")
 _VALUE_IN_BACKTICKS = re.compile(r"(?P<message>cannot unmarshal !!\w+ )`[^`]*`")
 
 
@@ -594,12 +615,32 @@ def safe_stderr(stderr: str) -> str:
     # Redact first, then truncate, so a cut can never leave part of a secret
     # that the redaction patterns would no longer recognize.
     text = redact_text(text, known_values=known_secrets)
+    # Compose prints its warnings first and the error last.
+    lines = text.splitlines()
+    others = [line for line in lines if not _COMPOSE_WARNING.search(line)]
+    hidden = len(lines) - len(others)
+    if hidden and any(line.strip() for line in others):
+        text = "\n".join(others).strip()
+    else:
+        hidden = 0
     if len(text) > MAX_STDERR_CHARS:
-        text = text[:MAX_STDERR_CHARS] + " [truncated]"
+        text = "[truncated] " + text[-MAX_STDERR_CHARS:]
+    if hidden:
+        text += f" ({hidden} warning{'' if hidden == 1 else 's'} not shown)"
     return text
 
 
 def _config_error_message(result: RunResult) -> str:
+    if _NO_COMPOSE_PLUGIN.search(result.stderr):
+        return (
+            "The Docker Compose plugin was not found. Install it "
+            "(https://docs.docker.com/compose/install/) and check it with: docker compose version"
+        )
+    if _OLD_COMPOSE.search(result.stderr):
+        return (
+            "This version of Docker Compose is too old. StackDoctor needs "
+            "Docker Compose 2.3.4 or later; check yours with: docker compose version"
+        )
     stderr = safe_stderr(result.stderr)
     message = f"docker compose config failed with exit code {result.returncode}"
     return f"{message}: {stderr}" if stderr else f"{message}."

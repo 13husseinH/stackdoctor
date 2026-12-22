@@ -133,8 +133,9 @@ def test_a_hostile_value_cannot_start_a_workflow_command(
     annotation = lines[0]
     assert "\r" not in annotation
     assert "%25y%0D%0A::add-mask::oops%0A::set-env name=X::1" in annotation
-    # The hostile lines only appear inside the stopped block.
-    assert "::add-mask::oops" in lines[2:end]
+    # Even inside the stopped block, the value stays on its own line.
+    assert "::add-mask::oops" not in lines
+    assert any(r"\n::set-env name=X::1" in line for line in lines[2:end])
 
     text = summary.read_text(encoding="utf-8")
     assert "<script>" not in text
@@ -181,7 +182,10 @@ def test_summary_lists_each_finding(
 
     text = summary.read_text(encoding="utf-8")
     assert "Findings: 1 error, 1 warning." in text
-    assert "| error | TEST0 | api | **Problem 0**<br>Something is wrong with api (error). |" in text
+    assert (
+        "| error | TEST0 | api | **Problem 0**<br>Something is wrong with api (error)."
+        "<br>Hint: Fix it. |"
+    ) in text
     assert "| warning | TEST1 | api |" in text
     assert "SD_FAKE_SENTINEL" not in text
 

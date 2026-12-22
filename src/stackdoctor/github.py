@@ -28,6 +28,7 @@ import re
 import secrets
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Literal
 
 from stackdoctor.evidence import format_ref
 from stackdoctor.models import Finding, Severity, UncheckedConnection, ValidationReport
@@ -138,6 +139,16 @@ def without_commands(text: str, token: str) -> list[str]:
     return [f"::stop-commands::{token}", text, f"::{token}::"]
 
 
+def message(command: Literal["error", "warning"], text: str) -> str:
+    """An annotation about the run itself, not about a finding."""
+    return f"::{command} title=StackDoctor::{escape_data(text[:MAX_MESSAGE])}"
+
+
+def failure_summary(reason: str) -> str:
+    """The job summary if there is no report."""
+    return f"## StackDoctor\n\nStackDoctor could not check the project: {_cell(reason)}\n"
+
+
 def summary(report: ValidationReport) -> str:
     """The job summary, in Markdown."""
     lines = [f"## StackDoctor: `{_cell(report.project)}`", ""]
@@ -172,7 +183,7 @@ def _findings_table(report: ValidationReport) -> list[str]:
         lines.append(
             f"| {finding.severity.value} | {_cell(finding.rule_id)} | "
             f"{_cell(finding.service or '')} | "
-            f"**{_cell(finding.title)}**<br>{_cell(finding.message)} | "
+            f"**{_cell(finding.title)}**<br>{_cell(finding.message)}{_hint(finding)} | "
             f"{_evidence_cell(finding)} |"
         )
     return [*lines, ""]
@@ -182,12 +193,16 @@ def _unchecked_table(report: ValidationReport) -> list[str]:
     lines = [] if result_line(report) else [f"{count_connections(report)} couldn't be checked.", ""]
     lines += ["| Service | Connection | Why | Evidence |", "|---|---|---|---|"]
     for item in report.unchecked:
-        why = _cell(item.message) + (f"<br>Hint: {_cell(item.hint)}" if item.hint else "")
+        why = _cell(item.message) + _hint(item)
         lines.append(
             f"| {_cell(item.service)} | {_cell(format_connection(item))} | {why} | "
             f"{_evidence_cell(item)} |"
         )
     return [*lines, ""]
+
+
+def _hint(entry: Finding | UncheckedConnection) -> str:
+    return f"<br>Hint: {_cell(entry.hint)}" if entry.hint else ""
 
 
 def _evidence_cell(entry: Finding | UncheckedConnection) -> str:

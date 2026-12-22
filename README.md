@@ -37,8 +37,8 @@ StackDoctor checks those connections:
 
 ## Install
 
-StackDoctor needs Python 3.12 or later and the Docker CLI with the Compose
-plugin. With [uv](https://docs.astral.sh/uv/), which also installs Python if
+StackDoctor needs Python 3.12 or later and the Docker CLI with Docker Compose
+2.3.4 or later. With [uv](https://docs.astral.sh/uv/), which also installs Python if
 needed:
 
 ```bash

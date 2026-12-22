@@ -32,7 +32,7 @@ Issues = "https://github.com/13husseinH/stackdoctor/issues"
 Changelog = "https://github.com/13husseinH/stackdoctor/blob/main/CHANGELOG.md"
 
 [project.scripts]
-stackdoctor = "stackdoctor.cli:app"
+stackdoctor = "stackdoctor.cli:run"
 
 [project.optional-dependencies]
 gemini = [

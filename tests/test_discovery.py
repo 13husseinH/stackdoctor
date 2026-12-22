@@ -417,7 +417,9 @@ def test_config_error_truncates_long_stderr(tmp_path: Path) -> None:
         discover(tmp_path, runner=runner)
 
     message = str(caught.value)
-    assert message.endswith("x [truncated]")
+    # The end is kept: Compose prints the error last.
+    assert ": [truncated] x" in message
+    assert message.endswith("x")
     assert message.count("x") == MAX_STDERR_CHARS + 1  # +1 for "exit"
 
 

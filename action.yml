@@ -39,7 +39,7 @@ outputs:
     description: >-
       StackDoctor's exit code: 0 no findings at or above `fail-on`, 1 such
       findings, 2 invalid input, 3 the project could not be discovered, 4 live
-      checks could not run.
+      checks could not run, 70 an internal error.
     value: ${{ steps.validate.outputs.exit-code }}
   errors:
     description: Number of error findings.
@@ -62,11 +62,13 @@ runs:
     # uv runs StackDoctor from this action's own files, with the versions in
     # its uv.lock, in a virtual environment inside the action's directory.
     # Pinned to a commit and a uv version; no cache, so nothing is shared
-    # with the calling repository's own uv setup.
+    # with the calling repository's own uv setup. The version must be in the
+    # range of `uv_build` in pyproject.toml: then uv builds StackDoctor itself
+    # and does not download a build tool, which uv.lock does not pin.
     - name: Set up uv
       uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       with:
-        version: "0.13.9"
+        version: "0.13.17"
         enable-cache: "false"
 
     - name: Validate the Compose project
@@ -82,6 +84,19 @@ runs:
         SD_LIVE_TIMEOUT: ${{ inputs.live-timeout }}
       run: |
         set -uo pipefail
+        invalid() {
+          echo "::error title=StackDoctor::$1"
+          echo "exit-code=2" >> "$GITHUB_OUTPUT"
+          exit 2
+        }
+        # Python and environment settings of the calling job are not for this
+        # action, which has its own.
+        uv_run=(env -u UV_PYTHON -u UV_PROJECT_ENVIRONMENT
+          uv run --project "$GITHUB_ACTION_PATH" --locked --no-dev --quiet)
+        case "$SD_FAIL_ON" in
+          error | warning) ;;
+          *) invalid "The fail-on input must be error or warning." ;;
+        esac
         # A directory of its own per run, so a later use of the action in the
         # same job does not replace this run's report.
         report="$(mktemp -d "$RUNNER_TEMP/stackdoctor-XXXXXX")/report.json"
@@ -97,26 +112,24 @@ runs:
           true)
             args+=(--live)
             if [ -n "$SD_LIVE_TIMEOUT" ]; then
+              if ! [[ "$SD_LIVE_TIMEOUT" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+                invalid "The live-timeout input must be a number of seconds."
+              fi
               args+=(--live-timeout "$SD_LIVE_TIMEOUT")
             fi
             ;;
           false) ;;
-          *)
-            echo "::error title=StackDoctor::The live input must be true or false."
-            echo "exit-code=2" >> "$GITHUB_OUTPUT"
-            exit 2
-            ;;
+          *) invalid "The live input must be true or false." ;;
         esac
 
         # The shell stops at the first failing command (-e): the exit code is
         # kept here, so the outputs are written before the step fails.
         code=0
-        uv run --project "$GITHUB_ACTION_PATH" --locked --no-dev --quiet \
-          stackdoctor "${args[@]}" || code=$?
+        "${uv_run[@]}" stackdoctor "${args[@]}" || code=$?
 
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
         if [ -f "$report" ]; then
-          uv run --project "$GITHUB_ACTION_PATH" --locked --no-dev --quiet \
+          "${uv_run[@]}" \
             python -I -c 'import json, sys; r = json.load(open(sys.argv[1], encoding="utf-8")); print("errors=%d" % r["error_count"]); print("warnings=%d" % r["warning_count"]); print("unchecked=%d" % r["unchecked_count"])' \
             "$report" >> "$GITHUB_OUTPUT"
           echo "report=$report" >> "$GITHUB_OUTPUT"

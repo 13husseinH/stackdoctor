@@ -3,6 +3,7 @@
 import asyncio
 import io
 import sys
+import traceback
 from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path
@@ -11,7 +12,12 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 
 from stackdoctor import __version__, github
-from stackdoctor.discovery import DEFAULT_TIMEOUT_SECONDS, DiscoveryError, discover
+from stackdoctor.discovery import (
+    DEFAULT_TIMEOUT_SECONDS,
+    MAX_TIMEOUT_SECONDS,
+    DiscoveryError,
+    discover,
+)
 from stackdoctor.evidence import format_ref
 from stackdoctor.live import (
     DEFAULT_BUDGET_SECONDS,
@@ -52,6 +58,7 @@ app = typer.Typer(
         "containerized applications."
     ),
     no_args_is_help=True,
+    context_settings={"help_option_names": ["-h", "--help"]},
     add_completion=False,
     # Explicit, although it is Typer's default: a crash report must never
     # print local variables, which can hold configuration data.
@@ -81,6 +88,22 @@ def main(
     tolerate_unencodable_output()
 
 
+def run() -> None:
+    """The `stackdoctor` command: a crash never exits with 1, which means findings."""
+    try:
+        app(prog_name="stackdoctor")
+    except Exception as error:
+        # Neither the message nor the source lines: they can hold configuration data.
+        frame = traceback.extract_tb(error.__traceback__)[-1]
+        text = (
+            f"internal error ({type(error).__name__} in {Path(frame.filename).name}:"
+            f"{frame.lineno}). This is a bug in StackDoctor {__version__}. "
+            f"Please report this line at {ISSUES_URL}"
+        )
+        _print_error(text, github_output="--github" in sys.argv)
+        sys.exit(EXIT_INTERNAL_ERROR)
+
+
 def tolerate_unencodable_output() -> None:
     """Escape characters the output encoding cannot represent, instead of crashing.
 
@@ -100,7 +123,11 @@ EXIT_DISCOVERY_FAILED = 3  # the project could not be discovered
 EXIT_LIVE_UNAVAILABLE = 4  # validate/diagnose --live: Docker could not be reached
 EXIT_NO_DIAGNOSIS = 5  # diagnose: no supported diagnosis (a limit, invalid output, unsupported)
 EXIT_PROVIDER_UNAVAILABLE = 6  # diagnose: provider not installed or configured, or it failed
+EXIT_INTERNAL_ERROR = 70  # a bug in StackDoctor (EX_SOFTWARE in sysexits.h)
 # (2 is Typer's exit code for invalid command-line usage.)
+
+
+ISSUES_URL = "https://github.com/13husseinH/stackdoctor/issues"
 
 
 class McpLogLevel(StrEnum):
@@ -118,12 +145,18 @@ ComposeFiles = Annotated[
         "--file",
         "-f",
         metavar="FILE",
-        help="Compose file to use (repeatable). Defaults to Compose's own lookup.",
+        help=(
+            "Compose file to use (repeatable), relative to the project directory. "
+            "Defaults to Compose's own lookup."
+        ),
     ),
 ]
 JsonOutput = Annotated[bool, typer.Option("--json", help="Print the result as JSON.")]
 Timeout = Annotated[
-    float, typer.Option(min=1.0, help="Seconds to wait for `docker compose config`.")
+    float,
+    typer.Option(
+        min=1.0, max=MAX_TIMEOUT_SECONDS, help="Seconds to wait for `docker compose config`."
+    ),
 ]
 
 
@@ -165,11 +198,35 @@ def _files_inside(path: Path, files: list[Path] | None) -> list[Path]:
     return resolved
 
 
-def _discover_or_exit(path: Path, files: list[Path] | None, timeout: float) -> ComposeProject:
+def _print_error(text: str, *, github_output: bool = False) -> None:
+    """Print an error: an annotation in GitHub Actions, otherwise a line on stderr.
+
+    The text can come from the project, so in GitHub Actions it is only printed
+    escaped: no line of it may be read as a workflow command.
+    """
+    if github_output:
+        typer.echo(github.message("error", _printable_lines(text)))
+    else:
+        typer.echo(f"Error: {_printable_lines(text)}", err=True)
+
+
+def _write_summary(text: str) -> None:
+    try:
+        github.write_summary(text)
+    except OSError as error:
+        reason = error.strerror or type(error).__name__
+        typer.echo(github.message("warning", f"The job summary could not be written ({reason})."))
+
+
+def _discover_or_exit(
+    path: Path, files: list[Path] | None, timeout: float, *, github_output: bool = False
+) -> ComposeProject:
     try:
         return discover(path, files or (), timeout=timeout)
     except DiscoveryError as error:
-        typer.echo(f"Error: {_printable(str(error))}", err=True)
+        _print_error(str(error), github_output=github_output)
+        if github_output:
+            _write_summary(github.failure_summary(str(error)))
         raise typer.Exit(code=EXIT_DISCOVERY_FAILED) from None
 
 
@@ -220,7 +277,9 @@ def validate(
     ] = False,
     live_timeout: Annotated[
         float,
-        typer.Option(min=1.0, help="Total seconds allowed for the live checks."),
+        typer.Option(
+            min=1.0, max=MAX_TIMEOUT_SECONDS, help="Total seconds allowed for the live checks."
+        ),
     ] = DEFAULT_BUDGET_SECONDS,
     probe: Annotated[
         bool,
@@ -259,9 +318,10 @@ def validate(
     Read-only: no containers are started or changed and no AI is used. With
     --live, the project's running containers are inspected too.
     Exit codes: 0 no findings at or above --fail-on, 1 such findings,
-    2 invalid usage, 3 the project could not be discovered, 4 live checks
-    could not run (for example, the Docker daemon is not reachable; the
-    configuration is still reported). --probe is the only option that creates
+    2 invalid usage, or the JSON file could not be written, 3 the project
+    could not be discovered, 4 live checks could not run (for example, the
+    Docker daemon is not reachable; the configuration is still reported),
+    70 an internal error. --probe is the only option that creates
     anything: probe containers that are removed when they finish, and the image
     they need.
     """
@@ -271,7 +331,7 @@ def validate(
         raise typer.BadParameter(
             "--github prints annotations; use --json-file for JSON.", param_hint="--github"
         )
-    project = _discover_or_exit(path, files, timeout)
+    project = _discover_or_exit(path, files, timeout, github_output=github_output)
     snapshot = None
     live_error = None
     if live:
@@ -282,8 +342,6 @@ def validate(
     # Without Docker, the configuration findings are still worth showing.
     report = validate_project(project, live=snapshot, live_error=live_error)
 
-    if json_file is not None:
-        json_file.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
     if github_output:
         file = github.annotation_file(path, files or (), github.workspace())
         for line in github.annotations(report, file):
@@ -292,14 +350,26 @@ def validate(
         # as a workflow command.
         for line in github.without_commands(format_report(report), github.stop_commands_token()):
             typer.echo(line)
-        github.write_summary(github.summary(report))
+        _write_summary(github.summary(report))
     elif json_output:
         typer.echo(report.model_dump_json(indent=2))
     else:
         typer.echo(format_report(report))
+    if json_file is not None:
+        try:
+            json_file.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        except OSError as error:
+            reason = error.strerror or type(error).__name__
+            _print_error(
+                f"the report could not be written to {json_file} ({reason}).",
+                github_output=github_output,
+            )
+            raise typer.Exit(code=2) from None
     if live_error is not None:
-        typer.echo(f"Error: live checks could not run: {_printable(live_error)}", err=True)
-        typer.echo("Start Docker, or run without --live.", err=True)
+        _print_error(
+            f"live checks could not run: {live_error}\nStart Docker, or run without --live.",
+            github_output=github_output,
+        )
         raise typer.Exit(code=EXIT_LIVE_UNAVAILABLE)
     if fails(report, fail_on):
         raise typer.Exit(code=EXIT_FINDINGS)
@@ -427,7 +497,10 @@ def diagnose(
     ] = False,
     json_output: JsonOutput = False,
     timeout: Annotated[
-        float, typer.Option(min=1.0, help="Seconds allowed for each Docker command.")
+        float,
+        typer.Option(
+            min=1.0, max=MAX_TIMEOUT_SECONDS, help="Seconds allowed for each Docker command."
+        ),
     ] = DEFAULT_TIMEOUT_SECONDS,
     max_tool_calls: Annotated[
         int, typer.Option(min=1, help="Most tool calls the agent may make.")
@@ -540,7 +613,7 @@ def diagnose(
         try:
             check_docker(project, timeout=timeout)
         except LiveUnavailableError as error:
-            typer.echo(f"Error: live checks could not run: {_printable(str(error))}", err=True)
+            _print_error(f"live checks could not run: {error}")
             raise typer.Exit(code=EXIT_LIVE_UNAVAILABLE) from None
 
     price = None
@@ -569,7 +642,7 @@ def diagnose(
             for name, chosen in chain
         ]
     except ProviderUnavailableError as error:
-        typer.echo(f"Error: {_printable(str(error))}", err=True)
+        _print_error(str(error))
         raise typer.Exit(code=EXIT_PROVIDER_UNAVAILABLE) from None
 
     directory = path.resolve()
@@ -656,7 +729,9 @@ def mcp_command(
     ] = None,
     timeout: Annotated[
         float,
-        typer.Option(min=1.0, help="Seconds allowed for each Docker command."),
+        typer.Option(
+            min=1.0, max=MAX_TIMEOUT_SECONDS, help="Seconds allowed for each Docker command."
+        ),
     ] = DEFAULT_TIMEOUT_SECONDS,
     allow_probes: Annotated[
         bool,
@@ -776,7 +851,7 @@ def format_diagnosis(diagnosis: "Diagnosis") -> str:
         f"Diagnosis: {status}",
     ]
     if diagnosis.root_cause is not None:
-        lines += ["", "Root cause", f"  {diagnosis.root_cause.summary}"]
+        lines += ["", "Root cause", *_paragraph(diagnosis.root_cause.summary, "  ")]
         lines += [
             f"  evidence: {format_ref(ref)} = {ref.excerpt}"
             for ref in diagnosis.root_cause.evidence
@@ -788,10 +863,12 @@ def format_diagnosis(diagnosis: "Diagnosis") -> str:
     if diagnosis.unsupported:
         lines += ["", "Unsupported claims (their citations or services do not exist)"]
         for claim in diagnosis.unsupported:
-            lines.append(f"  - {claim.title}: {claim.explanation}")
+            lines.append(f"  - {claim.title}:")
+            lines += _paragraph(claim.explanation, "    ")
             lines += [f"    problem: {problem}" for problem in claim.problems]
     if diagnosis.suggested_fix:
-        lines += ["", "Suggested fix (not applied)", f"  {diagnosis.suggested_fix}"]
+        lines += ["", "Suggested fix (not applied)"]
+        lines += _paragraph(diagnosis.suggested_fix, "  ")
     if diagnosis.checks is not None:
         checks = [
             *_format_outcome(diagnosis.checks),
@@ -805,7 +882,7 @@ def format_diagnosis(diagnosis: "Diagnosis") -> str:
 
 def _format_ai_finding(finding: "AIFinding") -> list[str]:
     service = f" ({finding.service})" if finding.service else ""
-    lines = [f"  - {finding.title}{service}", f"    {finding.explanation}"]
+    lines = [f"  - {finding.title}{service}", *_paragraph(finding.explanation, "    ")]
     lines += [f"    evidence: {format_ref(ref)} = {ref.excerpt}" for ref in finding.evidence]
     return lines
 
@@ -942,7 +1019,19 @@ def _format_healthcheck(service: Service) -> str:
 
 def _printable(text: str) -> str:
     # Configuration values are untrusted. Escape control characters so a value
-    # cannot inject terminal escape sequences (colors, cursor moves, titles).
+    # cannot inject terminal escape sequences (colors, cursor moves, titles), or
+    # a line of its own that looks like StackDoctor's.
     return "".join(
-        char if char.isprintable() or char == "\n" else f"\\x{ord(char):02x}" for char in text
+        char if char.isprintable() else "\\n" if char == "\n" else f"\\x{ord(char):02x}"
+        for char in text
     )
+
+
+def _printable_lines(text: str) -> str:
+    """Text that may have several lines, such as a Compose error, indented after the first."""
+    return "\n  ".join(_printable(line) for line in text.splitlines())
+
+
+def _paragraph(text: str, indent: str) -> list[str]:
+    """The AI's text, which may have several lines, all of them indented."""
+    return [f"{indent}{line}" for line in text.splitlines()]

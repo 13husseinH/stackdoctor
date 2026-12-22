@@ -1,6 +1,6 @@
 """Allow running StackDoctor with `python -m stackdoctor`."""
 
-from stackdoctor.cli import app
+from stackdoctor.cli import run
 
 if __name__ == "__main__":
-    app(prog_name="stackdoctor")
+    run()

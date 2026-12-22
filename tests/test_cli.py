@@ -63,7 +63,7 @@ def test_distribution_name_matches_pyproject() -> None:
 
     assert pyproject["project"]["name"] == DISTRIBUTION == "stackdoctor-cli"
     assert pyproject["tool"]["uv"]["build-backend"]["module-name"] == "stackdoctor"
-    assert pyproject["project"]["scripts"] == {"stackdoctor": "stackdoctor.cli:app"}
+    assert pyproject["project"]["scripts"] == {"stackdoctor": "stackdoctor.cli:run"}
 
 
 def test_the_command_is_installed_from_the_distribution() -> None:
@@ -71,7 +71,7 @@ def test_the_command_is_installed_from_the_distribution() -> None:
 
     assert command.dist is not None
     assert command.dist.name == DISTRIBUTION
-    assert command.value == "stackdoctor.cli:app"
+    assert command.value == "stackdoctor.cli:run"
 
 
 def test_python_dash_m_entry_point() -> None:
