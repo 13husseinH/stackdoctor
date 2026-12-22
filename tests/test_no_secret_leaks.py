@@ -140,3 +140,32 @@ def test_real_rules_never_output_fixture_secrets(
     for secret in secrets:
         assert secret not in result.stdout
         assert secret not in result.stderr
+
+
+@pytest.mark.parametrize("output", [[], ["--json"], ["--github"]], ids=["text", "json", "github"])
+@pytest.mark.parametrize("delimiter", ["/", "?", "#", " ", "@x/"])
+def test_url_passwords_with_delimiters_never_appear(
+    delimiter: str, output: list[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    halves = ("SD_FAKE_SENTINEL_LEFT_0005", "SD_FAKE_SENTINEL_RIGHT_0006")
+    environment = {"BROKER_URL": f"kafka://app:{delimiter.join(halves)}@kafkaa:9092"}
+    config = {"name": "demo", "services": {"api": {"environment": environment}, "kafka": {}}}
+    summary = tmp_path / "summary.md"
+    summary.touch()
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    def fake_discover(path: Path, files: Any = (), *, timeout: float) -> Any:
+        def fake_runner(args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+            return RunResult(0, "" if "--profiles" in args else json.dumps(config), "")
+
+        return discover(path, files, runner=fake_runner, timeout=timeout)
+
+    monkeypatch.setattr(cli, "discover", fake_discover)
+
+    result = runner.invoke(cli.app, ["validate", str(tmp_path), *output])
+
+    shown = result.output + summary.read_text(encoding="utf-8")
+    assert "BROKER_URL" in shown or delimiter == "@x/"  # there is something to leak into
+    for half in halves:
+        assert half not in shown
+    assert 'Unknown host "app"' not in shown  # the username is not the host

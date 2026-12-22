@@ -295,7 +295,9 @@ variables, including secrets. Therefore:
 - Redaction happens **inside the core engine**, before data reaches the CLI,
   MCP interface, logs, reports, or any AI provider.
 - Secret-key detection is case-insensitive.
-- Credentials in connection URLs are removed while host and port are kept.
+- Credentials in connection URLs are removed while host and port are kept. A
+  password may contain unescaped `/`, `?`, `#` or spaces. If it is unclear where
+  the login ends, everything after `://` is removed.
 - Diagnostic outputs use **allowlisted fields** rather than raw configuration.
 - Empty values are not secrets and are kept (`""`), because an empty
   password is a common misconfiguration.

@@ -1,5 +1,7 @@
 """Tests for the secret redaction module."""
 
+import time
+
 import pytest
 
 from stackdoctor.redaction import (
@@ -10,6 +12,7 @@ from stackdoctor.redaction import (
     redact_text,
     redact_url_credentials,
     sensitive_environment_values,
+    url_passwords,
 )
 
 # Obviously fake sentinel values. Tests assert that these never survive redaction.
@@ -275,3 +278,112 @@ def test_redact_json_with_known_values() -> None:
         "error": [f"failed with {REDACTED}"],
         "count": 3,
     }
+
+
+# --- Secrets that contain a delimiter ------------------------------------------------
+
+# Two halves, so a test fails if either side of the delimiter survives.
+LEFT, RIGHT = "SD_FAKE_SENTINEL_LEFT_0003", "SD_FAKE_SENTINEL_RIGHT_0004"
+
+
+def assert_no_half(text: str) -> None:
+    assert LEFT not in text
+    assert RIGHT not in text
+
+
+@pytest.mark.parametrize("delimiter", ["/", "?", "#", " ", "//", "/?#", ":", ",", "[", '"', "%2F"])
+def test_a_delimiter_in_a_url_password_does_not_end_it(delimiter: str) -> None:
+    password = f"{LEFT}{delimiter}{RIGHT}"
+
+    text = f"failed: kafka://app:{password}@mq:9092/x refused"
+
+    assert redact_text(text) == f"failed: kafka://app:{REDACTED}@mq:9092/x refused"
+    assert url_passwords(text) == [password]
+
+
+def test_a_delimiter_in_a_password_without_a_username() -> None:
+    assert redact_text(f"redis://:{LEFT}/{RIGHT}@redis:6379") == f"redis://{REDACTED}@redis:6379"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # It is not clear which "@" ends the password, so no host is kept.
+        f"postgres://app:{LEFT}@x/{RIGHT}@db:5432/app",
+        f"postgres://app:{LEFT}/x@{RIGHT}@db:5432/app",
+        # Could be a host and port, or a user and a password that starts with digits.
+        f"postgres://app:12/{RIGHT}@db:5432/app",
+    ],
+)
+def test_an_ambiguous_url_is_redacted_entirely(text: str) -> None:
+    assert redact_text(f"{text} refused") == f"postgres://{REDACTED} refused"
+    assert url_passwords(text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "http://api:8080/health",
+        "http://api/@scope/pkg",
+        "https://registry.example/@scope/pkg",
+        "http://a:3000,http://b:5173 mail me@example.com",
+        "mongodb://m1:27017,m2:27017/db",
+        "http://[::1]:8080/x",
+        '{"url": "http://api:8080", "mail": "me@example.com"}',
+        "see http://api:8080: ask me@example.com",
+        "http://api:8080/x and http://other/y@z",
+    ],
+)
+def test_urls_without_credentials_are_kept(text: str) -> None:
+    assert redact_text(text) == text
+
+
+def test_one_url_does_not_hide_the_next() -> None:
+    text = f"http://a:3000/x,redis://u:{LEFT}/{RIGHT}@cache:6379"
+
+    assert redact_text(text) == f"http://a:3000/x,redis://u:{REDACTED}@cache:6379"
+
+
+@pytest.mark.parametrize("delimiter", [",", ";", "&", ",;&"])
+def test_a_delimiter_in_an_inline_value_does_not_end_it(delimiter: str) -> None:
+    text = f"--password={LEFT}{delimiter}{RIGHT} --verbose"
+
+    assert redact_text(text) == f"--password={REDACTED} --verbose"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (f"password={LEFT};host=db", f"password={REDACTED};host=db"),
+        (f"?password={LEFT}&user=app", f"?password={REDACTED}&user=app"),
+        (f"token={LEFT}, retrying", f"token={REDACTED}, retrying"),
+        (f'"token": "{LEFT}\\"{RIGHT}", "a": 1', f'"token": "{REDACTED}", "a": 1'),
+    ],
+)
+def test_an_inline_value_still_ends_before_the_next_pair(text: str, expected: str) -> None:
+    assert redact_text(text) == expected
+
+
+def test_long_hostile_text_is_redacted_quickly() -> None:
+    # Quadratic matching would take minutes here.
+    for text in ("password=" + ",;&" * 50_000 + "x", "http://a:b/" * 20_000 + "@"):
+        started = time.monotonic()
+        redact_text(text)
+        assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"kafka://u:{LEFT}/{RIGHT}@mq",
+        f"kafka://u:{LEFT} {RIGHT}@mq",
+        f"kafka://u:{LEFT}@x/{RIGHT}@mq",
+        f"postgres://token:{LEFT},{RIGHT}/x@db",
+        f"--password={LEFT}&{RIGHT}",
+    ],
+)
+def test_redaction_with_delimiters_is_idempotent(text: str) -> None:
+    once = redact_text(text)
+
+    assert_no_half(once)
+    assert redact_text(once) == once
