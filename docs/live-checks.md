@@ -26,17 +26,25 @@ a client cannot turn them on.
 
 | Evidence item | Source | Collected with | Data |
 |---|---|---|---|
-| `inspect:<service>` | `container_inspect` | `docker ps` (IDs only) and `docker inspect --format <template>` | status, exit code, OOM-killed flag, restart count, health status, network names, published ports |
+| `inspect:<service>` | `container_inspect` | `docker ps` (IDs only) and `docker inspect --format <template>` | status, exit code, OOM-killed flag, restart count, health status, whether it is still starting, network names, published ports |
 | `host:<service>:<port>` | `host_probe` | a TCP connection from the host | address, port, container port, result, time taken |
-| `log:<service>` | `container_log` | `docker logs --tail 500` of PostgreSQL containers | lines read; per known error: kind, the user/role/database name, count, last timestamp |
+| `log:<service>` | `container_log` | `docker logs --timestamps --tail 500` of PostgreSQL containers | lines read; per known error: kind, the user/role/database name, count, last time, whether that is recent and whether a service is configured to use the name |
 | `probe:<service>` | `network_probe` | a busybox probe on the service's networks (`--probe`) | networks; per host: DNS result, TCP result |
 | `pg:<service>:<db>:<port>` | `network_probe` | `pg_isready` on the service's networks (`--probe`) | host, port, result |
 
 **Logs** are untrusted data. Only three fixed PostgreSQL messages are
 recognized (`password authentication failed for user "..."`,
 `database "..." does not exist`, `role "..." does not exist`). Of each, only the
-kind, the quoted name (at most 63 characters), a count and the server's
-timestamp are kept. Raw log lines are never stored, shown or passed on.
+kind, the quoted name, a count and the time are kept. A client chooses the name
+it logs in with, so a name that does not look like one is shown as
+`[name hidden]`, and so is every unknown name if a service's URL has a hidden
+user. The message must be the line itself: text in a logged SQL statement does
+not count. Raw log lines are never stored, shown or passed on.
+
+These messages are an **error** only if they are less than 15 minutes old and
+about a name that a service is configured to use. Otherwise they are a warning:
+the problem may already be fixed, or another program causes them. A health check
+that runs `pg_isready` without `-U` and `-d` is a common one.
 
 **Secrets.** `docker inspect` can return a container's full environment
 (`Config.Env`) and the output of its health checks, and both can contain
@@ -58,6 +66,11 @@ connection even when nothing listens inside the container, then closes it at
 once. So a connection that is closed immediately counts as `closed`, and one
 that stays open (most servers wait for the client) or sends a greeting counts
 as `open`. Ports bound to all interfaces are checked on `127.0.0.1` (or `::1`).
+Docker lists such a port for IPv4 and IPv6; it is checked once.
+
+**Starting services.** If the target's health check still reports `starting`, or
+it has no health check and started less than 30 seconds ago, SD206 and SD207 are
+warnings that say so.
 
 ## Probes
 
@@ -79,7 +92,8 @@ is an SD205 error.
   The absolute name comes first because busybox `nslookup` fails when any
   search-domain variant fails, even after the name itself resolved.
 - **PostgreSQL readiness:** the database service's own image (`--pull never`)
-  runs `pg_isready -h <host> -p <port>`. It only asks whether the server
+  runs `pg_isready -h <host> -p <port>`, with the configured user and database
+  name so that the server does not log an unknown one. It only asks whether the server
   accepts connections; **no credentials are sent and nothing logs in.**
 
 Every probe container is hardened: `--rm`, `--read-only`, `--cap-drop ALL`,
@@ -119,11 +133,11 @@ was never started may not exist yet; such probes count as `probe_errors`.
 | SD203 | A running container is not attached to a network its configuration lists, so it was probably created from an older configuration | error | the configured networks and the container's networks |
 | SD204 | A published port does not accept connections from the host, or closes them at once | warning | `host:<service>:<port>` result |
 | SD205 | A host a service connects to does not resolve on that service's networks (`--probe`) | error | `probe:<service>` DNS result |
-| SD206 | The host resolves, but nothing accepts connections on the port used (`--probe`) | error | `probe:<service>` DNS and TCP results |
+| SD206 | The host resolves, but nothing accepts connections on the port used (`--probe`) | error (warning while it starts) | `probe:<service>` DNS and TCP results |
 | SD207 | PostgreSQL does not accept connections (`pg_isready`; a warning while it starts up) (`--probe`) | error (warning) | `pg:...` result |
-| SD208 | PostgreSQL logged `password authentication failed`. If the configured passwords match (no SD106), the data volume was probably initialized with an older password | error | `log:<service>` event |
-| SD209 | PostgreSQL logged `database "..." does not exist` | error | `log:<service>` event |
-| SD210 | PostgreSQL logged `role "..." does not exist` | error | `log:<service>` event |
+| SD208 | PostgreSQL logged `password authentication failed`. If the configured passwords match (no SD106), the data volume was probably initialized with an older password | error (warning if old or not configured) | `log:<service>` event |
+| SD209 | PostgreSQL logged `database "..." does not exist` | as for SD208 | `log:<service>` event |
+| SD210 | PostgreSQL logged `role "..." does not exist` | as for SD208 | `log:<service>` event |
 
 ### Agreement with the configuration rules
 

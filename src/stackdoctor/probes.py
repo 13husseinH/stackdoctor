@@ -74,6 +74,7 @@ DNS_TCP_SCRIPT = (
 )
 
 _PROBE_HOST = re.compile(r"^[a-z0-9_](?:[a-z0-9_.\-]{0,251}[a-z0-9_])?$")
+_PLAIN_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]{0,62}")
 _DNS_LINE = re.compile(r"^dns (?P<host>\S+) (?P<result>ok|fail)$")
 _TCP_LINE = re.compile(r"^tcp (?P<host>\S+) (?P<port>\d{1,5}) (?P<result>open|fail)$")
 
@@ -108,11 +109,24 @@ def dns_tcp_command(name: str, networks: Sequence[str], targets: Sequence[Target
 
 
 def pg_isready_command(
-    name: str, networks: Sequence[str], image: str, host: str, port: int
+    name: str,
+    networks: Sequence[str],
+    image: str,
+    host: str,
+    port: int,
+    *,
+    user: str | None = None,
+    database: str | None = None,
 ) -> list[str]:
+    """Ask whether the server accepts connections.
+
+    Without a user and database that exist, the server may log an error, which
+    the next run would report.
+    """
     args = ["docker", "run", "--name", name, "--pull", "never", *HARDENING]
     for network in networks:
         args += ["--network", network]
+    names = [("-U", user), ("-d", database)]
     return [
         *args,
         "--entrypoint",
@@ -125,7 +139,13 @@ def pg_isready_command(
         "-t",
         "3",
         "-q",
+        *(arg for flag, value in names if is_plain_name(value) for arg in (flag, str(value))),
     ]
+
+
+def is_plain_name(value: str | None) -> bool:
+    """Whether a user or database name cannot be an option or a connection string."""
+    return bool(value and _PLAIN_NAME.fullmatch(value))
 
 
 def parse_dns_tcp(stdout: str, targets: Sequence[Target]) -> list[dict[str, Any]]:

@@ -193,6 +193,32 @@ def find_clients(project: ComposeProject) -> list[Client]:
     return list(dict.fromkeys(clients))
 
 
+@dataclass(frozen=True)
+class Logins:
+    """The names that services are configured to use on one PostgreSQL service."""
+
+    users: frozenset[str]
+    databases: frozenset[str]
+    has_hidden_user: bool  # redacted, because it may be a token
+
+
+def configured_logins(project: ComposeProject, target: str) -> Logins:
+    """What the clients of ``target`` log in with, whatever driver their URLs name."""
+    refs = [ref for ref in find_host_references(project.services) if ref.target == target]
+    clients = [client for client in find_clients(project) if client.target == target]
+    # A `*_HOST` reference has no names itself, but its client does.
+    logins = {(ref.user, ref.database) for ref in refs if ref.scheme}
+    logins |= {(client.user, client.database) for client in clients}
+    # Without a database, PostgreSQL uses the one named like the user.
+    databases = {database or user for user, database in logins}
+    hidden = any(ref.scheme and ref.has_login and not ref.user for ref in refs)
+    return Logins(
+        users=frozenset(user for user, _ in logins if user),
+        databases=frozenset(database for database in databases if database),
+        has_hidden_user=hidden,
+    )
+
+
 # --- SD106 -------------------------------------------------------------------------
 
 

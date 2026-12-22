@@ -120,6 +120,14 @@ What `validate` reports now, compared with 1.0.1:
 - Names are no longer called similar because of a shared prefix or two common
   letters (`mail` and `main`). Upper and lower case no longer matter, and the hint
   says if the service is behind an inactive profile.
+- `validate --live` no longer crashes when Docker publishes a port for both IPv4
+  and IPv6, which is the default.
+- PostgreSQL errors in the log (SD208 to SD210) only fail the run if they are
+  recent and about a name that a service uses. Old ones, and those that a health
+  check or another program causes, are warnings. Text in a logged SQL statement no
+  longer counts, and names that do not look like one are hidden.
+- `--probe` no longer makes PostgreSQL log an error that the next run reports.
+- A service that is still starting is no longer an error (SD206, SD207).
 - Every host in a URL such as `mongodb://a,b` is checked, and so are URLs in
   quotes, lists and brackets.
 - Compose errors show the project's path again instead of `[REDACTED]`.
