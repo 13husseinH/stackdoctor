@@ -7,6 +7,55 @@ this repository.
 
 ## [Unreleased]
 
+`validate` no longer fails working projects because of a connection it cannot
+judge. It now says that it couldn't check it, why, and what to do.
+
+### Added
+
+- `validate` lists connections it couldn't check, each with a reason, a hint
+  and its evidence, and gives their number. They never affect the exit code,
+  even with `--fail-on warning`. A clean result with such connections reads
+  "No problems found in what could be checked."
+- The JSON report has two new fields, `unchecked` and `unchecked_count`.
+  Existing fields and exit codes keep their meaning, and `schema_version` stays
+  1. `scan --json` has new fields too: `extra_hosts` and `external_links` for
+  each service (names only), `inactive_services` and `profile_lookup`.
+- The GitHub Action has an `unchecked` output, one notice with the number, and
+  a table in the job summary.
+- When a host matches nothing, `scan`, `validate` and the MCP tools ask Compose
+  about services behind inactive profiles, with up to two more read-only
+  `docker compose config` commands.
+- An unknown-host error (SD101) with no similar name now suggests
+  `extra_hosts`, for a device outside the project.
+
+### Changed
+
+What `validate` reports now, compared with 1.0.1:
+
+| Case | Before | Now |
+|---|---|---|
+| Unknown host, service on an external network | error | couldn't check |
+| Host is a service behind an inactive profile | error | couldn't check |
+| Unknown host, service with `network_mode` other than `none`, such as `host` or `container:` | error | couldn't check |
+| Unknown host in a bare `*_HOST`, `*_ADDR` or `*_ADDRESS` with no user or password setting | error | couldn't check |
+| Unknown host in a URL of an unrecognized type, without port or login | error | couldn't check |
+| Unknown host in a project whose profiles exist but cannot be read | error | couldn't check |
+| `localhost` in an `http`, `https`, `ws` or `wss` URL | warning | couldn't check |
+| `localhost` in a bare `*_HOST`, `*_ADDR` or `*_ADDRESS` with no user or password setting | warning | couldn't check |
+| `localhost` in a URL of an unrecognized type, without port or login | warning | couldn't check |
+| Host listed in `extra_hosts` or `external_links` | error | not reported |
+| Bucket or path in an `s3`-style or `file` URL | error or warning | not reported |
+| With `--probe`: SD205 for any case above, except a clear connection on an external network, which is still probed | error | couldn't check, or not reported |
+
+### Known limits
+
+- "No problems found" covers only the settings StackDoctor reads: connection
+  URLs and `*_HOST`, `*_ADDR` or `*_ADDRESS` variables. A wrong host in
+  `PGHOST` or in a command is not seen.
+- A tool that checks the JSON strictly against an old copy of the
+  [JSON Schema](docs/schema/validation-report.schema.json) rejects the new
+  fields. Update the copy.
+
 ## [1.0.1] - 2026-12-06
 
 StackDoctor is now on PyPI, as `stackdoctor-cli`. It works as in 1.0.0.

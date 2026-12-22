@@ -74,8 +74,9 @@ code and explain why in a comment.
 
 Tests marked `docker` run the real `docker compose config` against every
 fixture in `tests/fixtures/compose/`: `basic/`, and each scenario in `faults/`
-and `benchmark/`. They check that the installed Compose version still produces the
-captured `config.json`, and that validation yields the fixture's
+and `benchmark/`, and against the working examples in `tests/fixtures/working/`,
+which `validate` must pass. They check that the installed Compose version still
+produces the captured `config.json`, and that validation yields the fixture's
 `expected.json`. They need the Docker CLI with the Compose v2 plugin and do not
 start any containers.
 

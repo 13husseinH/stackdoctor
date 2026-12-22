@@ -27,7 +27,7 @@ fixture with an answer key, `answer.json`.
 | decoy | `published-port-remapped` | nothing: db publishes `5433:5432`, and api correctly uses `db:5432` | clean |
 | decoy | `split-networks-with-proxy` | nothing: web and db share no network on purpose; web reaches the API through the proxy | clean |
 | decoy | `reused-secret-different-names` | nothing: api's `DB_*` variables match db's `POSTGRES_*` values | clean |
-| decoy | `self-localhost` | nothing: api uses `localhost` only for its own health endpoint | **false alarm** (SD104) |
+| decoy | `self-localhost` | nothing: api uses `localhost` only for its own health endpoint | clean (a false alarm by SD104 when M6 ran) |
 | no rule | `wrong-service-port` | web calls `api:8080`; api listens on 3000 (`PORT`, `expose`) | missed |
 | no rule | `shared-secret-mismatch` | api verifies tokens with a different key (`JWT_VERIFY_KEY`) than identity signs them with (`JWT_SIGNING_KEY`) | missed |
 | no rule | `wrong-backing-service` | worker's `REDIS_URL` names `queue`, the RabbitMQ service, not `cache`, the Redis one | missed |

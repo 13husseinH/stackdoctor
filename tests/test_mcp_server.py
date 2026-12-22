@@ -553,3 +553,26 @@ def test_create_server_passes_the_log_level(basic_compose_dir: Path) -> None:
     server = create_server([basic_compose_dir], log_level="ERROR")
 
     assert server.settings.log_level == "ERROR"
+
+
+def test_validate_tool_shows_what_could_not_be_checked(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    environment = {"DB_HOST": "postgress", "PUBLIC_URL": f"http://u:{SENTINEL}@localhost:3000"}
+    services = {"api": {"environment": environment}, "postgres": {}}
+    stdout = json.dumps({"name": "demo", "services": services})
+    server = create_server([root], runner=FakeRunner(RunResult(0, stdout, "")))
+
+    result = call_tool(server, {"project_dir": "."}, VALIDATE_TOOL)
+
+    assert not result.is_error
+    assert result.structured_content is not None
+    assert result.structured_content["findings"] == []
+    assert result.structured_content["unchecked_count"] == 2
+    assert [
+        (item["variable"], item["reason"], item["hint"])
+        for item in result.structured_content["unchecked"][:1]
+    ] == [("DB_HOST", "unclear_connection", 'Did you mean "postgres"?')]
+    # Clients that only read the text see it too.
+    assert '"unchecked_count"' in all_output(result)
+    assert SENTINEL not in all_output(result)

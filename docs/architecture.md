@@ -82,6 +82,22 @@ that was fully redacted (for example under a `*_DSN` key) is not analyzed.
 - Hosts that match no service are kept as host references, classified as
   loopback, IP, external (contains a dot) or unknown, for validation to use.
 
+**What can be judged** (`stackdoctor.references`) is decided in one place,
+before any rule runs. Each reference to an unknown or loopback host gets a
+verdict: a problem, fine, or unchecked with a reason. SD101, SD104, the
+report's `unchecked` list and the choice of hosts to probe all use it. An
+unchecked connection is not a finding with a lower severity, because everything
+that reads findings would treat it as a problem. A false error costs more trust
+than a missed problem, and a gap is always stated.
+
+**Inactive profiles.** Compose leaves out services behind inactive profiles.
+Only when a host matches nothing, `discover()` runs `config --profiles` and, if
+the project has any, `--profile '*' config`. From that second output, which
+contains the secrets of every service, only names and profiles are read. A
+failure never fails the run: if there are profiles that cannot be read, the
+connection is unchecked, and if Compose cannot say whether there are any, the
+error stays.
+
 **Live checks** (`stackdoctor.live`, `validate --live`) inspect a running
 project read-only: allowlisted container state from `docker inspect` (through a
 Go template, so the container environment is never returned), and TCP
