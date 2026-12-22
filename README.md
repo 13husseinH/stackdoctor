@@ -79,7 +79,7 @@ uvx --from stackdoctor-cli stackdoctor validate
 
 <table align="center">
   <tr>
-    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-live.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/live-checks.md"><code>validate --live</code></a></strong><br>Also checks the running containers.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-live.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/live-checks.md"><code>--live</code></a></strong><br>Also checks the running containers.</td>
     <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-scan.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#scanning-a-project"><code>scan</code></a></strong><br>Maps services, networks and dependencies.</td>
   </tr>
   <tr>
