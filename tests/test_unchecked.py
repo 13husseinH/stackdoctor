@@ -191,6 +191,20 @@ def test_a_typo_of_an_inactive_service_gets_a_hint(name: str) -> None:
     assert only(report).hint == f'Did you mean "{name[:-1]}"?'
 
 
+def test_a_typo_of_a_network_alias_gets_a_hint() -> None:
+    config = {
+        "name": "demo",
+        "services": {
+            "api": {"environment": {"REDIS_HOST": "queue-mian"}},
+            "redis": {"networks": {"default": {"aliases": ["queue-main"]}}},
+        },
+    }
+
+    assert only(validate_project(parse_compose_config(config))).hint == (
+        'Did you mean "queue-main"?'
+    )
+
+
 # --- The report -------------------------------------------------------------------
 
 
