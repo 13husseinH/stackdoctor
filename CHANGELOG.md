@@ -12,6 +12,11 @@ judge. It now says that it couldn't check it, why, and what to do.
 
 ### Security
 
+- `diagnose` no longer runs Python files from the project it checks. Before, a
+  `stackdoctor` folder or a file such as `secrets.py` in the current directory
+  was imported by the server that `diagnose` starts, with the user's
+  environment. `validate`, `scan` and `mcp` were not affected.
+- The GitHub Action no longer imports a `json.py` from the checked repository.
 - Passwords containing an unescaped `/`, `?`, `#` or space in a connection URL
   are now redacted. Before, such a password was shown in full in every output,
   including what `diagnose` sends to an AI provider. If it is unclear where the

@@ -117,7 +117,7 @@ runs:
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
         if [ -f "$report" ]; then
           uv run --project "$GITHUB_ACTION_PATH" --locked --no-dev --quiet \
-            python -c 'import json, sys; r = json.load(open(sys.argv[1], encoding="utf-8")); print("errors=%d" % r["error_count"]); print("warnings=%d" % r["warning_count"]); print("unchecked=%d" % r["unchecked_count"])' \
+            python -I -c 'import json, sys; r = json.load(open(sys.argv[1], encoding="utf-8")); print("errors=%d" % r["error_count"]); print("warnings=%d" % r["warning_count"]); print("unchecked=%d" % r["unchecked_count"])' \
             "$report" >> "$GITHUB_OUTPUT"
           echo "report=$report" >> "$GITHUB_OUTPUT"
         else
