@@ -29,9 +29,9 @@ class PriceEntry:
 
 
 GEMINI_PRICING_URL = "https://aistudio.google.com/docs/pricing"
-_GEMINI_CHECKED = date(2026, 12, 21)
+_GEMINI_CHECKED = date(2026, 12, 22)
 ANTHROPIC_PRICING_URL = "https://platform.claude.com/docs/en/about-claude/pricing"
-_ANTHROPIC_CHECKED = date(2026, 12, 21)
+_ANTHROPIC_CHECKED = date(2026, 12, 22)
 
 # (provider, model) -> price entries, oldest first.
 PRICES: dict[tuple[str, str], tuple[PriceEntry, ...]] = {
@@ -66,7 +66,7 @@ PRICES: dict[tuple[str, str], tuple[PriceEntry, ...]] = {
             date.min,
             Price(0.33, 0.71),
             "https://console.groq.com/docs/model/openai/gpt-oss-120b",
-            date(2026, 12, 21),
+            date(2026, 12, 22),
         ),
     ),
     ("groq", "qwen/qwen3.8-27b"): (
@@ -74,7 +74,7 @@ PRICES: dict[tuple[str, str], tuple[PriceEntry, ...]] = {
             date.min,
             Price(0.80, 4.00),
             "https://console.groq.com/docs/model/qwen/qwen3.8-27b",
-            date(2026, 12, 21),
+            date(2026, 12, 22),
         ),
     ),
 }

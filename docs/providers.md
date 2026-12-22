@@ -273,7 +273,7 @@ fallback model, and a call that did not run does not count as a tool call.
 The cost cap uses each model's published standard (paid) price, in USD per
 million tokens. Thinking tokens are billed as output.
 
-| Provider | Model | Input | Output | Source (checked 2026-12-21) |
+| Provider | Model | Input | Output | Source (checked 2026-12-22) |
 |---|---|---|---|---|
 | gemini | `gemini-3.8-flash` | $0.75 (from 2027-01-01: $1.50) | $3.75 (from 2027-01-01: $7.50) | [Gemini API pricing](https://aistudio.google.com/docs/pricing) |
 | gemini | `gemini-3.5-flash-lite` | $0.30 | $2.50 | [Gemini API pricing](https://aistudio.google.com/docs/pricing) |

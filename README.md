@@ -55,7 +55,7 @@ If your shell cannot find `stackdoctor` afterwards, run `uv tool update-shell` a
 open a new terminal. The package is **`stackdoctor-cli`**: `stackdoctor` on PyPI is
 an unrelated project.
 
-From GitHub: `uv tool install "stackdoctor-cli @ git+https://github.com/13husseinH/stackdoctor@v1.0.1"`.
+From GitHub: `uv tool install "stackdoctor-cli @ git+https://github.com/13husseinH/stackdoctor@v1.1.0"`.
 
 ## Quickstart
 
@@ -105,7 +105,7 @@ findings. No AI and no API key.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: 13husseinH/stackdoctor@v1.0.1   # or a full commit SHA
+      - uses: 13husseinH/stackdoctor@v1.1.0   # or a full commit SHA
         with:
           path: deploy                        # the directory with compose.yaml
           fail-on: warning                    # default: error
