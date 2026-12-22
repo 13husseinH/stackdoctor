@@ -17,6 +17,7 @@ from stackdoctor.live import Snapshot, dns_answers, live_findings
 from stackdoctor.models import ComposeProject, Severity, UncheckedConnection, ValidationReport
 from stackdoctor.references import unchecked_connections
 from stackdoctor.rules import Rule
+from stackdoctor.scope import checked, notices
 
 _SEVERITY_RANK = {Severity.ERROR: 2, Severity.WARNING: 1}
 
@@ -59,6 +60,8 @@ def validate_project(
         warning_count=sum(f.severity is Severity.WARNING for f in findings),
         unchecked=unchecked,
         unchecked_count=len(unchecked),
+        checked=checked(project),
+        notices=notices(project, unchecked=len(unchecked)),
         evidence=(config_item(project), *(live.evidence() if live is not None else ())),
         live=live.summary() if live is not None else None,
     )
@@ -86,6 +89,8 @@ def count_connections(report: ValidationReport) -> str:
 
 def format_connection(item: UncheckedConnection) -> str:
     """An unchecked connection in a few words, for example ``DB_HOST -> db:5432``."""
+    if item.host is None:
+        return f"{item.variable} -> (hidden)"
     host = f"[{item.host}]" if ":" in item.host else item.host
     port = "" if item.port is None else f":{item.port}"
     return f"{item.variable} -> {host}{port}"

@@ -149,22 +149,10 @@ def test_runner_receives_compose_command(basic_compose_dir: Path) -> None:
 
     discover(basic_compose_dir, ["compose.yaml", Path("override.yaml")], runner=runner, timeout=5)
 
+    compose = ["docker", "compose", "-f", "compose.yaml", "-f", "override.yaml", "config"]
     assert runner.calls == [
-        (
-            [
-                "docker",
-                "compose",
-                "-f",
-                "compose.yaml",
-                "-f",
-                "override.yaml",
-                "config",
-                "--format",
-                "json",
-            ],
-            basic_compose_dir,
-            5,
-        )
+        ([*compose, "--format", "json"], basic_compose_dir, 5),
+        ([*compose, "--profiles"], basic_compose_dir, 5),
     ]
 
 
@@ -565,12 +553,13 @@ def lookup(tmp_path: Path, profiles: Answer, expanded: Answer) -> tuple[Any, int
     return discover(tmp_path, runner=runner), len(runner.calls)
 
 
-def test_no_extra_call_without_unknown_hosts(basic_compose_dir: Path) -> None:
+def test_only_profile_names_are_read_without_unknown_hosts(basic_compose_dir: Path) -> None:
     runner = FakeRunner(ok(fixture_output(basic_compose_dir)))
 
     project = discover(basic_compose_dir, runner=runner)
 
-    assert (project.profile_lookup, len(runner.calls)) == ("not_needed", 1)
+    assert (project.profile_lookup, len(runner.calls)) == ("not_needed", 2)
+    assert runner.calls[1][0][-1] == "--profiles"
 
 
 def test_no_profiles_means_no_second_read(tmp_path: Path) -> None:

@@ -38,7 +38,7 @@ with an optional matching `*_PORT`. A host is matched against service names,
 network aliases and container names.
 
 If a host matches nothing, StackDoctor also asks Compose about services behind
-inactive profiles, with up to two more `docker compose config` commands. Only
+inactive profiles, with one or two more `docker compose config` commands. Only
 the names and profiles of those services are kept.
 
 Values of sensitive variables (passwords, tokens, keys) become `[REDACTED]`,
@@ -107,11 +107,24 @@ They are not problems: they never change the exit code, even with
 | `network_mode` | The service's `network_mode` (such as `host`) looks names up outside this project. |
 | `unclear_connection` | The setting may not be a connection. A bare `*_HOST` with no matching `*_USER` or `*_PASSWORD` can mean something else, as `VIRTUAL_HOST` does. So can a URL type StackDoctor does not know. |
 | `profiles_unreadable` | The project uses profiles, but Compose could not list the services behind them. |
+| `hidden_address` | The address is hidden because its variable is named like a secret (`AUTH_URL`, `*_DSN`), or because a part of it may be a password. |
 | `browser_or_container` | A web address on `localhost` is right for a browser on your machine, and wrong for another container. |
 
 A host listed in the service's `extra_hosts` or `external_links` is known, and
 is not reported. With `network_mode: service:<name>`, those of that service count
 too. The names Compose gives containers, such as `shop-db-1`, are also known.
+
+The last lines say how much was checked, and what was not:
+
+```text
+Checked: 3 services, 4 connections
+Note: Services behind inactive profiles were not checked: debug. To check them too, add them to COMPOSE_PROFILES.
+Note: 1 variable is not set, so Compose used an empty value: DB_HOST.
+```
+
+In the JSON these are `checked` and `notices`. Notes never change the exit code.
+They also appear when there is no active service, when no connection was found,
+and when the project has `jobs` or `pre_start` steps, which are not read yet.
 
 **Two limits to know:**
 
@@ -120,7 +133,7 @@ too. The names Compose gives containers, such as `shop-db-1`, are also known.
   in another setting, such as `PGHOST`, or in a command is not seen.
 - **Strict checks against an old copy of the JSON Schema fail.** The schema
   allows no unknown fields, so a copy from version 1.0.1 or earlier rejects
-  `unchecked` and `unchecked_count`. Update the copy.
+  `unchecked`, `unchecked_count`, `checked` and `notices`. Update the copy.
 
 ### Rules
 

@@ -30,6 +30,7 @@ from stackdoctor.models import (
     UncheckedConnection,
     ValidationReport,
 )
+from stackdoctor.scope import format_checked
 from stackdoctor.validation import (
     count_connections,
     fails,
@@ -698,6 +699,9 @@ def format_report(report: ValidationReport) -> str:
     if report.live is not None:
         lines.append(_format_live(report.live))
     lines += ["", *format_dependencies(report.dependencies)]
+    if report.checked is not None:
+        lines += ["", f"Checked: {format_checked(report.checked)}"]
+        lines += [f"Note: {notice.message}" for notice in report.notices]
     return "\n".join(_printable(line) for line in lines)
 
 

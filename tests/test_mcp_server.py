@@ -144,13 +144,13 @@ def test_paths_are_resolved_and_timeout_is_fixed(root: Path) -> None:
     assert not absolute.is_error
     project = (root / "project").resolve()
     compose_file = str(project / "compose.yaml")
+    named = ["docker", "compose", "-f", compose_file, "config"]
+    default = ["docker", "compose", "config"]
     assert runner.calls == [
-        (
-            ["docker", "compose", "-f", compose_file, "config", "--format", "json"],
-            project,
-            7,
-        ),
-        (["docker", "compose", "config", "--format", "json"], project, 7),
+        ([*named, "--format", "json"], project, 7),
+        ([*named, "--profiles"], project, 7),
+        ([*default, "--format", "json"], project, 7),
+        ([*default, "--profiles"], project, 7),
     ]
 
 
@@ -468,7 +468,7 @@ def test_runtime_tool_reports_a_project_that_is_not_running(
     assert result.structured_content is not None
     assert result.structured_content["live"]["status"] == "not_running"
     assert result.structured_content["live"]["containers"] == 0
-    assert [call[0][1] for call in runner.calls] == ["compose", "ps"]
+    assert [call[0][1] for call in runner.calls] == ["compose", "compose", "ps"]
     assert all(call[2] == 7 for call in runner.calls)
     for secret in basic_fixture_secrets:
         assert secret not in all_output(result)

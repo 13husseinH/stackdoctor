@@ -51,6 +51,8 @@ _LISTEN_URL_VARIABLES = frozenset(
 # What a host must look like to be a DNS name. Wildcard listen hosts such as
 # `+` and `*` (http://+:8000 in ASP.NET) are not names of anything.
 _DNS_NAME = re.compile(r"^[a-z0-9_](?:[a-z0-9_.\-]*[a-z0-9_])?$")
+# Values of a bare `*_HOST` that are settings (`TRUST_HOST=true`), not hosts.
+_NOT_A_HOST = re.compile(r"true|false|yes|no|on|off|none|null|\d+|0x[0-9a-f]+", re.IGNORECASE)
 _LOOPBACK_NAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhost"})
 
 
@@ -87,6 +89,18 @@ def find_host_references(services: Sequence[Service]) -> tuple[HostReference, ..
                     )
                 )
     return tuple(references)
+
+
+def names_only_outside_hosts(variable: str, value: str) -> bool | None:
+    """Whether every host in a value is outside the project. None if there is no host."""
+    categories = {_classify(host, {})[0] for host, *_ in _hosts_in(variable, value, {})}
+    return categories <= {"external", "ip"} if categories else None
+
+
+def is_listen_variable(variable: str) -> bool:
+    """Whether a variable says where the service itself listens, not what it calls."""
+    upper = variable.upper()
+    return upper in _LISTEN_URL_VARIABLES or any(word in upper for word in _BIND_WORDS)
 
 
 def map_dependencies(services: Sequence[Service]) -> tuple[Dependency, ...]:
@@ -170,8 +184,7 @@ def _hosts_in(
     variables, `ASPNETCORE_URLS`) are skipped, and so are hosts that cannot be
     DNS names or IP addresses, such as the wildcard `+`.
     """
-    upper = variable.upper()
-    if upper in _LISTEN_URL_VARIABLES or any(word in upper for word in _BIND_WORDS):
+    if is_listen_variable(variable):
         return
     urls = list(_URL.finditer(value))
     for match in urls:
@@ -180,11 +193,11 @@ def _hosts_in(
             yield host, _port(match["port"]), match["scheme"].lower(), bool(match["login"])
     if urls:
         return
-    key = _HOST_KEY.match(upper)
+    key = _HOST_KEY.match(variable.upper())
     if key is None:
         return
     bare = _HOST_PORT.fullmatch(value.strip())
-    if bare is None:
+    if bare is None or _NOT_A_HOST.fullmatch(bare[0]):
         return
     port = _port(bare["port"])
     if port is None:

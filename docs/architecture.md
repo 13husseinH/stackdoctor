@@ -90,9 +90,16 @@ unchecked connection is not a finding with a lower severity, because everything
 that reads findings would treat it as a problem. A false error costs more trust
 than a missed problem, and a gap is always stated.
 
+**Scope.** A report also says how many services and connections were checked, and
+has notices about what was not looked at (`stackdoctor.scope`): inactive
+profiles, `jobs`, `pre_start` steps and variables that are not set. The names of
+those variables come from Compose's warnings. A name that could be a part of a
+password (`pa$word`) is counted, not shown.
+
 **Inactive profiles.** Compose leaves out services behind inactive profiles.
-Only when a host matches nothing, `discover()` runs `config --profiles` and, if
-the project has any, `--profile '*' config`. From that second output, which
+`discover()` runs `config --profiles` to name them. Only when a host matches
+nothing and the project has any, it also runs `--profile '*' config`. From that
+output, which
 contains the secrets of every service, only names and profiles are read. A
 failure never fails the run: if there are profiles that cannot be read, the
 connection is unchecked, and if Compose cannot say whether there are any, the

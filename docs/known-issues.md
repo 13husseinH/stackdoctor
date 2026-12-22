@@ -16,7 +16,8 @@ as `key`, it redacts values that are not secrets:
 | `KeyError: 'choices'` (an error message) | `KeyError: '[REDACTED]'` |
 
 A URL such as `http://api:8080/@scope/pkg` is hidden after `://`, because `8080/`
-could also be the start of a password. It is then not analyzed. The same goes
+could also be the start of a password. It is then listed as a connection that
+couldn't be checked. The same goes
 for `http://api/users/me@example.com`: `api/users/me` could be a token.
 
 A service named `auth` also gets its URL variables (`AUTH_URL`) treated as

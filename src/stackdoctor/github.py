@@ -3,7 +3,8 @@
 Findings become workflow annotations (``::error`` and ``::warning`` lines on
 stdout), and a Markdown table goes to the job summary (the file named by
 ``GITHUB_STEP_SUMMARY``). Connections that couldn't be checked get their own
-table, and one ``::notice`` with their number.
+table, and one ``::notice`` with their number. The summary also says how much
+was checked.
 
 Everything shown comes from the report, which is already redacted, but its
 text is untrusted: a configuration value can contain anything. So:
@@ -30,6 +31,7 @@ from pathlib import Path
 
 from stackdoctor.evidence import format_ref
 from stackdoctor.models import Finding, Severity, UncheckedConnection, ValidationReport
+from stackdoctor.scope import format_checked
 from stackdoctor.validation import count_connections, format_connection, result_line
 
 # Compose's own lookup order for the default file in a project directory.
@@ -130,6 +132,10 @@ def without_commands(text: str, token: str) -> list[str]:
 def summary(report: ValidationReport) -> str:
     """The job summary, in Markdown."""
     lines = [f"## StackDoctor: `{_cell(report.project)}`", ""]
+    if report.checked is not None:
+        lines += [f"Checked: {format_checked(report.checked)}.", ""]
+        for notice in report.notices:
+            lines += [f"Note: {_cell(notice.message)}", ""]
     result = result_line(report)
     lines += [result, ""] if result else _findings_table(report)
     if report.unchecked:

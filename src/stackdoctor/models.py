@@ -105,6 +105,8 @@ class Service(_Model):
     # labels are kept, never the values or hashes of them, so they reveal which
     # credentials match and nothing else. See `stackdoctor.discovery`.
     secret_labels: dict[str, str] = Field(default_factory=dict)
+    # Variables holding an address that redaction hides, so it is not checked.
+    hidden_addresses: tuple[str, ...] = ()
 
     @field_validator("environment")
     @classmethod
@@ -168,6 +170,7 @@ UncheckedReason = Literal[
     "unclear_connection",
     "profiles_unreadable",
     "browser_or_container",
+    "hidden_address",
 ]
 
 
@@ -192,6 +195,15 @@ class ComposeProject(_Model):
     dependencies: tuple[Dependency, ...] = ()
     inactive_services: tuple[InactiveService, ...] = ()
     profile_lookup: ProfileLookup = "not_needed"
+    # Profiles that no active service has.
+    inactive_profiles: tuple[str, ...] = ()
+    # Variables Compose replaced with an empty value because they are not set,
+    # and how many more there are whose name may be part of a password.
+    unset_variables: tuple[str, ...] = ()
+    unnamed_unset_variables: int = 0
+    # Containers StackDoctor does not read.
+    jobs: int = 0
+    pre_start_steps: int = 0
 
 
 class Severity(StrEnum):
@@ -271,13 +283,42 @@ class UncheckedConnection(_Model):
 
     service: str
     variable: str
-    host: str
+    host: str | None  # None if redaction hides it
     port: int | None = None
     rule_id: Literal["SD101", "SD104"]
     reason: UncheckedReason
     message: str
     hint: str | None = None
     evidence: tuple[EvidenceRef, ...] = Field(min_length=1)
+
+
+class Checked(_Model):
+    """How much `validate` looked at.
+
+    ``connections`` counts the hosts in environment variables that were judged:
+    not the unchecked ones, and not hosts outside the project.
+    """
+
+    services: int
+    connections: int
+
+
+class Notice(_Model):
+    """Something the user should know about what was not checked.
+
+    Not a problem: it never affects the exit code. ``names`` are the variables
+    or profiles it is about, if any.
+    """
+
+    kind: Literal[
+        "no_services",
+        "no_connections",
+        "inactive_profiles",
+        "unread_containers",
+        "unset_variables",
+    ]
+    message: str
+    names: tuple[str, ...] = ()
 
 
 class LiveSummary(_Model):
@@ -313,6 +354,8 @@ class ValidationReport(_Model):
     warning_count: int = 0
     unchecked: tuple[UncheckedConnection, ...] = ()
     unchecked_count: int = 0
+    checked: Checked | None = None
+    notices: tuple[Notice, ...] = ()
     evidence: tuple[EvidenceItem, ...] = ()
     # Present only when live checks ran (`validate --live`).
     live: LiveSummary | None = None
