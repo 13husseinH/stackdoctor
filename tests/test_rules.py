@@ -8,7 +8,7 @@ import pytest
 
 from stackdoctor import rules
 from stackdoctor.discovery import parse_compose_config
-from stackdoctor.models import ComposeProject, Finding
+from stackdoctor.models import ComposeProject, Finding, Severity
 from stackdoctor.validation import validate_project
 
 FIXTURES_ROOT = Path(__file__).parent / "fixtures" / "compose"
@@ -61,6 +61,9 @@ def test_fixture_findings_match_expected(compose_dir: Path) -> None:
     report = validate_project(parse_compose_config(config))
 
     assert summarize(report.findings) == expected["findings"]
+    fields = {"rule_id", "reason", "service", "variable", "host", "port"}
+    unchecked = [item.model_dump(mode="json", include=fields) for item in report.unchecked]
+    assert unchecked == expected.get("unchecked", [])
 
 
 def test_all_rules_are_registered_once() -> None:
@@ -72,11 +75,28 @@ def test_all_rules_are_registered_once() -> None:
 # --- SD101 unknown host ---------------------------------------------------------------------
 
 
-def test_sd101_without_a_close_match_has_no_hint() -> None:
-    (finding,) = run(rules.unknown_host, project({"api": {"environment": {"DB_HOST": "zzzz"}}}))
+def test_sd101_suggests_extra_hosts_without_a_close_match() -> None:
+    compose = project({"api": {"environment": {"MEDIA_URL": "http://nas:8080"}}})
 
-    assert finding.hint is None
-    assert finding.message.startswith('DB_HOST points at "zzzz"')
+    (finding,) = run(rules.unknown_host, compose)
+
+    assert finding.severity is Severity.ERROR
+    assert finding.message.startswith('MEDIA_URL points at "nas"')
+    assert finding.hint == (
+        'If "nas" is a device outside this project, add it to extra_hosts on api, '
+        'for example "nas:192.168.1.20".'
+    )
+
+
+@pytest.mark.parametrize(
+    "extra_hosts", [["nas=192.168.1.20"], ["nas:192.168.1.20"], {"nas": "192.168.1.20"}]
+)
+def test_following_the_extra_hosts_hint_clears_the_error(extra_hosts: Any) -> None:
+    api = {"environment": {"MEDIA_URL": "http://nas:8080"}, "extra_hosts": extra_hosts}
+
+    report = validate_project(project({"api": api}))
+
+    assert (report.findings, report.unchecked) == ((), ())
 
 
 def test_sd101_ignores_known_external_and_ip_hosts() -> None:
@@ -251,7 +271,9 @@ def test_sd104_allows_shared_namespaces(mode: str) -> None:
     ],
 )
 def test_sd104_hints(value: str, others: dict[str, Any], hint: str) -> None:
-    services = {"api": {"environment": {"UPSTREAM_ADDR": value}, "expose": ["8000"]}, **others}
+    # The user makes it clear that the address is a connection.
+    environment = {"UPSTREAM_ADDR": value, "UPSTREAM_USER": "app"}
+    services = {"api": {"environment": environment, "expose": ["8000"]}, **others}
 
     (finding,) = run(rules.localhost_reference, project(services))
 

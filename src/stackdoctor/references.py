@@ -4,17 +4,26 @@ A host name in a setting is not always a mistake when no service answers to
 it: it may be known to the container alone, live outside the project, or not
 be a connection at all. `assess_references` gives each such reference one
 verdict, and every other part of StackDoctor uses it: SD101 and SD104 report
-the problems, and the live probes check only what can be judged.
+the problems, `unchecked_connections` lists what could not be judged, and the
+live probes check only what can be.
 
 The order of the checks matters: the first one that applies wins.
 """
 
+import difflib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
 from stackdoctor.dependencies import HostReference, find_host_references
-from stackdoctor.models import ComposeProject, InactiveService, Service, UncheckedReason
+from stackdoctor.evidence import make_evidence
+from stackdoctor.models import (
+    ComposeProject,
+    InactiveService,
+    Service,
+    UncheckedConnection,
+    UncheckedReason,
+)
 
 # URL types that always mean a network connection. Only the part before a `+`
 # is compared, so `postgresql+asyncpg` counts.
@@ -98,6 +107,28 @@ def needs_profiles(project: ComposeProject) -> bool:
     )
 
 
+def unchecked_connections(project: ComposeProject) -> tuple[UncheckedConnection, ...]:
+    """The connections that could not be judged, sorted, without duplicates."""
+    items = {
+        _describe(project, item.reference, item.reason): None
+        for item in assess_references(project)
+        if item.reason is not None
+    }
+    return tuple(sorted(items, key=lambda i: (i.service, i.variable, i.host, i.port or 0)))
+
+
+def close_name(project: ComposeProject, host: str) -> str | None:
+    """The name in this project that ``host`` is probably a typo of, if any."""
+    names: set[str] = set()
+    for service in project.services:
+        names.update((service.name, service.container_name or service.name))
+        for aliases in service.network_aliases.values():
+            names.update(aliases)
+    for inactive in project.inactive_services:
+        names.update((inactive.name, *inactive.names))
+    return next(iter(difflib.get_close_matches(host, sorted(names), n=1, cutoff=0.6)), None)
+
+
 def inactive_match(project: ComposeProject, host: str) -> InactiveService | None:
     """The service behind an inactive profile that would answer to ``host``."""
     for service in project.inactive_services:
@@ -172,6 +203,95 @@ def _loopback_host(source: Service, ref: HostReference) -> tuple[Outcome, Unchec
     if not _is_clear(ref):
         return "unchecked", "unclear_connection"
     return "problem", None
+
+
+def _describe(
+    project: ComposeProject, ref: HostReference, reason: UncheckedReason
+) -> UncheckedConnection:
+    """Put one unjudged reference into words, with its evidence."""
+    message, hint, cause = _explain(project, ref, reason)
+    evidence = [make_evidence(project, "services", ref.source, "environment", ref.variable)]
+    if cause:
+        evidence.append(make_evidence(project, *cause))
+    return UncheckedConnection(
+        service=ref.source,
+        variable=ref.variable,
+        host=ref.host,
+        port=ref.port,
+        rule_id="SD101" if ref.category == "unknown" else "SD104",
+        reason=reason,
+        message=message,
+        hint=hint,
+        evidence=tuple(evidence),
+    )
+
+
+def _explain(
+    project: ComposeProject, ref: HostReference, reason: UncheckedReason
+) -> tuple[str, str | None, tuple[str, ...]]:
+    """The message, the hint, and the evidence path of the cause (empty if none)."""
+    if reason == "browser_or_container":
+        return (
+            f"{ref.variable} points at {ref.host}. That is right if a browser on your machine "
+            f"uses it, or if {ref.source} means itself. It is wrong if {ref.source} should "
+            "reach another container.",
+            "Keep it in the first two cases. Otherwise, use the target service's name.",
+            (),
+        )
+
+    inactive = inactive_match(project, ref.host)
+    if reason == "inactive_profile" and inactive:
+        names = ", ".join(f'"{profile}"' for profile in inactive.profiles)
+        return (
+            f'{ref.variable} points at "{ref.host}", '
+            + ("" if ref.host == inactive.name.lower() else f'which is "{inactive.name}", ')
+            + "a service that only runs with "
+            + (
+                f"the profile {names}, which is not active."
+                if len(inactive.profiles) == 1
+                else f"one of the profiles {names}, none of which is active."
+            ),
+            f"Enable it with COMPOSE_PROFILES={inactive.profiles[0]} if this service needs it.",
+            ("inactive_services", inactive.name, "profiles"),
+        )
+
+    close = close_name(project, ref.host)
+    hint = f'Did you mean "{close}"?' if close else None
+    if reason == "external_network":
+        network = external_network(project, ref.source) or ""
+        return (
+            f'{ref.source} is on the external network "{network}", so "{ref.host}" may run in '
+            "another project.",
+            hint,
+            ("networks", network, "external"),
+        )
+    if reason == "network_mode":
+        mode = next(s.network_mode for s in project.services if s.name == ref.source)
+        return (
+            f'{ref.source} uses network_mode: {mode}, so "{ref.host}" is looked up outside '
+            "this project.",
+            hint,
+            ("services", ref.source, "network_mode"),
+        )
+    if reason == "profiles_unreadable":
+        return (
+            "This project uses profiles, but Compose could not list the services behind them, "
+            f'so "{ref.host}" may be one of them.',
+            hint,
+            (),
+        )
+    if ref.category == "loopback":
+        hint = f"If this is a connection, use the target service's name instead of {ref.host}."
+    return (
+        f"{ref.variable} may not be a connection: "
+        + (
+            "it has no matching user or password setting."
+            if ref.scheme is None
+            else f'"{ref.scheme}" is not a connection type StackDoctor knows.'
+        ),
+        hint,
+        (),
+    )
 
 
 def _is_clear(ref: HostReference) -> bool:

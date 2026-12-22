@@ -8,10 +8,10 @@ Every rule targets a configuration that `docker compose config` accepts but
 that breaks at runtime. See docs/fault-scenarios.md for the catalog. The
 PostgreSQL rules (SD106-SD108) live in `stackdoctor.postgres`.
 Rules stay conservative: when the configuration does not say enough to be
-sure, they report a warning or nothing, rather than guess.
+sure, they report a warning or nothing, rather than guess. Whether an unknown or
+localhost address can be judged at all is decided in `stackdoctor.references`.
 """
 
-import difflib
 import re
 from collections.abc import Callable, Iterable
 
@@ -20,7 +20,7 @@ from stackdoctor.evidence import make_evidence
 from stackdoctor.models import ComposeProject, EvidenceRef, Finding, Service, Severity
 from stackdoctor.postgres import RULES as POSTGRES_RULES
 from stackdoctor.postgres import is_postgres
-from stackdoctor.references import networking
+from stackdoctor.references import assess_references, close_name, networking
 
 Rule = Callable[[ComposeProject], Iterable[Finding]]
 
@@ -33,11 +33,11 @@ _PORT_SPEC = re.compile(r"^(?P<start>\d{1,5})(?:-(?P<end>\d{1,5}))?(?:/\w+)?$")
 
 def unknown_host(project: ComposeProject) -> Iterable[Finding]:
     """SD101: a single-label host that no service, alias or container name answers to."""
-    names = sorted(_dns_names(project))
-    for ref in find_host_references(project.services):
-        if ref.category != "unknown":
+    for item in assess_references(project):
+        ref = item.reference
+        if item.outcome != "problem" or ref.category != "unknown":
             continue
-        close = difflib.get_close_matches(ref.host, names, n=1, cutoff=0.6)
+        close = close_name(project, ref.host)
         yield Finding(
             rule_id="SD101",
             severity=Severity.ERROR,
@@ -48,7 +48,12 @@ def unknown_host(project: ComposeProject) -> Iterable[Finding]:
                 "inside the container."
             ),
             service=ref.source,
-            hint=f'Did you mean "{close[0]}"?' if close else None,
+            hint=(
+                f'Did you mean "{close}"?'
+                if close
+                else f'If "{ref.host}" is a device outside this project, add it to extra_hosts '
+                f'on {ref.source}, for example "{ref.host}:192.168.1.20".'
+            ),
             evidence=(_env_evidence(project, ref),),
         )
 
@@ -158,14 +163,9 @@ def host_port_used_internally(project: ComposeProject) -> Iterable[Finding]:
 
 def localhost_reference(project: ComposeProject) -> Iterable[Finding]:
     """SD104: a service connects to localhost, which inside a container is itself."""
-    services = {service.name: service for service in project.services}
-    for ref in find_host_references(project.services):
-        if ref.category != "loopback":
-            continue
-        mode = services[ref.source].network_mode or ""
-        # With host networking, or a shared network namespace (a sidecar),
-        # localhost really is the other process.
-        if mode == "host" or mode.startswith(("service:", "container:")):
+    for item in assess_references(project):
+        ref = item.reference
+        if item.outcome != "problem" or ref.category != "loopback":
             continue
         candidates = (
             sorted(
@@ -255,17 +255,6 @@ def _env_evidence(project: ComposeProject, ref: HostReference) -> EvidenceRef:
 def _network_evidence(project: ComposeProject, service: Service) -> EvidenceRef:
     field = "network_mode" if service.network_mode else "networks"
     return make_evidence(project, "services", service.name, field)
-
-
-def _dns_names(project: ComposeProject) -> set[str]:
-    names: set[str] = set()
-    for service in project.services:
-        names.add(service.name)
-        if service.container_name:
-            names.add(service.container_name)
-        for aliases in service.network_aliases.values():
-            names.update(aliases)
-    return names
 
 
 def _container_ports(service: Service) -> set[int]:
