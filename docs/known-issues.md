@@ -15,6 +15,9 @@ as `key`, it redacts values that are not secrets:
 | `example/auth:1.0` (an image name) | `example/auth:[REDACTED]` |
 | `KeyError: 'choices'` (an error message) | `KeyError: '[REDACTED]'` |
 
+A URL such as `http://api:8080/@scope/pkg` is hidden after `://`, because `8080/`
+could also be the start of a password. It is then not analyzed.
+
 A service named `auth` also gets its URL variables (`AUTH_URL`) treated as
 secrets, with equality labels instead of values.
 

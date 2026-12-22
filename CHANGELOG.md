@@ -10,6 +10,16 @@ this repository.
 `validate` no longer fails working projects because of a connection it cannot
 judge. It now says that it couldn't check it, why, and what to do.
 
+### Security
+
+- Passwords containing an unescaped `/`, `?`, `#` or space in a connection URL
+  are now redacted. Before, such a password was shown in full in every output,
+  including what `diagnose` sends to an AI provider. If it is unclear where the
+  login ends, everything after `://` is hidden, and the URL is not analyzed.
+- Secrets in inline options such as `--password=...` are now redacted in full
+  when they contain `,`, `;`, `&` or an escaped quote. Before, the part after it
+  was shown.
+
 ### Added
 
 - `validate` lists connections it couldn't check, each with a reason, a hint

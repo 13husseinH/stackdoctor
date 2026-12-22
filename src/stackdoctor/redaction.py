@@ -19,8 +19,8 @@ Design choices:
 
 import os
 import re
-from collections.abc import Iterable, Mapping
-from typing import Any
+from collections.abc import Iterable, Iterator, Mapping
+from typing import Any, NamedTuple
 
 REDACTED = "[REDACTED]"
 
@@ -49,11 +49,16 @@ _SENSITIVE_SEGMENTS = ("pass", "key")
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _SEGMENT_SEPARATORS = re.compile(r"[^a-z0-9]+")
 
-# `scheme://userinfo@`. Greedy userinfo stops at the last `@` before any `/`,
-# `?`, `#` or whitespace, so a raw `@` inside a password is still covered.
-_URL_USERINFO = re.compile(
-    r"(?P<scheme>\b[A-Za-z][A-Za-z0-9+.\-]*://)(?P<userinfo>[^\s/?#]+)@",
+_URL_SCHEME = re.compile(r"\b[A-Za-z][A-Za-z0-9+.\-]*://")
+# Where the part with the login and host ends in a well-formed URL.
+_AUTHORITY_END = re.compile(r"[\s/?#]")
+_WHITESPACE = re.compile(r"\s")
+# One or more `host` or `host:port`, separated by commas.
+_HOSTS = re.compile(
+    r"(?:[\w.\-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?"
+    r"(?:,(?:[\w.\-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?)*"
 )
+_TRAILING_PUNCTUATION = "\"'`,;:.!)]}>"
 
 # `KEY=value`, `KEY: value`, `"KEY": "value"`, `--key=value`, `-Dkey=value`.
 # Only the key and separator are matched here; the value is matched separately
@@ -66,8 +71,14 @@ _KEY_SEPARATOR = re.compile(
         (?P<sep>["']?\s*[=:]\s*)""",
     re.VERBOSE,
 )
-# A quoted string or a run of characters up to whitespace or a delimiter.
-_VALUE = re.compile(r""""[^"]*"|'[^']*'|[^\s,;&"']+""")
+# A quoted string (with escaped quotes), or a run of characters up to a quote or
+# whitespace. `,`, `;` and `&` end the value only before whitespace, the end or
+# another `key=`: elsewhere they can be part of the secret.
+_VALUE = re.compile(
+    r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|"[^"]*"|'[^']*'
+        |(?:[^\s,;&"']|[,;&]++(?![\s"']|$|[A-Za-z_][A-Za-z0-9_.\-]*\s*[=:]))+""",
+    re.VERBOSE | re.DOTALL,
+)
 
 # Known secret values shorter than this are not replaced literally: they would
 # match innocent text too often.
@@ -93,24 +104,79 @@ def redact_url_credentials(text: str) -> str:
     ``postgres://app:hunter2@db:5432/app`` becomes
     ``postgres://app:[REDACTED]@db:5432/app``. Userinfo without a password
     (``https://TOKEN@host``) is removed entirely, because it is often a token.
+    If it is unclear where the login ends, everything after ``://`` is removed.
     """
 
-    def replace(match: re.Match[str]) -> str:
-        user, has_password, _ = match["userinfo"].partition(":")
-        userinfo = f"{user}:{REDACTED}" if has_password and user else REDACTED
-        return f"{match['scheme']}{userinfo}@"
-
-    return _URL_USERINFO.sub(replace, text)
+    parts: list[str] = []
+    position = 0
+    for login in _url_logins(text):
+        parts.append(text[position : login.start])
+        user, has_password, _ = (login.userinfo or "").partition(":")
+        parts.append(f"{user}:{REDACTED}" if has_password and user else REDACTED)
+        position = login.end
+    parts.append(text[position:])
+    return "".join(parts)
 
 
 def url_passwords(text: str) -> list[str]:
-    """Return the password of every URL in ``text`` that has one."""
+    """Return the password of every URL in ``text`` that clearly has one."""
     passwords = []
-    for match in _URL_USERINFO.finditer(text):
-        _, has_password, password = match["userinfo"].partition(":")
+    for login in _url_logins(text):
+        _, has_password, password = (login.userinfo or "").partition(":")
         if has_password and password:
             passwords.append(password)
     return passwords
+
+
+class _UrlLogin(NamedTuple):
+    """The part of a text to redact because a URL's login is in it."""
+
+    start: int
+    end: int
+    # Without the "@". None when it is unclear where the login ends: then the
+    # range covers the rest of the URL, so no part of a password is mistaken
+    # for a host and shown.
+    userinfo: str | None
+
+
+def _url_logins(text: str) -> Iterator[_UrlLogin]:
+    """Find the login in every URL in ``text``.
+
+    In a well-formed URL it ends at the last ``@`` before any ``/``, ``?``, ``#``
+    or whitespace. People also write passwords that contain those characters
+    unescaped, so if what comes before them cannot be a host and port, the login
+    goes on to the next ``@``.
+    """
+    schemes = list(_URL_SCHEME.finditer(text))
+    for index, scheme in enumerate(schemes):
+        start = scheme.end()
+        limit = schemes[index + 1].start() if index + 1 < len(schemes) else len(text)
+        line_end = text.find("\n", start, limit)
+        limit = limit if line_end == -1 else line_end
+
+        authority_end = _end(_AUTHORITY_END, text, start, limit)
+        authority = text[start:authority_end]
+        url_end = _end(_WHITESPACE, text, start, limit)
+        at = text.rfind("@", start, authority_end)
+        if at != -1:
+            # A second "@" further on can be part of a path, or of the password.
+            unclear = ":" in text[start:at] and "@" in text[authority_end:url_end]
+        else:
+            if ":" not in authority:
+                continue
+            # A host and port, unless the password starts with digits and a "/".
+            unclear = _HOSTS.fullmatch(authority.rstrip(_TRAILING_PUNCTUATION)) is not None
+            at = text.find("@", authority_end, url_end if unclear else limit)
+            if at == -1:
+                continue
+            url_end = _end(_WHITESPACE, text, at, limit)
+            unclear = unclear or "@" in text[at + 1 : url_end]
+        yield _UrlLogin(start, url_end, None) if unclear else _UrlLogin(start, at, text[start:at])
+
+
+def _end(pattern: re.Pattern[str], text: str, start: int, limit: int) -> int:
+    match = pattern.search(text, start, limit)
+    return match.start() if match else limit
 
 
 def _redact_key_values(text: str) -> str:
