@@ -1,4 +1,4 @@
-"""StackDoctor: integration validation and root cause analysis for containerized applications."""
+"""Finds broken connections between the services of a Docker Compose project. No AI needed."""
 
 from importlib.metadata import version
 

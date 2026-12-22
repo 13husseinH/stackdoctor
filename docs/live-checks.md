@@ -120,6 +120,12 @@ was never started may not exist yet; such probes count as `probe_errors`, and a
 note gives the reason. A service on several networks needs Docker Engine 25 or
 later. UDP ports are not tested; only the name is looked up.
 
+## Remote Docker
+
+With a remote `DOCKER_HOST` or context, don't rely on the published-port checks:
+they connect to your own machine, not to the remote host. The other checks go
+through Docker and are not affected.
+
 ## Bounds
 
 - All live checks together have the `--live-timeout` budget (default 60

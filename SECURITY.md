@@ -2,12 +2,7 @@
 
 ## Supported versions
 
-| Version | Supported |
-|---|---|
-| 1.0.x | Yes |
-| Earlier commits | No |
-
-Fixes go into the latest 1.0.x release. StackDoctor is maintained by one
+Only the latest release gets fixes. StackDoctor is maintained by one
 person: reports are handled on a best-effort basis, without a guaranteed
 response time.
 

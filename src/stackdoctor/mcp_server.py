@@ -1,4 +1,4 @@
-"""MCP server that exposes StackDoctor discovery to MCP clients.
+"""MCP server that offers discovery, validation and live checks to MCP clients.
 
 Built on `MCPServer`, the high-level server bundled with the official `mcp`
 SDK (it was called FastMCP before SDK v2). Any MCP-capable agent, such as

@@ -201,6 +201,21 @@ Keep the `ruff-pre-commit` revision aligned with the `ruff` version in
 file). Never commit real credentials, even in tests. Use clearly fake
 fixture values.
 
+## Releasing
+
+Only the owner releases. Tags starting with `v` and published releases cannot be
+changed afterwards.
+
+1. Check the model prices in the provider presets, the uv version in
+   `action.yml` and `release.yml`, and open Dependabot PRs.
+2. In one PR: `uv version X.Y.Z`, the version in the README and
+   `docs/github-action.md` (a test checks them), and in `CHANGELOG.md` a dated
+   heading and its link.
+3. When every workflow has passed on `main` for that commit, tag it `vX.Y.Z` and
+   push the tag. The release workflow checks, builds and publishes.
+4. Approve the `pypi` environment, then try
+   `uvx --from stackdoctor-cli@latest stackdoctor --version`.
+
 ## Git workflow
 
 StackDoctor follows [GitHub Flow](https://docs.github.com/en/get-started/using-github/github-flow):

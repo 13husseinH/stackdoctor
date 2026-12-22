@@ -7,7 +7,7 @@
 
 <h1 align="center">StackDoctor</h1>
 
-<p align="center"><strong>Finds the broken connections between the services of a Docker Compose stack.</strong></p>
+<p align="center"><strong>Finds broken connections between the services of a Docker Compose project. No AI needed.</strong></p>
 
 ## Why StackDoctor
 
@@ -15,7 +15,7 @@ Every container in your stack reports **healthy**, yet the API can't reach
 PostgreSQL: its connection string points at `localhost` instead of the `db`
 service. Health checks look at one service at a time. The failures that hurt
 most live *between* services: wrong hostnames, services on different
-networks, host ports used inside the network, mismatched database
+networks, host ports used inside the network, mismatched PostgreSQL
 credentials.
 
 StackDoctor checks those connections:
@@ -24,10 +24,8 @@ StackDoctor checks those connections:
   no API key. They check the Compose configuration, and with `--live` the
   running containers too.
 - **Read-only.** It never starts, stops or changes your project.
-- **Secrets are redacted.** Passwords, tokens and keys are recognized by the
-  variable's name or their form, and hidden before anything is printed, saved or
-  sent to an AI provider. See the
-  [limits](https://github.com/13husseinH/stackdoctor/blob/main/docs/known-issues.md#secrets-that-redaction-cannot-recognize).
+- **Secrets are redacted** before anything is printed, saved or sent to an AI
+  provider, as far as they can be recognized (see "What is hidden" below).
 - **Evidence for every finding.** Each finding points at the exact value it
   is based on.
 
@@ -37,15 +35,27 @@ StackDoctor checks those connections:
 
 ## Install
 
-StackDoctor needs Python 3.12 or later and the Docker CLI with Docker Compose
-2.3.4 or later. With [uv](https://docs.astral.sh/uv/), which also installs Python if
-needed:
+StackDoctor runs on Linux, macOS and Windows. It needs Python 3.12 or later and
+the Docker CLI with Docker Compose 2.3.4 or later. Podman is untested.
+
+Try it without installing, with [uv](https://docs.astral.sh/uv/), which also gets
+Python if needed:
 
 ```bash
-uv tool install stackdoctor-cli
+uvx --from stackdoctor-cli stackdoctor validate path/to/project
 ```
 
-Or from GitHub: `uv tool install "stackdoctor-cli @ git+https://github.com/13husseinH/stackdoctor@v1.0.1"`.
+Or install it:
+
+```bash
+uv tool install stackdoctor-cli    # later: uv tool upgrade stackdoctor-cli
+```
+
+If your shell cannot find `stackdoctor` afterwards, run `uv tool update-shell` and
+open a new terminal. The package is **`stackdoctor-cli`**: `stackdoctor` on PyPI is
+an unrelated project.
+
+From GitHub: `uv tool install "stackdoctor-cli @ git+https://github.com/13husseinH/stackdoctor@v1.0.1"`.
 
 ## Quickstart
 
@@ -58,8 +68,32 @@ stackdoctor validate --live             # also check the running containers
 stackdoctor validate --json             # the report as JSON
 ```
 
-`validate` exits with code 1 when it finds an error (`--fail-on warning` to
-fail on warnings too), so it fits in CI.
+`validate` exits with code 1 when it finds an error, so it fits in CI. Problems
+that can be intended are warnings, and pass by default. The `localhost` example
+above is one: use `--fail-on warning` to fail on those too.
+
+### What it checks, and what it doesn't
+
+It reads connection URLs and `*_HOST`, `*_ADDR` or `*_ADDRESS` variables, and
+checks hosts, networks, ports, health check conditions and PostgreSQL logins. It
+does not see:
+
+- addresses in other settings (`PGHOST`), commands or configuration files,
+- wrong logins for other databases, such as MySQL.
+
+A connection it recognizes but cannot judge is listed as "couldn't be checked",
+with the reason, for example an address hidden because its variable is named like
+a secret (`AUTH_URL`). See
+[the rules](https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#rules).
+
+### What is hidden, and what is not
+
+A secret is recognized by its variable's name (`DB_PASSWORD`, `API_KEY`) or by its
+form (a password in a URL, a known kind of token). **One in an ordinary variable
+without a known form is shown**, for example `GREETING=hunter2`. Before you share
+a report or use `diagnose`, look at what `stackdoctor scan` prints. The known gaps
+are in
+[known issues](https://github.com/13husseinH/stackdoctor/blob/main/docs/known-issues.md#secrets-that-redaction-cannot-recognize).
 
 ## GitHub Action
 
@@ -74,6 +108,7 @@ findings. No AI and no API key.
       - uses: 13husseinH/stackdoctor@v1.0.1   # or a full commit SHA
         with:
           path: deploy                        # the directory with compose.yaml
+          fail-on: warning                    # default: error
 ```
 
 Inputs, outputs and live checks are in the

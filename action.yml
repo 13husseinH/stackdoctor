@@ -25,7 +25,7 @@ inputs:
   live:
     description: >-
       `true` to also check the running containers (read-only): state, health,
-      networks and published ports. Start the project first, for example with
+      networks, published ports and known errors in PostgreSQL's logs. Start the project first, for example with
       `docker compose up -d --wait`.
     required: false
     default: "false"

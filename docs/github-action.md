@@ -50,16 +50,16 @@ config`, so no Docker daemon is needed unless `live` is on.
 | `path` | `.` | Directory of the Compose project, relative to the workspace. |
 | `files` | Compose's own lookup | Compose files, one per line, relative to `path` (like `-f`). |
 | `fail-on` | `error` | Lowest severity that fails the step: `error` or `warning`. |
-| `live` | `false` | `true` also checks the running containers: state, health, networks and published ports. |
+| `live` | `false` | `true` also checks the running containers: state, health, networks, published ports and known errors in PostgreSQL's logs. |
 | `live-timeout` | 60 | Total seconds allowed for the live checks. |
 
 ## Outputs
 
 | Output | Meaning |
 |---|---|
-| `exit-code` | 0 no findings at or above `fail-on`, 1 such findings, 2 invalid input, 3 the project could not be discovered, 4 live checks could not run, 70 an internal error. An annotation gives the reason for 2 and higher. |
+| `exit-code` | 0 no findings at or above `fail-on`, 1 such findings, 2 invalid input, 3 the project could not be discovered, 4 live checks could not run, 70 an internal error (new in 1.1). An annotation gives the reason for 2 and higher. |
 | `errors`, `warnings` | Numbers of findings. |
-| `unchecked` | Number of connections that couldn't be checked. They never fail the step. |
+| `unchecked` | Number of connections that couldn't be checked. They never fail the step. New in 1.1. |
 | `report` | Path of the JSON report (in a new directory under `$RUNNER_TEMP` for each run), for `actions/upload-artifact`. Empty if there is none. Its format is the [validation report schema](schema/validation-report.schema.json). |
 
 To keep going after findings and decide later, add `continue-on-error: true`
