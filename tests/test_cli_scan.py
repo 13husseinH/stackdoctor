@@ -136,22 +136,10 @@ def test_scan_passes_options_to_compose(
     )
 
     assert result.exit_code == 0, result.stderr
+    compose = ["docker", "compose", "-f", "a.yaml", "-f", "b.yaml", "config"]
     assert calls == [
-        {
-            "args": [
-                "docker",
-                "compose",
-                "-f",
-                "a.yaml",
-                "-f",
-                "b.yaml",
-                "config",
-                "--format",
-                "json",
-            ],
-            "cwd": basic_compose_dir,
-            "timeout": 5.0,
-        }
+        {"args": [*compose, *options], "cwd": basic_compose_dir, "timeout": 5.0}
+        for options in (["--format", "json"], ["--profiles"])
     ]
 
 

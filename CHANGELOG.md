@@ -20,7 +20,8 @@ judge. It now says that it couldn't check it, why, and what to do.
 - Passwords containing an unescaped `/`, `?`, `#` or space in a connection URL
   are now redacted. Before, such a password was shown in full in every output,
   including what `diagnose` sends to an AI provider. If it is unclear where the
-  login ends, everything after `://` is hidden, and the URL is not analyzed.
+  login ends, everything after `://` is hidden, and the URL is listed as a
+  connection that couldn't be checked.
 - A common word as a secret in the caller's environment, such as
   `POSTGRES_PASSWORD=postgres`, no longer stops other secrets from being
   recognized. Before, a password that Compose quoted in an error could be shown.
@@ -47,15 +48,20 @@ judge. It now says that it couldn't check it, why, and what to do.
   and its evidence, and gives their number. They never affect the exit code,
   even with `--fail-on warning`. A clean result with such connections reads
   "No problems found in what could be checked."
-- The JSON report has two new fields, `unchecked` and `unchecked_count`.
+- `validate` says how many services and connections it checked, and notes what it
+  did not check: services behind inactive profiles, and Compose `jobs` and
+  `pre_start` steps. It also names variables that are not set, as Compose does.
+  Notes never affect the exit code.
+- The JSON report has new fields: `unchecked`, `unchecked_count`, `checked` and
+  `notices`.
   Existing fields and exit codes keep their meaning, and `schema_version` stays
   1. `scan --json` has new fields too: `extra_hosts` and `external_links` for
   each service (names only), `inactive_services` and `profile_lookup`.
 - The GitHub Action has an `unchecked` output, one notice with the number, and
   a table in the job summary.
 - When a host matches nothing, `scan`, `validate` and the MCP tools ask Compose
-  about services behind inactive profiles, with up to two more read-only
-  `docker compose config` commands.
+  about services behind inactive profiles. This takes one or two more read-only
+  `docker compose config` commands (one, to list the profiles, always runs).
 - An unknown-host error (SD101) with no similar name now suggests
   `extra_hosts`, for a device outside the project.
 
@@ -84,6 +90,10 @@ What `validate` reports now, compared with 1.0.1:
 - A database user with a name like `authentik` or `supabase_auth_admin` is no
   longer reported as an unknown host, and a host named like `auth` keeps its
   port, so SD103 can check it.
+- `FEATURE_HOST=true`, `none`, numbers and similar values are no longer listed as
+  hosts.
+- Two alternative services with the same `container_name` no longer keep
+  StackDoctor from reading the services behind profiles.
 - A user name is no longer taken as the host when a URL has no host.
 - Compose errors show the project's path again instead of `[REDACTED]`.
 

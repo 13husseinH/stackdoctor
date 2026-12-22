@@ -1,5 +1,25 @@
 {
   "$defs": {
+    "Checked": {
+      "additionalProperties": false,
+      "description": "How much `validate` looked at.\n\n``connections`` counts the hosts in environment variables that were judged:\nnot the unchecked ones, and not hosts outside the project.",
+      "properties": {
+        "connections": {
+          "title": "Connections",
+          "type": "integer"
+        },
+        "services": {
+          "title": "Services",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "services",
+        "connections"
+      ],
+      "title": "Checked",
+      "type": "object"
+    },
     "Dependency": {
       "additionalProperties": false,
       "description": "One reason why ``source`` depends on ``target``.\n\n``declared`` dependencies come from the Compose file's own relationships\n(`depends_on`, `links`, `network_mode: service:<name>`). ``inferred`` ones\ncome from environment variables that name another service, such as a\nconnection URL. A pair of services can have several records, one per\nreason. Only names, ports and schemes are stored, never values.",
@@ -301,6 +321,41 @@
       "title": "LiveSummary",
       "type": "object"
     },
+    "Notice": {
+      "additionalProperties": false,
+      "description": "Something the user should know about what was not checked.\n\nNot a problem: it never affects the exit code. ``names`` are the variables\nor profiles it is about, if any.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "no_services",
+            "no_connections",
+            "inactive_profiles",
+            "unread_containers",
+            "unset_variables"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "names": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Names",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "message"
+      ],
+      "title": "Notice",
+      "type": "object"
+    },
     "Severity": {
       "enum": [
         "error",
@@ -334,8 +389,15 @@
           "title": "Hint"
         },
         "host": {
-          "title": "Host",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Host"
         },
         "message": {
           "title": "Message",
@@ -360,7 +422,8 @@
             "network_mode",
             "unclear_connection",
             "profiles_unreadable",
-            "browser_or_container"
+            "browser_or_container",
+            "hidden_address"
           ],
           "title": "Reason",
           "type": "string"
@@ -398,6 +461,17 @@
   "additionalProperties": false,
   "description": "The result of validating one Compose project.\n\n``evidence`` holds every item the findings and unchecked connections cite,\nso a report can be checked on its own: each reference must name an item in\nit (enforced here) and resolve to its excerpt (checked by\n`stackdoctor.evidence.check_report`).",
   "properties": {
+    "checked": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Checked"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "dependencies": {
       "default": [],
       "items": {
@@ -437,6 +511,14 @@
         }
       ],
       "default": null
+    },
+    "notices": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Notice"
+      },
+      "title": "Notices",
+      "type": "array"
     },
     "project": {
       "title": "Project",

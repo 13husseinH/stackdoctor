@@ -4,8 +4,9 @@ Compose itself resolves file merging, profiles, interpolation and the short and
 long syntax forms; StackDoctor only reads its normalized output. The command is
 read-only and does not need a running Docker daemon.
 
-That output leaves out services behind inactive profiles. When a host matches
-nothing, up to two more `config` commands ask whether it is one of those.
+That output leaves out services behind inactive profiles. A second `config`
+command lists the profiles, and when a host matches nothing, another one asks
+whether it is one of those services.
 
 Secrets: the resolved output can contain real credentials, so
 
@@ -29,6 +30,7 @@ import subprocess
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -53,13 +55,16 @@ from stackdoctor.redaction import (
     sensitive_environment_values,
     url_passwords,
 )
-from stackdoctor.references import needs_profiles
+from stackdoctor.references import hidden_addresses, needs_profiles
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 MAX_STDERR_CHARS = 2000
 _CONFIG_JSON = ("config", "--format", "json")
 # What Compose allows as a profile name.
 _PROFILE_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
+# `The "NAME" variable is not set.`, a warning that Compose prints on success.
+_UNSET_VARIABLE = re.compile(r'The \\?"([A-Za-z_][A-Za-z0-9_]*)\\?" variable is not set')
+_USUAL_NAME = re.compile(r"[A-Z]+|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
 
 
 class DiscoveryError(Exception):
@@ -156,42 +161,61 @@ def discover(
         size = len(result.stdout.encode("utf-8"))
         raise ComposeOutputError(f"Compose returned invalid JSON ({size} bytes).") from None
 
+    def run(*args: str) -> RunResult | None:
+        """The result of one more Compose command, or None if it did not run."""
+        try:
+            return runner([*compose, *args], cwd=directory, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+
     known_secrets = sensitive_environment_values()
-    project = parse_compose_config(data, known_secrets=known_secrets)
+    profiles = _list_profiles(run)
+    parse = partial(
+        parse_compose_config,
+        data,
+        known_secrets=known_secrets,
+        profiles=profiles or (),
+        unset_variables=set(_UNSET_VARIABLE.findall(result.stderr)),
+    )
+    project = parse()
     if not needs_profiles(project):
         return project
 
-    def run(*args: str) -> str | None:
-        """The output of one more Compose command, or None if it failed."""
-        try:
-            extra = runner([*compose, *args], cwd=directory, timeout=timeout)
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        return extra.stdout if extra.returncode == 0 else None
-
     active = {service.name for service in project.services}
-    profile_lookup, inactive_services = _look_up_profiles(run, active, known_secrets)
-    return parse_compose_config(
-        data,
-        inactive_services=inactive_services,
-        profile_lookup=profile_lookup,
-        known_secrets=known_secrets,
-    )
+    profile_lookup, inactive_services = _look_up_profiles(run, profiles, active, known_secrets)
+    return parse(inactive_services=inactive_services, profile_lookup=profile_lookup)
+
+
+def _list_profiles(run: Callable[..., RunResult | None]) -> tuple[str, ...] | None:
+    """The names of the project's profiles, or None if Compose could not list them."""
+    listing = run("config", "--profiles")
+    if listing is None or listing.returncode != 0:
+        return None
+    profiles = tuple(line.strip() for line in listing.stdout.splitlines() if line.strip())
+    return profiles if all(_PROFILE_NAME.fullmatch(name) for name in profiles) else None
 
 
 def _look_up_profiles(
-    run: Callable[..., str | None], active: Set[str], known_secrets: Iterable[str]
+    run: Callable[..., RunResult | None],
+    profiles: Sequence[str] | None,
+    active: Set[str],
+    known_secrets: Iterable[str],
 ) -> tuple[ProfileLookup, tuple[InactiveService, ...]]:
     """Find the services behind inactive profiles. Never fails and reports no details."""
-    listing = run("config", "--profiles")
-    profiles = [line.strip() for line in (listing or "").splitlines() if line.strip()]
-    if listing is None or not all(_PROFILE_NAME.fullmatch(name) for name in profiles):
+    if profiles is None:
         return "unlisted", ()
     if not profiles:
         return "no_profiles", ()
 
+    everything = run("--profile", "*", *_CONFIG_JSON)
+    if everything and everything.returncode != 0 and "unknown flag" not in everything.stderr:
+        # Services for alternative profiles may share a container name, which Compose
+        # refuses. Only names are read here, so that does not matter.
+        everything = run("--profile", "*", *_CONFIG_JSON, "--no-consistency")
+    if everything is None or everything.returncode != 0:
+        return "unreadable", ()
     try:
-        output = _mapping(json.loads(run("--profile", "*", *_CONFIG_JSON) or ""), "the top level")
+        output = _mapping(json.loads(everything.stdout), "the top level")
         specs = {
             name: _mapping(spec, f"services.{name}")
             for name, spec in sorted(_mapping(output.get("services"), "services").items())
@@ -219,6 +243,8 @@ def parse_compose_config(
     inactive_services: Sequence[InactiveService] = (),
     profile_lookup: ProfileLookup = "not_needed",
     known_secrets: Iterable[str] = (),
+    profiles: Iterable[str] = (),
+    unset_variables: Set[str] = frozenset(),
 ) -> ComposeProject:
     """Build a redacted `ComposeProject` from parsed `docker compose config` JSON.
 
@@ -227,6 +253,8 @@ def parse_compose_config(
 
     ``known_secrets`` are values from the caller's environment. Compose puts them
     wherever a project says `${NAME}`, so they are hidden in every setting.
+    ``profiles`` are all profiles of the project, and ``unset_variables`` the ones
+    Compose replaced with an empty value.
     """
     root = _mapping(data, "the top level")
     services = _mapping(root.get("services"), "services")
@@ -245,6 +273,14 @@ def parse_compose_config(
         for name, spec in sorted(networks.items())
         for where in [f"networks.{name}"]
     )
+    active_profiles = {
+        profile
+        for name, spec in specs.items()
+        for profile in _strings(spec.get("profiles"), f"services.{name}.profiles")
+    }
+    # In `pa$word`, an unescaped password, Compose reads a variable `word`. Only
+    # names written the way variables usually are cannot be such a fragment.
+    usual_names = {name for name in unset_variables if _USUAL_NAME.fullmatch(name)}
     with _validating("the top level"):
         return ComposeProject(
             name=_required(root, "name", "the top level"),
@@ -253,7 +289,16 @@ def parse_compose_config(
             dependencies=map_dependencies(service_models),
             inactive_services=tuple(inactive_services),
             profile_lookup=profile_lookup,
+            inactive_profiles=tuple(sorted({*_hide([*profiles], hidden)} - active_profiles)),
+            unset_variables=tuple(sorted(usual_names)),
+            unnamed_unset_variables=len(unset_variables - usual_names),
+            jobs=_length(root.get("jobs")),
+            pre_start_steps=sum(_length(spec.get("pre_start")) for spec in specs.values()),
         )
+
+
+def _length(value: object) -> int:
+    return len(value) if isinstance(value, dict | list) else 0
 
 
 def _hide(value: Any, secrets: Sequence[str]) -> Any:
@@ -374,6 +419,7 @@ def _parse_service(name: str, spec: Mapping[str, Any], secret_labels: dict[str, 
             extra_hosts=_extra_hosts(spec.get("extra_hosts"), f"{where}.extra_hosts"),
             external_links=_external_links(spec.get("external_links"), f"{where}.external_links"),
             secret_labels=secret_labels,
+            hidden_addresses=hidden_addresses(environment),
         )
 
 

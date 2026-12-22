@@ -16,7 +16,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-from stackdoctor.dependencies import HostReference, find_host_references
+from stackdoctor.dependencies import (
+    HostReference,
+    find_host_references,
+    is_listen_variable,
+    names_only_outside_hosts,
+)
 from stackdoctor.evidence import make_evidence
 from stackdoctor.models import (
     ComposeProject,
@@ -25,6 +30,7 @@ from stackdoctor.models import (
     UncheckedConnection,
     UncheckedReason,
 )
+from stackdoctor.redaction import REDACTED, redact_environment, redact_text
 
 # URL types that always mean a network connection. Only the part before a `+`
 # is compared, so `postgresql+asyncpg` counts.
@@ -71,6 +77,10 @@ STORAGE_SCHEMES = frozenset({"s3", "s3a", "gs", "az", "abfs", "abfss", "file"})
 # URL types a browser uses too, where localhost means the user's machine.
 BROWSER_SCHEMES = frozenset({"http", "https", "ws", "wss"})
 
+# An address that redaction hid as a whole, not only its login.
+_HIDDEN_URL = re.compile(r"://\[REDACTED\](?!@)")
+_URL_SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9.\-]*)(?:\+[A-Za-z0-9+.\-]*)?://")
+
 Outcome = Literal["problem", "unchecked", "fine"]
 
 
@@ -100,6 +110,46 @@ def assess_references(project: ComposeProject) -> tuple[Assessment, ...]:
     return tuple(assessments)
 
 
+def checked_connections(project: ComposeProject) -> int:
+    """The number of different connections in the project that were judged."""
+    unchecked = {
+        item.reference for item in assess_references(project) if item.outcome == "unchecked"
+    }
+    return len(
+        {
+            (ref.source, ref.variable, ref.host, ref.port)
+            for ref in find_host_references(project.services)
+            if ref.category in ("service", "unknown", "loopback")
+            and ref not in unchecked
+            and (ref.category == "service" or not _is_storage(ref))
+        }
+    )
+
+
+def hidden_addresses(environment: Mapping[str, object]) -> tuple[str, ...]:
+    """The variables with an address that redaction hides, from the original values.
+
+    Without a note, a mistake in such an address would go unnoticed.
+    """
+    return tuple(
+        variable
+        for variable, value in sorted(environment.items())
+        if isinstance(value, str)
+        and "://" in value
+        and not is_listen_variable(variable)
+        and _hides_address(variable, value)
+    )
+
+
+def _hides_address(variable: str, value: str) -> bool:
+    shown = redact_environment({variable: value})[variable] or ""
+    if shown != REDACTED:
+        return _HIDDEN_URL.search(shown) is not None
+    if {scheme.lower() for scheme in _URL_SCHEME.findall(value)} <= STORAGE_SCHEMES:
+        return False
+    return not names_only_outside_hosts(variable, redact_text(value, one_value=True))
+
+
 def needs_profiles(project: ComposeProject) -> bool:
     """Whether knowing the services behind inactive profiles could change a verdict."""
     return any(
@@ -115,7 +165,10 @@ def unchecked_connections(project: ComposeProject) -> tuple[UncheckedConnection,
         for item in assess_references(project)
         if item.reason is not None
     }
-    return tuple(sorted(items, key=lambda i: (i.service, i.variable, i.host, i.port or 0)))
+    for service in project.services:
+        for variable in service.hidden_addresses:
+            items[_describe_hidden(project, service, variable)] = None
+    return tuple(sorted(items, key=lambda i: (i.service, i.variable, i.host or "", i.port or 0)))
 
 
 def close_name(project: ComposeProject, host: str) -> str | None:
@@ -253,6 +306,30 @@ def _describe(
         message=message,
         hint=hint,
         evidence=tuple(evidence),
+    )
+
+
+def _describe_hidden(
+    project: ComposeProject, service: Service, variable: str
+) -> UncheckedConnection:
+    if service.environment.get(variable) == REDACTED:
+        why = "because variables with this name often hold secrets"
+        hint = "Check its host and port yourself."
+    else:
+        why = "because a part of it may be a password"
+        hint = (
+            "Check its host and port yourself. If it has a password with special characters, "
+            "percent-encode them, for example / as %2F."
+        )
+    return UncheckedConnection(
+        service=service.name,
+        variable=variable,
+        host=None,
+        rule_id="SD101",
+        reason="hidden_address",
+        message=f"{variable} holds an address that StackDoctor hides, {why}.",
+        hint=hint,
+        evidence=(make_evidence(project, "services", service.name, "environment", variable),),
     )
 
 
