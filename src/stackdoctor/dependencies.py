@@ -26,11 +26,13 @@ HostCategory = Literal["service", "loopback", "ip", "external", "unknown"]
 
 # scheme://[userinfo@]host[:port]. Hosts are parsed by hand because
 # urllib.parse treats "[REDACTED]" in the userinfo as a malformed IPv6 address.
+# Every part is possessive (`+`): the user name before a missing host must never
+# be tried as the host itself. Neither is a name followed by a hidden value.
 _URL = re.compile(
-    r"""(?P<scheme>\b[A-Za-z][A-Za-z0-9+.\-]*)://
-        (?P<login>[^/\s?#]*@)?
-        (?P<host>\[[0-9A-Fa-f:.]+\]|[^:/\s?#@\[\],;]+)
-        (?::(?P<port>\d{1,5}))?""",
+    r"""(?P<scheme>(?<![A-Za-z0-9_+.\-])[A-Za-z][A-Za-z0-9+.\-]*+)://
+        (?P<login>[^/\s?#]*@)?+
+        (?P<host>\[[0-9A-Fa-f:.]+\]|[^:/\s?#@\[\],;]++)
+        (?::(?P<port>\d{1,5}))?+(?!:?\[REDACTED)""",
     re.VERBOSE,
 )
 # A bare "host" or "host:port" value.

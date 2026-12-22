@@ -46,6 +46,16 @@ def references(*services: Service) -> list[tuple[str, int | None, str | None, st
         ("http://10.0.0.5:80", [("10.0.0.5", 80, "http", "ip", None)]),
         ("http://db:99999", [("db", None, "http", "service", "db")]),
         ("no url here", []),
+        # The user name is never mistaken for a missing or hidden host.
+        (f"postgres://db:{SENTINEL}@:5432/app", []),
+        (f"postgres://db:{SENTINEL}@/app?host=/cloudsql/x", []),
+        ("postgres://db@", []),
+        (f"redis://token:{SENTINEL}", []),
+        (f"postgres://auth:{SENTINEL}@db/x", [("db", None, "postgres", "service", "db")]),
+        (
+            "http://a:80,redis://cache",
+            [("a", 80, "http", "unknown", None), ("cache", None, "redis", "service", "cache")],
+        ),
     ],
 )
 def test_urls_in_values(value: str, expected: list[Any]) -> None:

@@ -21,6 +21,13 @@ judge. It now says that it couldn't check it, why, and what to do.
   are now redacted. Before, such a password was shown in full in every output,
   including what `diagnose` sends to an AI provider. If it is unclear where the
   login ends, everything after `://` is hidden, and the URL is not analyzed.
+- A common word as a secret in the caller's environment, such as
+  `POSTGRES_PASSWORD=postgres`, no longer stops other secrets from being
+  recognized. Before, a password that Compose quoted in an error could be shown.
+- Tokens with an unescaped `/` in a URL (`https://TOKEN/REST@host`), MySQL
+  logins such as `user:password@tcp(db:3306)`, Oracle JDBC logins, and
+  passwords with a line break or `://` in them are now redacted.
+- Redacting a long crafted value no longer takes minutes.
 - Secrets in inline options such as `--password=...` are now redacted in full
   when they contain `,`, `;`, `&` or an escaped quote. Before, the part after it
   was shown.
@@ -62,6 +69,14 @@ What `validate` reports now, compared with 1.0.1:
 | Default container name of a service, such as `shop-db-1` | error | not reported |
 | Bucket or path in an `s3`-style or `file` URL | error or warning | not reported |
 | With `--probe`: SD205 for any case above, except a clear connection on an external network, which is still probed | error | couldn't check, or not reported |
+
+### Fixed
+
+- A database user with a name like `authentik` or `supabase_auth_admin` is no
+  longer reported as an unknown host, and a host named like `auth` keeps its
+  port, so SD103 can check it.
+- A user name is no longer taken as the host when a URL has no host.
+- Compose errors show the project's path again instead of `[REDACTED]`.
 
 ### Known limits
 

@@ -152,7 +152,8 @@ sets stderr logging; log messages carry only the redacted text of tool errors.
 
 **Errors.** A `DiscoveryError` becomes an MCP tool error (`is_error`) that
 carries only its already-redacted message. Path errors use fixed messages that
-contain no host paths. Any unexpected exception reaches the client only as the
+contain no host paths, and `<root>` replaces the path of an allowed root in
+Compose's messages. Any unexpected exception reaches the client only as the
 SDK's generic `Error executing tool <name>`, with no traceback.
 
 ## 3. External agent compatibility
@@ -298,6 +299,8 @@ variables, including secrets. Therefore:
 - Credentials in connection URLs are removed while host and port are kept. A
   password may contain unescaped `/`, `?`, `#` or spaces. If it is unclear where
   the login ends, everything after `://` is removed.
+- Everything to hide is found in the original text and then replaced at once.
+  Replacing one secret first could make another unrecognizable.
 - Diagnostic outputs use **allowlisted fields** rather than raw configuration.
 - Empty values are not secrets and are kept (`""`), because an empty
   password is a common misconfiguration.

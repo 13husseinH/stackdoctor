@@ -14,7 +14,8 @@ This layer adds no discovery or validation logic. It only:
 Path rules: every path is resolved (following `..` and symlinks) before it is
 compared with the allowed roots, which are themselves resolved at startup. The
 root check runs before any existence check, so the tool cannot be used to probe
-which paths exist outside the roots. Error messages never contain paths.
+which paths exist outside the roots. In error messages, `<root>` stands for
+the path of an allowed root.
 
 Known limit: Compose's own `include:`, `extends:` and `env_file:` entries can
 reference files outside the project directory. They are part of the project's
@@ -153,7 +154,10 @@ def create_server(
         try:
             return discover(directory, files, runner=runner, timeout=timeout)
         except DiscoveryError as error:
-            raise ToolError(str(error)) from None
+            message = str(error)
+            for root in sorted(resolved_roots, key=lambda root: len(str(root)), reverse=True):
+                message = message.replace(str(root), "<root>")
+            raise ToolError(message) from None
 
     @server.tool(annotations=read_only)
     def discover_compose_project(

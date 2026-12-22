@@ -366,7 +366,14 @@ def test_an_inline_value_still_ends_before_the_next_pair(text: str, expected: st
 
 def test_long_hostile_text_is_redacted_quickly() -> None:
     # Quadratic matching would take minutes here.
-    for text in ("password=" + ",;&" * 50_000 + "x", "http://a:b/" * 20_000 + "@"):
+    for text in (
+        "password=" + ",;&" * 50_000 + "x",
+        "http://a:b/" * 20_000 + "@",
+        "a-" * 100_000,
+        "a." * 100_000 + "://",
+        "a" + " " * 100_000 + "a",
+        "://" * 50_000,
+    ):
         started = time.monotonic()
         redact_text(text)
         assert time.monotonic() - started < 5
@@ -387,3 +394,118 @@ def test_redaction_with_delimiters_is_idempotent(text: str) -> None:
 
     assert_no_half(once)
     assert redact_text(once) == once
+
+
+# --- Sensitive-looking names inside URLs ---------------------------------------------
+
+
+@pytest.mark.parametrize("user", ["authentik", "supabase_auth_admin", "token", "api_key", "app"])
+def test_a_sensitive_looking_username_keeps_the_host(user: str) -> None:
+    text = f"postgres://{user}:{LEFT}@db:5432/app"
+
+    assert redact_text(text) == f"postgres://{user}:{REDACTED}@db:5432/app"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "http://auth:9000/x",
+        "http://auth-server:8080",
+        "https://auth.example.com:443/realms",
+        "mongodb://token-db:27017,auth:27017/x",
+        "see http://auth:9000, then retry",
+    ],
+)
+def test_a_sensitive_looking_host_keeps_its_port(text: str) -> None:
+    assert redact_text(text) == text
+
+
+def test_a_sensitive_looking_host_after_a_login_keeps_its_port() -> None:
+    assert redact_text(f"redis://u:{LEFT}@auth:6379/0") == f"redis://u:{REDACTED}@auth:6379/0"
+
+
+def test_a_secret_after_a_sensitive_name_without_a_host_is_redacted() -> None:
+    assert_no_half(redact_text(f"https://token:{LEFT}"))
+    assert_no_half(redact_text(f"https://api/x?token={LEFT}&y=1"))
+
+
+# --- Known secrets that are common words ---------------------------------------------
+
+
+@pytest.mark.parametrize("known", ["postgres", "password", "root", "app:", "://", "REDACTED"])
+def test_a_known_value_never_uncovers_another_secret(known: str) -> None:
+    text = f"postgres://root:{LEFT}@db password={RIGHT} [REDACTED]"
+
+    once = redact_text(text, [known])
+
+    assert_no_half(once)
+    assert redact_text(once, [known]) == once
+
+
+def test_a_known_value_that_overlaps_a_pattern_is_fully_redacted() -> None:
+    known = f"{LEFT} {RIGHT}"
+
+    assert_no_half(redact_text(f"password={known} x", [known]))
+
+
+def test_the_current_directory_is_not_a_secret() -> None:
+    environ = {
+        "PWD": "/work/app",
+        "OLDPWD": "/work",
+        "SSH_AUTH_SOCK": "/tmp/agent",
+        "XAUTHORITY": "/home/u/.Xauthority",
+        "MYSQL_PWD": LEFT,
+    }
+
+    assert sensitive_environment_values(environ) == [LEFT]
+
+
+# --- Rare password shapes ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"https://{LEFT}/{RIGHT}@github.com/o/r",
+        f"https://{LEFT}?{RIGHT}@gitea:3000/o/r",
+        f"postgres://app://{LEFT}@db",
+        f"postgres://app:{LEFT}://{RIGHT}@db",
+        f"amqp://admin@corp:{LEFT}/{RIGHT}@mq",
+        f"amqp://admin@corp:{LEFT} {RIGHT}@mq",
+        f"postgres://u:{LEFT}@ {RIGHT}@db",
+        f"my_scheme://u:{LEFT}@db",
+        f"\u00e9postgres://u:{LEFT}@db",
+        f"{'x' * 200}://u:{LEFT}@db",
+        f"app:{LEFT}@tcp(db:3306)/x",
+        f"app:{LEFT}/@{RIGHT}@tcp(db:3306)/x",
+        f"jdbc:oracle:thin:app/{LEFT}@db:1521:x",
+    ],
+)
+def test_rare_password_shapes_are_redacted(text: str) -> None:
+    once = redact_text(text)
+
+    assert_no_half(once)
+    assert redact_text(once) == once
+
+
+def test_a_line_break_in_one_url_value() -> None:
+    value = f"mongodb://app:{LEFT}\n{RIGHT}@mongo/x"
+
+    assert redact_environment({"MONGO_URL": value}) == {
+        "MONGO_URL": f"mongodb://app:{REDACTED}@mongo/x"
+    }
+    assert url_passwords(value) == [f"{LEFT}\n{RIGHT}"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://cdn.example/npm/vue@3/dist",
+        "http://api/npm/vue@3/dist",
+        "http://localhost/users/me@example.com",
+        "image postgres:17@sha256:0123abcd",
+        "git+https://example.com/org/repo@v1",
+    ],
+)
+def test_other_urls_with_an_at_sign_are_kept(text: str) -> None:
+    assert redact_text(text) == text
