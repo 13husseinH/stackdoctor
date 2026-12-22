@@ -13,7 +13,7 @@ from collections.abc import Sequence
 
 from stackdoctor import rules as rules_module
 from stackdoctor.evidence import check_report, config_item
-from stackdoctor.live import Snapshot, live_findings
+from stackdoctor.live import Snapshot, dns_answers, live_findings
 from stackdoctor.models import ComposeProject, Severity, UncheckedConnection, ValidationReport
 from stackdoctor.references import unchecked_connections
 from stackdoctor.rules import Rule
@@ -44,7 +44,13 @@ def validate_project(
             [str(part) for part in f.evidence[0].path],
         ),
     )
-    unchecked = unchecked_connections(project)
+    # A probe that got an answer has checked the connection after all.
+    answered = dns_answers(live) if live is not None else frozenset()
+    unchecked = tuple(
+        item
+        for item in unchecked_connections(project)
+        if not (item.reason == "external_network" and (item.service, item.host) in answered)
+    )
     report = ValidationReport(
         project=project.name,
         dependencies=project.dependencies,

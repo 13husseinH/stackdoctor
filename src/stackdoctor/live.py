@@ -48,6 +48,7 @@ from stackdoctor.probes import (
     probe_name,
     run_probe,
 )
+from stackdoctor.references import assess_references
 from stackdoctor.rules import POSTGRES_DEFAULT_PORT
 
 DEFAULT_BUDGET_SECONDS = 60.0
@@ -359,6 +360,16 @@ def _read_postgres_logs(
         )
 
 
+def dns_answers(snapshot: Snapshot) -> frozenset[tuple[str, str]]:
+    """The (service, host) pairs whose lookup a probe could complete."""
+    return frozenset(
+        (source, str(check["host"]))
+        for source, item in snapshot.probes
+        for check in _checks(item)
+        if check["dns"] in ("ok", "fail")
+    )
+
+
 def _run_probes(
     project: ComposeProject,
     snapshot: Snapshot,
@@ -373,8 +384,17 @@ def _run_probes(
         network.name: network.resource_name or network.name for network in project.networks
     }
     by_source: dict[str, list[HostReference]] = {}
+    # Hosts that match a service, plus those that match nothing but can be judged
+    # from here. The others would look like failures: a probe does not have the
+    # service's extra_hosts, for example.
+    judged = {
+        item.reference
+        for item in assess_references(project)
+        if item.reference.category == "unknown"
+        and (item.outcome == "problem" or (item.reason == "external_network" and item.clear))
+    }
     for ref in find_host_references(project.services):
-        if ref.category in ("service", "unknown") and can_probe(ref.host):
+        if (ref.category == "service" or ref in judged) and can_probe(ref.host):
             by_source.setdefault(ref.source, []).append(ref)
 
     def budget_left() -> bool:

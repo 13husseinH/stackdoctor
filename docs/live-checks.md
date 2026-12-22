@@ -66,6 +66,13 @@ service sees the network: a probe container joins the service's networks and
 checks each host the service's environment names (another service, or a name
 that matches none, such as a typo).
 
+Connections that `validate` lists as "couldn't check" are not probed, because
+the probe would report failures that are not real: it does not have the
+service's `extra_hosts`, for example. The one exception is a clear connection
+from a service on an `external` network. If the probe gets a DNS answer, the
+connection counts as checked and leaves the list; a name that does not resolve
+is an SD205 error.
+
 - **DNS and TCP:** a pinned `busybox` image (`--pull missing`) runs
   `nslookup <host>.` (the absolute name; the plain `<host>` through the DNS
   search list as a fallback) and, if a port is known, `nc -z <host> <port>`.
