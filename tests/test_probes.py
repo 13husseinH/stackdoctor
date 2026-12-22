@@ -269,7 +269,8 @@ def test_probes_check_references_from_the_source_networks() -> None:
     assert busybox[-4:] == ["cachee", "-", "db", "5432"]
     assert "db;id" not in busybox
     assert not any("stripe" in arg for run in docker.runs() for arg in run)
-    assert pg[-8:] == ["postgres:17", "-h", "db", "-p", "5432", "-t", "3", "-q"]
+    names = ["-U", "app", "-d", "app"]
+    assert pg[-12:] == ["postgres:17", "-h", "db", "-p", "5432", "-t", "3", "-q", *names]
     assert snap.summary().probes == 2
     assert [item.id for _, item in snap.probes] == ["probe:api"]
     assert [item.id for _, _, item in snap.pg_checks] == ["pg:api:db:5432"]

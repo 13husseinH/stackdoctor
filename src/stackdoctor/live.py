@@ -22,7 +22,7 @@ import subprocess
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -34,14 +34,27 @@ from stackdoctor.discovery import (
     subprocess_runner,
 )
 from stackdoctor.evidence import config_item, make_item_evidence
-from stackdoctor.models import ComposeProject, EvidenceItem, Finding, LiveSummary, Severity
+from stackdoctor.models import (
+    ComposeProject,
+    EvidenceItem,
+    Finding,
+    LiveSummary,
+    Service,
+    Severity,
+)
 from stackdoctor.pglog import LOG_TAIL_LINES, parse_events
-from stackdoctor.postgres import POSTGRES_DEFAULT_PORT, is_postgres
+from stackdoctor.postgres import (
+    POSTGRES_DEFAULT_PORT,
+    Server,
+    configured_logins,
+    is_postgres,
+)
 from stackdoctor.probes import (
     MAX_PROBE_CONTAINERS,
     Target,
     can_probe,
     dns_tcp_command,
+    is_plain_name,
     parse_dns_tcp,
     pg_isready_command,
     pg_result,
@@ -54,6 +67,10 @@ DEFAULT_BUDGET_SECONDS = 60.0
 TCP_TIMEOUT_SECONDS = 3.0
 PEER_WAIT_SECONDS = 1.0
 MAX_HOST_CHECKS = 50
+# Older log lines are about a problem that may already be fixed.
+RECENT_LOG_MINUTES = 15
+# How long a container without a health check counts as starting.
+STARTUP_SECONDS = 30
 COMPOSE_PROJECT_LABEL = "com.docker.compose.project"
 
 # Only these fields leave Docker. Network names are listed without their
@@ -67,6 +84,7 @@ INSPECT_TEMPLATE = (
     '"exit_code":{{.State.ExitCode}},'
     '"oom_killed":{{.State.OOMKilled}},'
     '"restart_count":{{.RestartCount}},'
+    '"started_at":{{json .State.StartedAt}},'
     '"health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}},'
     '"networks":[{{range $name, $_ := .NetworkSettings.Networks}}{{json $name}},{{end}}null],'
     '"ports":{{json .NetworkSettings.Ports}}'
@@ -96,6 +114,7 @@ class Container:
     oom_killed: bool
     restart_count: int
     health: str | None
+    starting: bool
     networks: tuple[str, ...]
     published: tuple[
         tuple[int, str, str, str], ...
@@ -255,7 +274,7 @@ def _inspect(
     for line in inspected.splitlines():
         if not line.strip():
             continue
-        container = _parse_container(line)
+        container = _parse_container(line, now)
         if container.service not in known or container.service in snapshot.containers:
             continue  # not in the configuration (orphan), or a scaled replica
         snapshot.containers[container.service] = container
@@ -276,9 +295,14 @@ def _check_host_ports(
     for service, container in sorted(snapshot.containers.items()):
         if container.status != "running":
             continue
-        for target, protocol, host_ip, host_port in container.published:
-            if protocol != "tcp" or not host_port.isdigit():
+        checked: set[str] = set()
+        # Docker lists a port once for IPv4 and once for IPv6. One check is enough.
+        for target, protocol, host_ip, host_port in sorted(
+            container.published, key=lambda port: ":" in port[2]
+        ):
+            if protocol != "tcp" or not host_port.isdigit() or host_port in checked:
                 continue
+            checked.add(host_port)
             if len(snapshot.host_checks) >= MAX_HOST_CHECKS or time.monotonic() > deadline:
                 snapshot.complete = False
                 return
@@ -324,7 +348,7 @@ def _read_postgres_logs(
         if time.monotonic() > deadline:
             snapshot.complete = False
             return
-        args = ["docker", "logs", "--tail", str(LOG_TAIL_LINES), container.id]
+        args = ["docker", "logs", "--timestamps", "--tail", str(LOG_TAIL_LINES), container.id]
         try:
             result = runner(args, cwd=Path.cwd(), timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -333,8 +357,13 @@ def _read_postgres_logs(
         if result.returncode != 0:
             continue
         # The server logs to stderr; the raw lines are not kept.
-        lines = (result.stdout + "\n" + result.stderr).splitlines()
-        events = parse_events(lines)
+        # `splitlines` would also split at characters that a client can send.
+        lines = [line for line in (result.stdout + "\n" + result.stderr).split("\n") if line]
+        logins = configured_logins(project, service.name)
+        server = Server(service)
+        known = {*logins.users, *logins.databases, server.user or "", server.database or ""}
+        events = parse_events(lines, known=known, hide_others=logins.has_hidden_user)
+        now = clock()
         snapshot.logs[service.name] = EvidenceItem(
             id=f"log:{service.name}",
             source="container_log",
@@ -343,7 +372,7 @@ def _read_postgres_logs(
                 f"docker logs --tail {LOG_TAIL_LINES} {service.name} "
                 "(known PostgreSQL errors only; no raw lines)"
             ),
-            collected_at=clock(),
+            collected_at=now,
             data={
                 "lines_read": min(len(lines), LOG_TAIL_LINES),
                 "events": [
@@ -352,11 +381,25 @@ def _read_postgres_logs(
                         "name": event.name,
                         "count": event.count,
                         "last_seen": event.last_seen,
+                        "recent": _is_recent(event.last_seen, now),
+                        "configured": event.name
+                        in (logins.databases if event.kind == "database_missing" else logins.users),
                     }
                     for event in events
                 ],
             },
         )
+
+
+def _is_recent(last_seen: str | None, now: datetime) -> bool:
+    """Also true if the time is unknown."""
+    try:
+        seen = datetime.strptime((last_seen or "")[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    except ValueError:
+        return True
+    if not (last_seen or "").endswith(" UTC"):
+        return True
+    return now - seen <= timedelta(minutes=RECENT_LOG_MINUTES)
 
 
 def dns_answers(snapshot: Snapshot) -> frozenset[tuple[str, str]]:
@@ -457,7 +500,16 @@ def _run_probes(
             if not target_service.image or not budget_left():
                 continue
             name = probe_name()
-            command = pg_isready_command(name, networks, target_service.image, ref.host, port)
+            server = Server(target_service)
+            command = pg_isready_command(
+                name,
+                networks,
+                target_service.image,
+                ref.host,
+                port,
+                user=server.user,
+                database=server.database,
+            )
             outcome = run_probe(runner, command, name)
             result = "timeout" if outcome is None else pg_result(outcome[0])
             if result == "unknown":
@@ -484,6 +536,14 @@ def _run_probes(
 
 def _probe_data(networks: list[str], checks: list[dict[str, Any]]) -> dict[str, Any]:
     return {"networks": networks, "checks": checks}
+
+
+def _starting(snapshot: Snapshot, service: str | None) -> bool:
+    container = snapshot.containers.get(service or "")
+    return container is not None and container.starting
+
+
+STILL_STARTING = "{} is still starting, so this may be temporary. Run the check again in a moment."
 
 
 def _running(snapshot: Snapshot, service: str | None) -> bool:
@@ -592,8 +652,12 @@ def host_port_unreachable(project: ComposeProject, snapshot: Snapshot) -> Iterab
             title=f"{address}:{port} does not answer",
             message=(
                 f"{service} publishes container port {target} on the host as {port}, but "
-                f"{cause}. The process may listen on another port, or only on its own "
-                "localhost."
+                f"{cause}. "
+                + (
+                    STILL_STARTING.format(service)
+                    if _starting(snapshot, service)
+                    else "The process may listen on another port, or only on its own localhost."
+                )
             ),
             service=service,
             hint=f"Check that {service} listens on 0.0.0.0:{target} inside the container.",
@@ -624,18 +688,26 @@ def name_does_not_resolve(project: ComposeProject, snapshot: Snapshot) -> Iterab
 
 def port_unreachable(project: ComposeProject, snapshot: Snapshot) -> Iterable[Finding]:
     """SD206: a host resolves, but nothing accepts connections on the port used."""
+    targets = {(r.source, r.host): r.target for r in find_host_references(project.services)}
     for source, item in snapshot.probes:
         for index, check in enumerate(_checks(item)):
             if check["dns"] != "ok" or check["tcp"] != "fail":
                 continue
+            target = targets.get((source, check["host"]))
+            starting = _starting(snapshot, target)
             yield Finding(
                 rule_id="SD206",
-                severity=Severity.ERROR,
+                severity=Severity.WARNING if starting else Severity.ERROR,
                 title=f"{check['host']}:{check['port']} refuses connections from {source}",
                 message=(
                     f"{check['host']} resolves on {source}'s networks, but a TCP connection "
-                    f"to port {check['port']} failed. Nothing listens on that port, or the "
-                    "service only listens on its own localhost."
+                    f"to port {check['port']} failed. "
+                    + (
+                        STILL_STARTING.format(target)
+                        if starting
+                        else "Nothing listens on that port, or the service only listens on its "
+                        "own localhost."
+                    )
                 ),
                 service=source,
                 hint="Use the port the service listens on inside the container.",
@@ -652,19 +724,21 @@ def postgres_not_accepting(project: ComposeProject, snapshot: Snapshot) -> Itera
         result = item.data["result"]
         if result == "accepting":
             continue
-        starting = result == "rejecting"
+        rejecting = result == "rejecting"
+        starting = _starting(snapshot, target)
         yield Finding(
             rule_id="SD207",
-            severity=Severity.WARNING if starting else Severity.ERROR,
+            severity=Severity.WARNING if rejecting or starting else Severity.ERROR,
             title=f"{target} does not accept connections from {source}",
             message=(
                 f"pg_isready from {source}'s networks reports {result} for "
                 f"{item.data['host']}:{item.data['port']}"
                 + (
                     " (the server is up but refuses connections, for example while it starts)."
-                    if starting
+                    if rejecting
                     else "."
                 )
+                + (f" {STILL_STARTING.format(target)}" if starting else "")
             ),
             service=source,
             hint=f"Check the logs of {target}: docker compose logs {target}",
@@ -696,27 +770,54 @@ _LOG_RULES = {
 
 
 def postgres_log_errors(project: ComposeProject, snapshot: Snapshot) -> Iterable[Finding]:
-    """SD208-SD210: connection errors PostgreSQL itself logged."""
+    """SD208-SD210: connection errors PostgreSQL itself logged.
+
+    Errors if they are recent and about a name that a service is configured to
+    use. Others are warnings: health checks and other programs cause them too.
+    """
+    services = {service.name: service for service in project.services}
     for service, item in sorted(snapshot.logs.items()):
         for index, event in enumerate(_dicts(item.data["events"])):
             rule_id, text, hint = _LOG_RULES[str(event["kind"])]
             error = text.format(name=event["name"])
             seen = f", last at {event['last_seen']}" if event["last_seen"] else ""
+            hints = [hint]
+            if not event["configured"]:
+                hints.insert(0, _unused_name_hint(services[service], rule_id))
+            if not event["recent"]:
+                hints.insert(
+                    0, f"This is over {RECENT_LOG_MINUTES} minutes old, and may already be fixed."
+                )
             yield Finding(
                 rule_id=rule_id,
-                severity=Severity.ERROR,
+                severity=Severity.ERROR if len(hints) == 1 else Severity.WARNING,
                 title=f"{service}: {error}",
                 message=(
                     f'{service} logged "FATAL: {error}" {event["count"]} time(s) in its '
                     f"newest {LOG_TAIL_LINES} log lines{seen}."
                 ),
                 service=service,
-                hint=hint,
+                hint=" ".join(hints),
                 evidence=(
                     make_item_evidence(item, "events", index, "name"),
                     make_item_evidence(item, "events", index, "count"),
                 ),
             )
+
+
+def _unused_name_hint(service: Service, rule_id: str) -> str:
+    if rule_id == "SD208":
+        return "No service here is configured to use this name. Another program probably did."
+    server = Server(service)
+    user, database = (
+        name if name and is_plain_name(name) else placeholder
+        for name, placeholder in ((server.user, "USER"), (server.database, "DATABASE"))
+    )
+    return (
+        "No service here is configured to use this name. A health check that runs pg_isready "
+        f"without a user or database often causes this: use pg_isready -U {user} -d {database}. "
+        "Otherwise:"
+    )
 
 
 LIVE_RULES: tuple[Callable[[ComposeProject, Snapshot], Iterable[Finding]], ...] = (
@@ -767,7 +868,7 @@ def _docker(runner: ComposeRunner, args: Sequence[str], *, cwd: Path, timeout: f
     return result.stdout
 
 
-def _parse_container(line: str) -> Container:
+def _parse_container(line: str, now: datetime) -> Container:
     try:
         data: dict[str, Any] = json.loads(line)
         ports: dict[str, list[dict[str, str]] | None] = data["ports"] or {}
@@ -789,6 +890,11 @@ def _parse_container(line: str) -> Container:
             oom_killed=bool(data["oom_killed"]),
             restart_count=int(data["restart_count"]),
             health=data["health"],
+            starting=data["status"] == "running"
+            and (
+                data["health"] == "starting"
+                or (data["health"] is None and _is_new(data.get("started_at"), now))
+            ),
             networks=tuple(sorted(name for name in data["networks"] if name)),
             published=published,
         )
@@ -799,6 +905,15 @@ def _parse_container(line: str) -> Container:
         ) from None
 
 
+def _is_new(started_at: object, now: datetime) -> bool:
+    try:
+        # Docker gives nanoseconds, which Python cannot read.
+        started = datetime.strptime(str(started_at)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC)
+    except ValueError:
+        return False
+    return now - started < timedelta(seconds=STARTUP_SECONDS)
+
+
 def _container_data(container: Container) -> dict[str, Any]:
     return {
         "status": container.status,
@@ -806,6 +921,7 @@ def _container_data(container: Container) -> dict[str, Any]:
         "oom_killed": container.oom_killed,
         "restart_count": container.restart_count,
         "health": container.health,
+        "starting": container.starting,
         "networks": list(container.networks),
         "published": [
             {

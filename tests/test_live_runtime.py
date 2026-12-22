@@ -12,13 +12,16 @@ container has its own localhost, and with SD105 the client container is never
 started, so there is nothing running to inspect.
 """
 
+import secrets
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from runtime_harness import IsolatedProject
+from runtime_harness import COMMAND_TIMEOUT, POSTGRES_IMAGE, TEST_LABEL, IsolatedProject
 from stackdoctor.dependencies import find_host_references
+from stackdoctor.discovery import parse_compose_config
 from stackdoctor.evidence import check_report
 from stackdoctor.live import collect
 from stackdoctor.models import Finding, ValidationReport
@@ -76,6 +79,40 @@ def test_docker_resolves_the_hostname_of_a_container(tmp_path: Path) -> None:
     assert client.returncode == 0, client.stderr
     assert [ref.target for ref in find_host_references(project.services)] == ["db"]
     assert live_only(report.findings) == []
+
+
+def test_the_probe_does_not_cause_an_error_in_the_next_run(tmp_path: Path) -> None:
+    # A server with `trust` logs an error for each login with an unknown name.
+    with IsolatedProject(FIXTURES / "runtime" / "trust", tmp_path) as harness:
+        assert harness.start("db").returncode == 0
+        harness.wait_until_ready("db", "app")
+        assert harness.run_client().returncode == 0
+        first, second = live_report(harness), live_report(harness)
+
+    assert live_only(first.findings) == []
+    assert live_only(second.findings) == []
+
+
+def test_a_port_that_docker_publishes_twice_is_checked_once() -> None:
+    # Docker lists such a port for IPv4 and for IPv6. The harness publishes no
+    # ports, so this starts a container that only sleeps, on a random port.
+    name = f"sdrt-port-{secrets.token_hex(4)}"
+    config = {"name": name, "services": {"web": {"image": POSTGRES_IMAGE}}}
+    project = parse_compose_config(config)
+    labels = {"project": name, "service": "web", "oneoff": "False"}
+    options = [f"--label=com.docker.compose.{key}={value}" for key, value in labels.items()]
+    command = ["docker", "run", "-d", "--rm", "--name", name, f"--label={TEST_LABEL}=runtime"]
+    command += [*options, "-p", "8000", "--entrypoint", "sleep", POSTGRES_IMAGE, "120"]
+    subprocess.run(command, check=True, capture_output=True, timeout=COMMAND_TIMEOUT)
+    try:
+        snapshot = collect(project)
+        report = validate_project(project, live=snapshot)
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], check=True, capture_output=True, timeout=60)
+
+    check_report(report)
+    assert snapshot.containers["web"].published
+    assert [item.data["container_port"] for _, item in snapshot.host_checks] == [8000]
 
 
 @dataclass(frozen=True)

@@ -167,7 +167,7 @@ def test_only_read_only_docker_commands_are_run() -> None:
 
     # ps, inspect and logs only read; without --probe nothing is created.
     assert [call[1] for call in docker.calls] == ["ps", "inspect", "logs"]
-    assert docker.calls[2][2:] == ["--tail", "500", "db0001"]
+    assert docker.calls[2][2:] == ["--timestamps", "--tail", "500", "db0001"]
     ps = docker.calls[0]
     assert "label=com.docker.compose.project=shop" in ps
     assert "label=com.docker.compose.oneoff=False" in ps
