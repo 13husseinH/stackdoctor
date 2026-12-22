@@ -114,7 +114,7 @@ def find_host_references(services: Sequence[Service]) -> tuple[HostReference, ..
     references: list[HostReference] = []
     for service in services:
         owner = by_name[network_owner(by_name, service.name)]
-        links = _link_names(service)
+        links = link_names(service)
         mapped = {name for s in (service, owner) for name in (*s.extra_hosts, *s.external_links)}
         for variable, value in sorted(service.environment.items()):
             if not value or value == REDACTED:
@@ -252,7 +252,7 @@ def _answering(answers: Sequence[_Answer], source: Service) -> str | None:
     return next(iter([*shared, *(name for name, _ in answers)]), None)
 
 
-def _link_names(service: Service) -> dict[str, str]:
+def link_names(service: Service) -> dict[str, str]:
     names: dict[str, str] = {}
     for link in service.links:
         target, _, alias = link.partition(":")

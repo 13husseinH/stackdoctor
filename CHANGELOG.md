@@ -38,6 +38,11 @@ judge. It now says that it couldn't check it, why, and what to do.
   `CREDS`, `KEYS`, `PW`, `PAT`, `PIN`, `OTP`, `SAS` or `SEED`.
 - Compose errors no longer show the value they are about, for example from a
   `.env` file with a missing quote.
+- An image or network name can no longer add options to the probe's
+  `docker run` command, or connect a probe to the host's network.
+- `inspect_compose_runtime` is no longer marked as read-only if the MCP server
+  was started with `--allow-probes`.
+- A hint no longer suggests plain `docker inspect`, which prints all secrets.
 - A project can no longer show secrets from the caller's environment by
   inserting them into an ordinary setting (`FOO: ${MY_API_TOKEN}`). This matters
   most for `stackdoctor mcp`.
@@ -52,6 +57,11 @@ judge. It now says that it couldn't check it, why, and what to do.
   did not check: services behind inactive profiles, and Compose `jobs` and
   `pre_start` steps. It also names variables that are not set, as Compose does.
   Notes never affect the exit code.
+- `validate --live` warns if a running service connects to one that is not running
+  (SD201), and notes other services that are not running, copies of a service
+  that were not checked, logs it could not read, and why a probe could not run.
+  The GitHub Action shows what the live checks did in the job summary, and a
+  warning if nothing was running.
 - The JSON report has new fields: `unchecked`, `unchecked_count`, `checked` and
   `notices`.
   Existing fields and exit codes keep their meaning, and `schema_version` stays
@@ -128,6 +138,11 @@ What `validate` reports now, compared with 1.0.1:
   longer counts, and names that do not look like one are hidden.
 - `--probe` no longer makes PostgreSQL log an error that the next run reports.
 - A service that is still starting is no longer an error (SD206, SD207).
+- `--probe` no longer tests UDP ports with TCP, and it checks a `links` alias by
+  the service's own name.
+- If Docker does not answer, `validate --live` still prints the configuration
+  report, and exits with 4.
+- `--live-timeout` now limits each command too, and Ctrl-C removes a running probe.
 - Every host in a URL such as `mongodb://a,b` is checked, and so are URLs in
   quotes, lists and brackets.
 - Compose errors show the project's path again instead of `[REDACTED]`.

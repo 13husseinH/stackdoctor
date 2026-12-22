@@ -126,7 +126,8 @@ not the separate `fastmcp` package. `stackdoctor mcp` serves it over stdio.
 
 The MCP layer adds no diagnostic logic: each tool calls the same engine
 function the CLI uses and returns the same redacted model. There are three
-tools, all annotated as read-only, non-destructive and idempotent:
+tools, all annotated as read-only, non-destructive and idempotent (with
+`--allow-probes`, `inspect_compose_runtime` is not read-only):
 
 - `discover_compose_project` wraps `discover()` and returns the
   `ComposeProject` that `stackdoctor scan --json` prints.

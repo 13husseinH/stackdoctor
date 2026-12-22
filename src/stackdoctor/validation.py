@@ -13,12 +13,18 @@ from collections.abc import Sequence
 
 from stackdoctor import rules as rules_module
 from stackdoctor.evidence import check_report, config_item
-from stackdoctor.live import Snapshot, dns_answers, live_findings
-from stackdoctor.models import ComposeProject, Severity, UncheckedConnection, ValidationReport
+from stackdoctor.live import Snapshot, dns_answers, live_findings, live_notices
+from stackdoctor.models import (
+    ComposeProject,
+    LiveSummary,
+    Severity,
+    UncheckedConnection,
+    ValidationReport,
+)
 from stackdoctor.postgres import unchecked_logins
 from stackdoctor.references import unchecked_connections
 from stackdoctor.rules import Rule
-from stackdoctor.scope import checked, notices
+from stackdoctor.scope import checked, has_gaps, notices
 
 _SEVERITY_RANK = {Severity.ERROR: 2, Severity.WARNING: 1}
 
@@ -28,11 +34,13 @@ def validate_project(
     rules: Sequence[Rule] | None = None,
     *,
     live: Snapshot | None = None,
+    live_error: str | None = None,
 ) -> ValidationReport:
     """Run ``rules`` (default: all registered rules) and build a report.
 
     With ``live`` (collected by `stackdoctor.live.collect`), the live rules run
-    too, and the report carries the live evidence and a summary.
+    too, and the report carries the live evidence and a summary. ``live_error``
+    says why they could not run (redacted).
     """
     active = rules_module.ALL_RULES if rules is None else rules
     static = [finding for rule in active for finding in rule(project)]
@@ -62,9 +70,18 @@ def validate_project(
         unchecked=unchecked,
         unchecked_count=len(unchecked),
         checked=checked(project),
-        notices=notices(project, unchecked=len(unchecked)),
+        notices=(
+            *notices(project, unchecked=len(unchecked)),
+            *(live_notices(project, live) if live is not None else ()),
+        ),
         evidence=(config_item(project), *(live.evidence() if live is not None else ())),
-        live=live.summary() if live is not None else None,
+        live=(
+            LiveSummary(status="unavailable", reason=live_error)
+            if live_error is not None
+            else live.summary()
+            if live is not None
+            else None
+        ),
     )
     check_report(report)
     return report
@@ -75,7 +92,8 @@ def result_line(report: ValidationReport) -> str | None:
     if report.findings:
         return None
     if not report.unchecked:
-        return "No problems found."
+        gaps = " in what could be checked" if has_gaps(report) else ""
+        return f"No problems found{gaps}."
     return (
         "No problems found in what could be checked. "
         f"{count_connections(report)} couldn't be checked."

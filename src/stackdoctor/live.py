@@ -26,10 +26,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from stackdoctor.dependencies import HostReference, find_host_references
+from stackdoctor.dependencies import HostReference, find_host_references, link_names
 from stackdoctor.discovery import (
     DEFAULT_TIMEOUT_SECONDS,
     ComposeRunner,
+    RunResult,
     safe_stderr,
     subprocess_runner,
 )
@@ -39,6 +40,7 @@ from stackdoctor.models import (
     EvidenceItem,
     Finding,
     LiveSummary,
+    Notice,
     Service,
     Severity,
 )
@@ -51,9 +53,12 @@ from stackdoctor.postgres import (
 )
 from stackdoctor.probes import (
     MAX_PROBE_CONTAINERS,
+    PROBE_TIMEOUT_SECONDS,
     Target,
+    can_join,
     can_probe,
     dns_tcp_command,
+    is_image_name,
     is_plain_name,
     parse_dns_tcp,
     pg_isready_command,
@@ -67,6 +72,10 @@ DEFAULT_BUDGET_SECONDS = 60.0
 TCP_TIMEOUT_SECONDS = 3.0
 PEER_WAIT_SECONDS = 1.0
 MAX_HOST_CHECKS = 50
+MAX_REASON_CHARS = 200
+NOT_IN_TIME = "it did not finish in time"
+# Usually UDP: TFTP, NTP, SNMP, syslog, Jaeger agents, StatsD and GELF.
+UDP_PORTS = frozenset({69, 123, 161, 162, 514, 6831, 6832, 8125, 12201})
 # Older log lines are about a problem that may already be fixed.
 RECENT_LOG_MINUTES = 15
 # How long a container without a health check counts as starting.
@@ -133,7 +142,15 @@ class Snapshot:
     probes: list[tuple[str, EvidenceItem]] = field(default_factory=list)  # (source, item)
     pg_checks: list[tuple[str, str, EvidenceItem]] = field(default_factory=list)  # (source, target)
     probe_errors: int = 0
+    # Why something was not checked, per service.
+    replicas: dict[str, int] = field(default_factory=dict)
+    unread_logs: dict[str, str] = field(default_factory=dict)
+    failed_probes: dict[str, str] = field(default_factory=dict)
     complete: bool = True
+
+    def probe_failed(self, source: str, reason: str) -> None:
+        self.probe_errors += 1
+        self.failed_probes.setdefault(source, reason)
 
     def summary(self) -> LiveSummary:
         return LiveSummary(
@@ -210,7 +227,7 @@ def collect(
         LiveUnavailableError: if Docker cannot be reached or answers unexpectedly.
     """
     deadline = time.monotonic() + budget
-    snapshot = _inspect(project, runner=runner, clock=clock, timeout=timeout)
+    snapshot = _inspect(project, runner=runner, clock=clock, timeout=timeout, deadline=deadline)
     if not snapshot.containers:
         return snapshot
     _check_host_ports(snapshot, connect=connect, clock=clock, deadline=deadline)
@@ -236,11 +253,23 @@ def check_docker(
     Raises:
         LiveUnavailableError: if Docker cannot be reached or answers unexpectedly.
     """
-    _inspect(project, runner=runner, clock=lambda: datetime.now(UTC), timeout=timeout)
+    deadline = time.monotonic() + DEFAULT_BUDGET_SECONDS
+    _inspect(
+        project,
+        runner=runner,
+        clock=lambda: datetime.now(UTC),
+        timeout=timeout,
+        deadline=deadline,
+    )
 
 
 def _inspect(
-    project: ComposeProject, *, runner: ComposeRunner, clock: Clock, timeout: float
+    project: ComposeProject,
+    *,
+    runner: ComposeRunner,
+    clock: Clock,
+    timeout: float,
+    deadline: float,
 ) -> Snapshot:
     snapshot = Snapshot(project.name)
     cwd = Path.cwd()
@@ -260,14 +289,17 @@ def _inspect(
             "{{.ID}}",
         ],
         cwd=cwd,
-        timeout=timeout,
+        timeout=_time_left(deadline, timeout),
     )
     ids = listing.split()
     if not ids:
         return snapshot
 
     inspected = _docker(
-        runner, ["docker", "inspect", "--format", INSPECT_TEMPLATE, *ids], cwd=cwd, timeout=timeout
+        runner,
+        ["docker", "inspect", "--format", INSPECT_TEMPLATE, *ids],
+        cwd=cwd,
+        timeout=_time_left(deadline, timeout),
     )
     now = clock()
     known = {service.name for service in project.services}
@@ -275,8 +307,11 @@ def _inspect(
         if not line.strip():
             continue
         container = _parse_container(line, now)
-        if container.service not in known or container.service in snapshot.containers:
-            continue  # not in the configuration (orphan), or a scaled replica
+        if container.service not in known:
+            continue  # not in the configuration (an orphan)
+        snapshot.replicas[container.service] = snapshot.replicas.get(container.service, 0) + 1
+        if container.service in snapshot.containers:
+            continue  # one more copy of a scaled service
         snapshot.containers[container.service] = container
         snapshot.items[container.service] = EvidenceItem(
             id=f"inspect:{container.service}",
@@ -308,7 +343,7 @@ def _check_host_ports(
                 return
             address = _reachable_address(host_ip)
             started = time.monotonic()
-            result = connect(address, int(host_port), TCP_TIMEOUT_SECONDS)
+            result = connect(address, int(host_port), _time_left(deadline, TCP_TIMEOUT_SECONDS))
             elapsed_ms = round((time.monotonic() - started) * 1000)
             snapshot.host_checks.append(
                 (
@@ -350,11 +385,13 @@ def _read_postgres_logs(
             return
         args = ["docker", "logs", "--timestamps", "--tail", str(LOG_TAIL_LINES), container.id]
         try:
-            result = runner(args, cwd=Path.cwd(), timeout=timeout)
+            result = runner(args, cwd=Path.cwd(), timeout=_time_left(deadline, timeout))
         except subprocess.TimeoutExpired:
             snapshot.complete = False
+            snapshot.unread_logs[service.name] = NOT_IN_TIME
             continue
         if result.returncode != 0:
+            snapshot.unread_logs[service.name] = _failure(result)
             continue
         # The server logs to stderr; the raw lines are not kept.
         # `splitlines` would also split at characters that a client can send.
@@ -437,7 +474,8 @@ def _run_probes(
     }
     for ref in find_host_references(project.services):
         # A probe does not have the names the service maps itself.
-        if (ref.category == "service" or ref in judged) and not ref.mapped and can_probe(ref.host):
+        host = _probed_host(services[ref.source], ref)
+        if (ref.category == "service" or ref in judged) and not ref.mapped and can_probe(host):
             by_source.setdefault(ref.source, []).append(ref)
 
     def budget_left() -> bool:
@@ -454,19 +492,28 @@ def _run_probes(
         if service.network_mode or not service.networks:
             continue  # host/none/shared namespaces are not modeled
         networks = [resources.get(name, name) for name in service.networks]
+        if not all(can_join(network) for network in networks):
+            snapshot.probe_failed(source, "a probe cannot join its network")
+            continue
         targets: list[Target] = []
         for ref in refs:
             # A service that is not running cannot answer; that is SD201's job.
             if ref.category == "service" and not _running(snapshot, ref.target):
                 continue
-            target = Target(ref.host, ref.port)
+            port = None if _is_udp(ref, services.get(ref.target or "")) else ref.port
+            target = Target(_probed_host(service, ref), port)
             if target not in targets:
                 targets.append(target)
         if targets and budget_left():
             name = probe_name()
-            outcome = run_probe(runner, dns_tcp_command(name, networks, targets), name)
-            if outcome is None or outcome[0] != 0:
-                snapshot.probe_errors += 1
+            outcome = run_probe(
+                runner,
+                dns_tcp_command(name, networks, targets),
+                name,
+                timeout=_time_left(deadline, PROBE_TIMEOUT_SECONDS),
+            )
+            if outcome is None or outcome.returncode != 0:
+                snapshot.probe_failed(source, _failure(outcome))
             else:
                 snapshot.probes.append(
                     (
@@ -480,7 +527,7 @@ def _run_probes(
                                 f"networks ({', '.join(networks)})"
                             ),
                             collected_at=clock(),
-                            data=_probe_data(networks, parse_dns_tcp(outcome[1], targets)),
+                            data=_probe_data(networks, parse_dns_tcp(outcome.stdout, targets)),
                         ),
                     )
                 )
@@ -499,21 +546,28 @@ def _run_probes(
             checked.add((target_service.name, port))
             if not target_service.image or not budget_left():
                 continue
+            if not is_image_name(target_service.image):
+                snapshot.probe_failed(source, f"the image name of {target_service.name} is unusual")
+                continue
+            host = _probed_host(service, ref)
             name = probe_name()
             server = Server(target_service)
             command = pg_isready_command(
                 name,
                 networks,
                 target_service.image,
-                ref.host,
+                host,
                 port,
                 user=server.user,
                 database=server.database,
             )
-            outcome = run_probe(runner, command, name)
-            result = "timeout" if outcome is None else pg_result(outcome[0])
+            outcome = run_probe(
+                runner, command, name, timeout=_time_left(deadline, PROBE_TIMEOUT_SECONDS)
+            )
+            result = "timeout" if outcome is None else pg_result(outcome.returncode)
             if result == "unknown":
-                snapshot.probe_errors += 1  # Docker could not run it (for example, no image)
+                # Docker could not run it (for example, no image).
+                snapshot.probe_failed(source, _failure(outcome))
                 continue
             snapshot.pg_checks.append(
                 (
@@ -524,14 +578,49 @@ def _run_probes(
                         source="network_probe",
                         subject=source,
                         description=(
-                            f"pg_isready -h {ref.host} -p {port} from a probe container on "
+                            f"pg_isready -h {host} -p {port} from a probe container on "
                             f"{source}'s networks (no credentials sent)"
                         ),
                         collected_at=clock(),
-                        data={"host": ref.host, "port": port, "result": result},
+                        data={"host": host, "port": port, "result": result},
                     ),
                 )
             )
+
+
+def _time_left(deadline: float, limit: float) -> float:
+    """At most ``limit`` seconds, and no more than the budget has left."""
+    return max(0.1, min(limit, deadline - time.monotonic()))
+
+
+def _failure(result: RunResult | None) -> str:
+    """Why a command failed: the first line of its error, redacted."""
+    if result is None:
+        return NOT_IN_TIME
+    lines = [line.strip() for line in safe_stderr(result.stderr).splitlines() if line.strip()]
+    if not lines:
+        return f"exit code {result.returncode}"
+    return lines[0].removeprefix("docker: ")[:MAX_REASON_CHARS]
+
+
+def _probed_host(source: Service, ref: HostReference) -> str:
+    """A `links` alias only exists in the container that has the link."""
+    return link_names(source).get(ref.host, ref.host)
+
+
+def _is_udp(ref: HostReference, target: Service | None) -> bool:
+    """Whether a TCP check of the port would say nothing."""
+    scheme = (ref.scheme or "").partition("+")[0]
+    if scheme in ("udp", "tcp") or ref.port is None:
+        return scheme == "udp"
+    protocols = set()
+    if target is not None:
+        protocols = {port.protocol for port in target.ports if port.target == ref.port}
+        for exposed in target.expose:
+            ports, _, protocol = exposed.partition("/")
+            if ports == str(ref.port):
+                protocols.add(protocol or "tcp")
+    return "tcp" not in protocols if protocols else ref.port in UDP_PORTS
 
 
 def _probe_data(networks: list[str], checks: list[dict[str, Any]]) -> dict[str, Any]:
@@ -584,6 +673,117 @@ def container_not_running(project: ComposeProject, snapshot: Snapshot) -> Iterab
         )
 
 
+def needed_service_not_running(project: ComposeProject, snapshot: Snapshot) -> Iterable[Finding]:
+    """SD201 as a warning: a running service connects to one that is not running."""
+    needed: dict[str, list[HostReference]] = {}
+    for ref in find_host_references(project.services):
+        if (
+            ref.target
+            and ref.target != ref.source
+            and not ref.mapped
+            and _running(snapshot, ref.source)
+        ):
+            needed.setdefault(ref.target, []).append(ref)
+    for service, state in sorted(_not_running(project, snapshot).items()):
+        refs = needed.get(service)
+        if not refs:
+            continue
+        variables = ", ".join(
+            sorted({ref.variable for ref in refs if ref.source == refs[0].source})
+        )
+        ref = refs[0]
+        # Without a container there is only the one that needs it to cite.
+        item = snapshot.items.get(service, snapshot.items[ref.source])
+        yield Finding(
+            rule_id="SD201",
+            severity=Severity.WARNING,
+            title=f"{service} is not running",
+            message=(
+                f"{service} {_STATES.get(state, state)}, but {ref.source} connects to it "
+                f"({variables})."
+            ),
+            service=service,
+            hint=f"Start it: docker compose up -d {service}",
+            evidence=(
+                make_item_evidence(
+                    config_item(project), "services", ref.source, "environment", ref.variable
+                ),
+                make_item_evidence(item, "status"),
+            ),
+        )
+
+
+_STATES = {
+    "no container": "has no container",
+    "created": "was created but never started",
+    "paused": "is paused",
+}
+
+
+def _not_running(project: ComposeProject, snapshot: Snapshot) -> dict[str, str]:
+    """Services that are not running without an error, and why.
+
+    A finished job that another service waits for is as it should be.
+    """
+    jobs = {
+        dependency.service
+        for service in project.services
+        for dependency in service.depends_on
+        if dependency.condition == "service_completed_successfully"
+    }
+    states = {}
+    for service in project.services:
+        container = snapshot.containers.get(service.name)
+        if container is None:
+            states[service.name] = "no container"
+        elif container.status in ("created", "paused"):
+            states[service.name] = container.status
+        elif (
+            container.status == "exited"
+            and not (container.exit_code or container.oom_killed)
+            and service.name not in jobs
+        ):
+            states[service.name] = "exited with code 0"
+    return states
+
+
+def live_notices(project: ComposeProject, snapshot: Snapshot) -> Iterable[Notice]:
+    """What the live checks did not look at."""
+    if not snapshot.containers:
+        return
+    states = _not_running(project, snapshot)
+    if states:
+        listed = ", ".join(f"{name} ({state})" for name, state in sorted(states.items()))
+        yield Notice(
+            kind="services_not_running",
+            message=f"Not running: {listed}.",
+            names=tuple(sorted(states)),
+        )
+    copies = {name: count for name, count in sorted(snapshot.replicas.items()) if count > 1}
+    if copies:
+        listed = ", ".join(f"{name} ({count})" for name, count in copies.items())
+        yield Notice(
+            kind="replicas",
+            message=f"Only one container of each service was checked. There are more of: {listed}.",
+            names=tuple(copies),
+        )
+    for name, reason in sorted(snapshot.unread_logs.items()):
+        yield Notice(
+            kind="log_unreadable",
+            message=f"The log of {name} could not be read: {reason.rstrip('.')}.",
+            names=(name,),
+        )
+    by_reason: dict[str, list[str]] = {}
+    for name, reason in sorted(snapshot.failed_probes.items()):
+        by_reason.setdefault(reason, []).append(name)
+    for reason, names in by_reason.items():
+        yield Notice(
+            kind="probe_failed",
+            message=f"Probes could not run for {', '.join(names)}: {reason.rstrip('.')}.",
+            names=tuple(names),
+        )
+
+
 def container_unhealthy(project: ComposeProject, snapshot: Snapshot) -> Iterable[Finding]:
     """SD202: a running container's health check reports unhealthy."""
     for service, container in sorted(snapshot.containers.items()):
@@ -595,7 +795,11 @@ def container_unhealthy(project: ComposeProject, snapshot: Snapshot) -> Iterable
             title=f"{service} is unhealthy",
             message=f"{service} is running, but its health check reports it unhealthy.",
             service=service,
-            hint=f"See the health check output: docker compose ps {service}, then docker inspect.",
+            # Plain `docker inspect` would print the environment, with all secrets.
+            hint=(
+                "See the health check output: docker inspect --format '{{json .State.Health}}' "
+                f"$(docker compose ps -q {service})"
+            ),
             evidence=(make_item_evidence(snapshot.items[service], "health"),),
         )
 
@@ -688,7 +892,11 @@ def name_does_not_resolve(project: ComposeProject, snapshot: Snapshot) -> Iterab
 
 def port_unreachable(project: ComposeProject, snapshot: Snapshot) -> Iterable[Finding]:
     """SD206: a host resolves, but nothing accepts connections on the port used."""
-    targets = {(r.source, r.host): r.target for r in find_host_references(project.services)}
+    services = {service.name: service for service in project.services}
+    targets = {
+        (ref.source, _probed_host(services[ref.source], ref)): ref.target
+        for ref in find_host_references(project.services)
+    }
     for source, item in snapshot.probes:
         for index, check in enumerate(_checks(item)):
             if check["dns"] != "ok" or check["tcp"] != "fail":
@@ -752,7 +960,8 @@ _LOG_RULES = {
         'password authentication failed for user "{name}"',
         "A client's password does not match the user's. If the configured passwords "
         "match, the data volume was probably initialized with an older POSTGRES_PASSWORD, "
-        "which only applies to an empty data directory.",
+        "which only applies to an empty data directory. To keep the data, change the password "
+        "in the database (ALTER ROLE ... PASSWORD). Removing the volume deletes the data.",
     ),
     "database_missing": (
         "SD209",
@@ -822,6 +1031,7 @@ def _unused_name_hint(service: Service, rule_id: str) -> str:
 
 LIVE_RULES: tuple[Callable[[ComposeProject, Snapshot], Iterable[Finding]], ...] = (
     container_not_running,
+    needed_service_not_running,
     container_unhealthy,
     stale_networks,
     host_port_unreachable,
@@ -857,6 +1067,8 @@ def _docker(runner: ComposeRunner, args: Sequence[str], *, cwd: Path, timeout: f
         result = runner(args, cwd=cwd, timeout=timeout)
     except FileNotFoundError:
         raise LiveUnavailableError("Docker CLI not found on PATH.") from None
+    except OSError:
+        raise LiveUnavailableError("The Docker CLI could not be started.") from None
     except subprocess.TimeoutExpired:
         raise LiveUnavailableError(
             f"{args[0]} {args[1]} did not finish within {timeout:g} seconds."
