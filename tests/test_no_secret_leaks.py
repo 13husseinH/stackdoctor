@@ -169,3 +169,24 @@ def test_url_passwords_with_delimiters_never_appear(
     for half in halves:
         assert half not in shown
     assert 'Unknown host "app"' not in shown  # the username is not the host
+
+
+@pytest.mark.parametrize("known", ["postgres", "password", "root"])
+def test_a_common_word_as_a_secret_does_not_uncover_another(
+    known: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    secret = "SD_FAKE_SENTINEL_COMMON_WORD_0007"
+    monkeypatch.setenv("POSTGRES_PASSWORD", known)
+
+    def fake_discover(path: Path, files: Any = (), *, timeout: float) -> Any:
+        def fake_runner(args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+            return RunResult(1, "", f"bad postgres://root:{secret}@db and password={secret}")
+
+        return discover(path, files, runner=fake_runner, timeout=timeout)
+
+    monkeypatch.setattr(cli, "discover", fake_discover)
+
+    result = runner.invoke(cli.app, ["validate", str(tmp_path)])
+
+    assert result.exit_code == 3
+    assert secret not in result.output

@@ -16,7 +16,8 @@ as `key`, it redacts values that are not secrets:
 | `KeyError: 'choices'` (an error message) | `KeyError: '[REDACTED]'` |
 
 A URL such as `http://api:8080/@scope/pkg` is hidden after `://`, because `8080/`
-could also be the start of a password. It is then not analyzed.
+could also be the start of a password. It is then not analyzed. The same goes
+for `http://api/users/me@example.com`: `api/users/me` could be a token.
 
 A service named `auth` also gets its URL variables (`AUTH_URL`) treated as
 secrets, with equality labels instead of values.
@@ -29,6 +30,19 @@ secrets, with equality labels instead of values.
 - **Fixing it** means narrowing the free-text pattern (for example, not
   treating `name:tag` inside an image reference, or an exception name, as a
   key), with tests that every fixture secret is still redacted.
+
+## Secrets that redaction cannot recognize
+
+- A token in a URL with a raw `/` and a dot before it
+  (`https://to.ken/part@host`): it looks like a host and a path.
+- `user:password@host` without a scheme: it looks like an image digest
+  (`postgres:17@sha256:...`). The MySQL form `user:password@tcp(host)` is hidden.
+- A password that starts with a port-like number and a space
+  (`postgres://u:1234 rest@db`).
+
+- **Why it is left:** hiding these would also hide many ordinary values.
+- **Avoiding it:** percent-encode special characters in URL passwords, as the
+  URL standard requires, or use a separate `*_PASSWORD` variable.
 
 ## Groq can reject requests for their expected output
 
