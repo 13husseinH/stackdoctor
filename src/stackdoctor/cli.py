@@ -54,8 +54,7 @@ if TYPE_CHECKING:
 app = typer.Typer(
     name="stackdoctor",
     help=(
-        "StackDoctor: integration validation and root cause analysis for "
-        "containerized applications."
+        "Finds broken connections between the services of a Docker Compose project. No AI needed."
     ),
     no_args_is_help=True,
     context_settings={"help_option_names": ["-h", "--help"]},
@@ -271,7 +270,8 @@ def validate(
             "--live",
             help=(
                 "Also check the running containers (read-only): their state, health and "
-                "networks, and whether published ports answer on the host."
+                "networks, whether published ports answer on the host, and known errors "
+                "in the 500 newest log lines of PostgreSQL containers."
             ),
         ),
     ] = False,
@@ -483,7 +483,13 @@ def diagnose(
     ] = ThinkingLevel.LOW,
     live: Annotated[
         bool,
-        typer.Option("--live", help="Also let the agent inspect running containers (read-only)."),
+        typer.Option(
+            "--live",
+            help=(
+                "Also let the agent inspect the running containers (read-only), as validate "
+                "--live does."
+            ),
+        ),
     ] = False,
     probe: Annotated[
         bool,
@@ -761,9 +767,10 @@ def mcp_command(
 ) -> None:
     """Run the StackDoctor MCP server over stdio.
 
-    Exposes read-only Compose discovery as an MCP tool for clients such as
-    Claude Desktop or HolmesGPT. Clients can only reach projects inside the
-    allowed roots.
+    Offers three read-only tools to clients such as Claude or HolmesGPT:
+    discover_compose_project (like scan), validate_compose_project (like
+    validate) and inspect_compose_runtime (like validate --live). Clients can
+    only reach projects inside the allowed roots.
     """
     # Imported here so other commands do not pay for loading the MCP SDK.
     from stackdoctor.mcp_server import LOG_LEVELS, create_server

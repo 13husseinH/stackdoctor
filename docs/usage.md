@@ -83,7 +83,7 @@ checked against the report alone. The `--json` output follows a versioned
 
 ### Connections it couldn't check
 
-Some connections cannot be judged from the Compose files. StackDoctor lists
+New in 1.1. Some connections cannot be judged from the Compose files. StackDoctor lists
 them with the reason instead of guessing:
 
 ```text
@@ -132,7 +132,8 @@ and when the project has `jobs` or `pre_start` steps, which are not read yet.
 
 - **"No problems found" covers only the settings StackDoctor reads:**
   connection URLs and `*_HOST`, `*_ADDR` or `*_ADDRESS` variables. A wrong host
-  in another setting, such as `PGHOST`, or in a command is not seen.
+  in another setting, such as `PGHOST`, or in a command is not seen. Logins are
+  compared for PostgreSQL only.
 - **Strict checks against an old copy of the JSON Schema fail.** The schema
   allows no unknown fields, so a copy from version 1.0.1 or earlier rejects
   `unchecked`, `unchecked_count`, `checked` and `notices`. Update the copy.
@@ -270,9 +271,19 @@ stdio with three read-only tools:
 | `inspect_compose_runtime` | The live checks of `stackdoctor validate --live`; probe containers only with `--allow-probes` |
 
 The tools only reach projects inside the allowed roots. Paths are resolved,
-including `..` and symlinks, before they are checked. Desktop clients start
-servers from an unpredictable working directory, so always pass `--root`
-explicitly. For example, in Claude Desktop's `claude_desktop_config.json`:
+including `..` and symlinks, before they are checked. Clients may start servers
+from any working directory, so always pass `--root`, as an absolute path (`~` is
+not expanded).
+
+**Claude Code:**
+
+```bash
+claude mcp add --transport stdio stackdoctor -- \
+  uvx --from stackdoctor-cli stackdoctor mcp --root /absolute/path/to/your/projects
+```
+
+**Claude Desktop** (`claude_desktop_config.json`), and **VS Code** (`.mcp.json` in
+the workspace, with `"type": "stdio"` added next to `command`):
 
 ```json
 {
@@ -288,7 +299,8 @@ explicitly. For example, in Claude Desktop's `claude_desktop_config.json`:
 }
 ```
 
-From a clone of the repository, use `"command": "uv"` with
+Most other clients use the same fields; see your client's documentation. From a
+clone of the repository, use `"command": "uv"` with
 `"args": ["--directory", "/absolute/path/to/stackdoctor", "run", "stackdoctor", "mcp", "--root", "..."]`
 instead.
 
@@ -299,6 +311,9 @@ the server's stderr logging. If the client cannot find `uvx` or `uv`, use its
 absolute path as `command`.
 
 MCP clients usually start servers with only a few environment variables. If the
+tool reports that the Docker CLI was not found, add its folder (`which docker`
+shows it) to the server entry, for example
+`"env": {"PATH": "/usr/local/bin:/usr/bin:/bin"}`. If the
 tool reports that the Docker Compose plugin was not found, Docker cannot find it
 in that environment. On Windows, add `"env": {"ProgramFiles": "C:\\Program Files"}`
 to the server entry; Docker uses that variable to find

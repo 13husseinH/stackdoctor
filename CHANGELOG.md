@@ -86,6 +86,8 @@ judge. It now says that it couldn't check it, why, and what to do.
 - `diagnose` says what it sends to whom and the run's limits before it starts, and
   prints each step, on stderr.
 - `-h` for help.
+- Setup for Claude Code and VS Code in the MCP guide.
+- Tested on macOS and Python 3.14.
 - Prices for `claude-sonnet-5-6` and `claude-opus-5-6`.
 
 ### Changed
@@ -187,6 +189,8 @@ What `validate` reports now, compared with 1.0.1:
 
 ### Known limits
 
+- With a remote Docker host, the published-port checks connect to your own
+  machine.
 - "No problems found" covers only the settings StackDoctor reads: connection
   URLs and `*_HOST`, `*_ADDR` or `*_ADDRESS` variables. A wrong host in
   `PGHOST` or in a command is not seen.

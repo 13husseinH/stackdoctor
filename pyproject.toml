@@ -1,7 +1,8 @@
 [project]
 name = "stackdoctor-cli"
 version = "1.0.1"
-description = "AI-powered integration validation and root cause analysis for containerized applications."
+description = "Finds broken connections between the services of a Docker Compose project. No AI needed."
+keywords = ["docker", "docker-compose", "compose", "linter", "validation", "devops", "networking", "mcp"]
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -21,9 +22,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "mcp>=2.3.0",
-    "pydantic>=2.14.4",
-    "typer>=0.29.3",
+    "mcp>=2.3.0,<3",
+    "pydantic>=2.14.4,<3",
+    "typer>=0.29.3,<1",
 ]
 
 [project.urls]
@@ -37,13 +38,13 @@ stackdoctor = "stackdoctor.cli:run"
 
 [project.optional-dependencies]
 gemini = [
-    "google-genai>=3.6.1",
+    "google-genai>=3.6.1,<4",
 ]
 openai = [
-    "openai>=3.60.0",
+    "openai>=3.60.0,<4",
 ]
 anthropic = [
-    "anthropic>=2.14.0",
+    "anthropic>=2.14.0,<3",
 ]
 
 [build-system]

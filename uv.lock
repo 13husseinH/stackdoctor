@@ -1699,12 +1699,12 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", marker = "extra == 'anthropic'", specifier = ">=2.14.0" },
-    { name = "google-genai", marker = "extra == 'gemini'", specifier = ">=3.6.1" },
-    { name = "mcp", specifier = ">=2.3.0" },
-    { name = "openai", marker = "extra == 'openai'", specifier = ">=3.60.0" },
-    { name = "pydantic", specifier = ">=2.14.4" },
-    { name = "typer", specifier = ">=0.29.3" },
+    { name = "anthropic", marker = "extra == 'anthropic'", specifier = ">=2.14.0,<3" },
+    { name = "google-genai", marker = "extra == 'gemini'", specifier = ">=3.6.1,<4" },
+    { name = "mcp", specifier = ">=2.3.0,<3" },
+    { name = "openai", marker = "extra == 'openai'", specifier = ">=3.60.0,<4" },
+    { name = "pydantic", specifier = ">=2.14.4,<3" },
+    { name = "typer", specifier = ">=0.29.3,<1" },
 ]
 provides-extras = ["gemini", "openai", "anthropic"]
 
