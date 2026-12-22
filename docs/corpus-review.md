@@ -25,6 +25,10 @@ projects with known faults. Larger real-world projects are not covered yet.
 | `docker compose config` failures | 0 |
 | Findings before the fixes below | 1 (false positive) |
 | Findings after the fixes | 0 |
+| Connections StackDoctor could not check | 0 |
+
+`expected.json` records findings and unchecked connections, and the check fails
+if either changes or if a project can no longer be read.
 
 ## Findings reviewed
 

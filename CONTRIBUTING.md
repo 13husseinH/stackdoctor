@@ -197,7 +197,8 @@ It runs the same type checker.
 
 If a hook modifies files, review the changes, stage them, and commit again.
 Keep the `ruff-pre-commit` revision aligned with the `ruff` version in
-`uv.lock`. Never commit real credentials, even in tests. Use clearly fake
+`uv.lock` (Dependabot opens a separate PR for Ruff, but does not change this
+file). Never commit real credentials, even in tests. Use clearly fake
 fixture values.
 
 ## Git workflow

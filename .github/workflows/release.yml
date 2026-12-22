@@ -1,18 +1,19 @@
 name: Release
 
-# Runs when a version tag (v1.2.3) is pushed, in two jobs:
+# Runs when a version tag (v1.2.3) is pushed:
 #
-# 1. release: builds the wheel and sdist from the tagged commit and publishes
-#    a GitHub Release with them, their SHA-256 checksums, and the version's
-#    CHANGELOG.md section as release notes.
-# 2. pypi: after a required reviewer approves the "pypi" environment, uploads
+# 1. check: the tag matches the version, the commit is on main and every
+#    workflow passed for it, including the Docker ones; then the unit tests.
+# 2. build: builds the wheel and sdist, without the development dependencies.
+# 3. try: installs the built wheel as a user would, and runs it.
+# 4. release: publishes a GitHub Release with the two files, their SHA-256
+#    checksums, and the version's CHANGELOG.md section as release notes.
+# 5. pypi: after a required reviewer approves the "pypi" environment, uploads
 #    the same two files (checked against SHA256SUMS) to PyPI as
 #    "stackdoctor-cli". The name "stackdoctor" on PyPI belongs to an
 #    unrelated project.
 #
-# The tag must match the version in pyproject.toml and point to a commit on
-# main, so a release is always something that passed CI on main. PyPI uses
-# trusted publishing (OpenID Connect): there is no API token anywhere.
+# PyPI uses trusted publishing (OpenID Connect): there is no API token anywhere.
 
 on:
   push:
@@ -28,12 +29,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Build and publish the GitHub Release
+  check:
+    name: Check the commit
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write
+      contents: read
+      actions: read
     steps:
       - name: Check out the tagged commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,6 +47,8 @@ jobs:
       - name: Set up uv and Python 3.12
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          # Pinned: this version also builds the package.
+          version: "0.13.17"
           python-version: "3.12"
           enable-cache: false
 
@@ -63,11 +67,36 @@ jobs:
             exit 1
           fi
 
+      - name: Check that every workflow passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/check_workflows.sh "$GITHUB_SHA"
+
       - name: Install dependencies from lockfile
         run: uv sync --locked
 
       - name: Run the tests
         run: uv run pytest -q
+
+  build:
+    name: Build
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # Pinned: this version also builds the package.
+          version: "0.13.17"
+          python-version: "3.12"
+          enable-cache: false
 
       - name: Build sdist and wheel
         run: uv build
@@ -76,12 +105,71 @@ jobs:
         working-directory: dist
         run: sha256sum -- * > SHA256SUMS
 
-      - name: Keep the files for the PyPI job
+      - name: Keep the files for the next jobs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
           if-no-files-found: error
+
+  try:
+    name: Try the built package
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # Pinned: this version also builds the package.
+          version: "0.13.17"
+          python-version: "3.12"
+          enable-cache: false
+
+      - name: Download the built files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+
+      # From an empty folder, so that nothing comes from the checkout.
+      - name: Install the wheel and check two projects
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          uv tool install "$(ls "$PWD"/dist/*.whl)"
+          fixtures="$PWD/tests/fixtures/compose"
+          cd "$(mktemp -d)"
+          test "$(stackdoctor --version)" = "stackdoctor ${TAG#v}"
+          stackdoctor validate "$fixtures/basic"
+          code=0
+          stackdoctor validate "$fixtures/faults/unknown-host" || code=$?
+          test "$code" = 1
+
+  release:
+    name: Publish the GitHub Release
+    needs: try
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the built files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
 
       - name: Write release notes from CHANGELOG.md
         env:

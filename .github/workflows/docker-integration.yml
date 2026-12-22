@@ -13,8 +13,7 @@ name: Docker integration
 # Deliberately not part of the `ci-success` gate in ci.yml. A Compose upgrade
 # on the runner image can legitimately change `docker compose config` output
 # (fixture drift); that should be visible here without blocking unrelated pull
-# requests. Once this job has been stable for a while, it can be made a
-# required check in branch protection.
+# requests. It does block a release: see scripts/check_workflows.sh.
 
 on:
   pull_request:
@@ -29,7 +28,7 @@ permissions:
 
 # Cancel superseded runs on the same PR; every push to main still runs fully.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
