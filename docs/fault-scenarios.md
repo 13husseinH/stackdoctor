@@ -41,21 +41,22 @@ below (see [Runtime confirmation](#runtime-confirmation)).
 - **Detection.** The rule fires for a host in a connection URL or a
   `*_HOST` / `*_ADDR` variable that is a single label (no dot), is not
   loopback or an IP address, and matches no service name, network alias,
-  container name or `links` alias. When a close match exists, the hint
+  container name, `hostname` or `links` alias. In a URL with several hosts, each
+  one is checked. When a close match exists, the hint
   suggests it ("Did you mean postgres?"). Otherwise it suggests `extra_hosts`,
   for a device outside the project.
 - **Not an error.** The connection is listed as
   ["couldn't check"](usage.md#connections-it-couldnt-check) when the host may
   exist anyway (an inactive profile, an `external` network, `network_mode`), or
   when the setting is not clearly a connection. A URL is clear if it has a known
-  type, a port or a login; a bare `*_HOST` is clear if the service also has a
+  type (`docker://node:16` is an image, not a connection); a bare `*_HOST` is clear if the service also has a
   matching user or password variable. Names from `extra_hosts` and
   `external_links`, default container names such as `shop-db-1`, and buckets in
   URLs such as `s3://`, are not reported.
 - **Evidence.** The environment variable.
 - **Limits.** Hosts with a dot are treated as external and ignored. A name that
-  only the service's own `hostname:` provides, or a container that another
-  project attaches to a network that is not `external` here, is still reported.
+  only a container of another project provides, which that project
+  attaches to a network that is not `external` here, is still reported.
   So is a service behind an inactive profile if Compose cannot say whether the
   project uses profiles. For a default container name, the network and port are
   not checked.
@@ -72,7 +73,9 @@ below (see [Runtime confirmation](#runtime-confirmation)).
   `network_mode: service:<name>`. It also fires when the caller uses
   `network_mode: host` (no service DNS), or when the target uses `host` or
   `none` (no service name). Unmodeled modes (`container:<id>`, loops) are
-  skipped.
+  skipped, and so is a name that the caller maps itself in `extra_hosts` or
+  `external_links`. If several services answer to a name, the one on a common
+  network counts.
 - **Evidence.** The referring variables, plus both services' `networks` (or
   `network_mode`).
 
@@ -89,7 +92,8 @@ below (see [Runtime confirmation](#runtime-confirmation)).
   - *Warning:* the target runs a PostgreSQL image (which listens on 5432
     unless `PGPORT` or another declared port says otherwise), and the
     referenced port is none of those.
-  - Other images whose listening port is unknown are not judged.
+  - Other images whose listening port is unknown are not judged. Neither is a
+    service that refers to itself.
 - **Evidence.** The variable, plus the port mapping (or the image, for the
   warning).
 
@@ -107,8 +111,10 @@ below (see [Runtime confirmation](#runtime-confirmation)).
   really is shared. It is listed as
   ["couldn't check"](usage.md#connections-it-couldnt-check) for `http`, `https`,
   `ws` and `wss` URLs, which a browser on the user's machine may use, and for
-  settings that are not clearly a connection (as for SD101). Bind and listen variables (`BIND_*`, `LISTEN_*`, a bare
-  `HOST`) are never considered. When exactly one other service listens on the
+  settings that are not clearly a connection (as for SD101). It is right, and not
+  reported, on a port that only the service itself declares. Bind, listen and
+  advertised addresses (`BIND_*`, `LISTEN_*`, `*_ADVERTISED_*`, a bare `HOST`) and
+  `*_ROOT_HOST` are never considered. When exactly one other service listens on the
   port, the hint names it.
 - **Severity.** Warning, because sidecar patterns can make it intentional.
 - **Evidence.** The environment variable.

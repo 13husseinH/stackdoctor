@@ -1,0 +1,41 @@
+{
+  "name": "stackdoctor-runtime-hostname",
+  "networks": {
+    "default": {
+      "name": "stackdoctor-runtime-hostname_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "api": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "DATABASE_URL": "postgres://app:SD_FAKE_SENTINEL_HOSTNAME_PASSWORD_0702@dbhost:5432/app"
+      },
+      "image": "example/api:1.0",
+      "networks": {
+        "default": null
+      },
+      "depends_on": {
+        "db": {
+          "condition": "service_started",
+          "required": true
+        }
+      }
+    },
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_PASSWORD": "SD_FAKE_SENTINEL_HOSTNAME_PASSWORD_0702",
+        "POSTGRES_USER": "app"
+      },
+      "hostname": "dbhost",
+      "image": "postgres:17-alpine",
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}

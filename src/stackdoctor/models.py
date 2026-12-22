@@ -92,6 +92,8 @@ class Service(_Model):
     # Extra DNS names per network, from `networks: <name>: aliases:`.
     network_aliases: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     container_name: str | None = None
+    # Docker's DNS answers to it, like to the service's name.
+    hostname: str | None = None
     # "host", "none", "service:<name>", ... ; None means Compose networking.
     network_mode: str | None = None
     # Legacy `links:` entries ("db" or "db:alias").
@@ -171,6 +173,7 @@ UncheckedReason = Literal[
     "profiles_unreadable",
     "browser_or_container",
     "hidden_address",
+    "empty_host",
 ]
 
 
@@ -178,7 +181,7 @@ class InactiveService(_Model):
     """A service that is not running because none of its profiles is active.
 
     Only names are kept. ``names`` holds its other DNS names: the container
-    name and network aliases.
+    name, the hostname and network aliases.
     """
 
     name: str
@@ -283,7 +286,7 @@ class UncheckedConnection(_Model):
 
     service: str
     variable: str
-    host: str | None  # None if redaction hides it
+    host: str | None  # None if redaction hides it, empty if the address has none
     port: int | None = None
     rule_id: Literal["SD101", "SD104"]
     reason: UncheckedReason

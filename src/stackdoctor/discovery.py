@@ -350,8 +350,7 @@ def _parse_inactive_service(name: str, spec: Mapping[str, Any]) -> InactiveServi
     # Only names are read: this service's settings can hold secrets.
     where = f"services.{name}"
     names = {alias for aliases in _network_aliases(spec, where).values() for alias in aliases}
-    if spec.get("container_name"):
-        names.add(spec["container_name"])
+    names.update(spec[key] for key in ("container_name", "hostname") if spec.get(key))
     with _validating(where):
         return InactiveService(
             name=name,
@@ -414,6 +413,7 @@ def _parse_service(name: str, spec: Mapping[str, Any], secret_labels: dict[str, 
             expose=tuple(str(port) for port in expose),
             network_aliases={net: aliases for net, aliases in network_aliases.items() if aliases},
             container_name=spec.get("container_name"),
+            hostname=spec.get("hostname"),
             network_mode=spec.get("network_mode"),
             links=tuple(links),
             extra_hosts=_extra_hosts(spec.get("extra_hosts"), f"{where}.extra_hosts"),
