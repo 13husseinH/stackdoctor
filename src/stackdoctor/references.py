@@ -11,6 +11,7 @@ The order of the checks matters: the first one that applies wins.
 """
 
 import difflib
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
@@ -132,9 +133,22 @@ def close_name(project: ComposeProject, host: str) -> str | None:
 def inactive_match(project: ComposeProject, host: str) -> InactiveService | None:
     """The service behind an inactive profile that would answer to ``host``."""
     for service in project.inactive_services:
-        if host in {name.lower() for name in (service.name, *service.names)}:
+        names = {name.lower() for name in (service.name, *service.names)}
+        if host in names or _is_default_container_name(project, service.name, host):
             return service
     return None
+
+
+def network_owner(services: Mapping[str, Service], name: str) -> str:
+    """The service whose network ``name`` uses: its own, or the one that a chain
+    of `network_mode: service:<x>` ends at."""
+    seen: set[str] = set()
+    while name not in seen:
+        seen.add(name)
+        target = (services[name].network_mode or "").partition("service:")[2]
+        if target in services:
+            name = target
+    return name
 
 
 def external_network(project: ComposeProject, source: str) -> str | None:
@@ -171,8 +185,15 @@ def networking(services: Mapping[str, Service], name: str) -> tuple[str, frozens
 def _unknown_host(
     project: ComposeProject, services: Mapping[str, Service], ref: HostReference
 ) -> tuple[Outcome, UncheckedReason | None]:
-    source = services[ref.source]
-    if ref.host in source.extra_hosts or ref.host in source.external_links:
+    # A service that uses another one's network also has its hosts file and DNS.
+    for service in (services[ref.source], services[network_owner(services, ref.source)]):
+        aliases = {link.rpartition(":")[2].lower() for link in service.links}
+        if ref.host in {*service.extra_hosts, *service.external_links, *aliases}:
+            return "fine", None
+    if any(
+        not service.container_name and _is_default_container_name(project, service.name, ref.host)
+        for service in project.services
+    ):
         return "fine", None
     if _is_storage(ref):
         return "fine", None
@@ -188,6 +209,15 @@ def _unknown_host(
     if project.profile_lookup == "unreadable":
         return "unchecked", "profiles_unreadable"
     return "problem", None
+
+
+def _is_default_container_name(project: ComposeProject, service: str, host: str) -> bool:
+    """Whether ``host`` is a name Compose gives this service's containers.
+
+    That is ``<project>-<service>-<number>``, with ``_`` in older versions.
+    """
+    names = "[-_]".join(re.escape(name.lower()) for name in (project.name, service))
+    return re.fullmatch(rf"{names}[-_]\d+", host) is not None
 
 
 def _loopback_host(source: Service, ref: HostReference) -> tuple[Outcome, UncheckedReason | None]:
@@ -251,7 +281,8 @@ def _explain(
                 if len(inactive.profiles) == 1
                 else f"one of the profiles {names}, none of which is active."
             ),
-            f"Enable it with COMPOSE_PROFILES={inactive.profiles[0]} if this service needs it.",
+            f'If this service needs it, add the profile "{inactive.profiles[0]}" to the ones '
+            "you use, for example in COMPOSE_PROFILES.",
             ("inactive_services", inactive.name, "profiles"),
         )
 

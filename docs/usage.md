@@ -110,7 +110,8 @@ They are not problems: they never change the exit code, even with
 | `browser_or_container` | A web address on `localhost` is right for a browser on your machine, and wrong for another container. |
 
 A host listed in the service's `extra_hosts` or `external_links` is known, and
-is not reported.
+is not reported. With `network_mode: service:<name>`, those of that service count
+too. The names Compose gives containers, such as `shop-db-1`, are also known.
 
 **Two limits to know:**
 

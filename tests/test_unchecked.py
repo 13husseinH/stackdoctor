@@ -97,7 +97,8 @@ REDIS = {"REDIS_URL": "redis://cache:6379"}
             {"api": REDIS, "inactive_services": [FULL], "profile_lookup": "read"},
             'REDIS_URL points at "cache", a service that only runs with the profile "full", '
             "which is not active.",
-            "Enable it with COMPOSE_PROFILES=full if this service needs it.",
+            'If this service needs it, add the profile "full" to the ones you use, for example in '
+            "COMPOSE_PROFILES.",
             "inactive_services.cache.profiles",
         ),
         (
@@ -110,7 +111,8 @@ REDIS = {"REDIS_URL": "redis://cache:6379"}
             },
             'REDIS_URL points at "c1", which is "cache", a service that only runs with one of '
             'the profiles "dev", "full", none of which is active.',
-            "Enable it with COMPOSE_PROFILES=dev if this service needs it.",
+            'If this service needs it, add the profile "dev" to the ones you use, for example in '
+            "COMPOSE_PROFILES.",
             "inactive_services.cache.profiles",
         ),
         (

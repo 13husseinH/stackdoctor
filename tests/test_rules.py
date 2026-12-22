@@ -99,6 +99,33 @@ def test_following_the_extra_hosts_hint_clears_the_error(extra_hosts: Any) -> No
     assert (report.findings, report.unchecked) == ((), ())
 
 
+def test_the_extra_hosts_hint_names_the_service_that_owns_the_network() -> None:
+    # Docker refuses extra_hosts on a service that uses another one's network.
+    environment = {"MEDIA_URL": "http://nas:8080"}
+    services: dict[str, Any] = {
+        "app": {"environment": environment, "network_mode": "service:vpn"},
+        "vpn": {},
+    }
+
+    (finding,) = run(rules.unknown_host, project(services))
+
+    assert finding.service == "app"
+    assert finding.hint == (
+        'If "nas" is a device outside this project, add it to extra_hosts on vpn, '
+        'for example "nas:192.168.1.20".'
+    )
+    services["vpn"]["extra_hosts"] = ["nas=192.168.1.20"]
+    assert run(rules.unknown_host, project(services)) == []
+
+
+def test_no_extra_hosts_hint_without_a_network() -> None:
+    api = {"environment": {"MEDIA_URL": "http://nas:8080"}, "network_mode": "none"}
+
+    (finding,) = run(rules.unknown_host, project({"api": api}))
+
+    assert finding.hint is None
+
+
 def test_sd101_ignores_known_external_and_ip_hosts() -> None:
     services = {
         "api": {

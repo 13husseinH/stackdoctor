@@ -50,13 +50,15 @@ below (see [Runtime confirmation](#runtime-confirmation)).
   when the setting is not clearly a connection. A URL is clear if it has a known
   type, a port or a login; a bare `*_HOST` is clear if the service also has a
   matching user or password variable. Names from `extra_hosts` and
-  `external_links`, and buckets in URLs such as `s3://`, are not reported.
+  `external_links`, default container names such as `shop-db-1`, and buckets in
+  URLs such as `s3://`, are not reported.
 - **Evidence.** The environment variable.
 - **Limits.** Hosts with a dot are treated as external and ignored. A name that
   only the service's own `hostname:` provides, or a container that another
   project attaches to a network that is not `external` here, is still reported.
   So is a service behind an inactive profile if Compose cannot say whether the
-  project uses profiles.
+  project uses profiles. For a default container name, the network and port are
+  not checked.
 
 ## SD102: No shared network
 

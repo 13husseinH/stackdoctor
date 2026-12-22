@@ -43,7 +43,8 @@ What `validate` reports now, compared with 1.0.1:
 | `localhost` in an `http`, `https`, `ws` or `wss` URL | warning | couldn't check |
 | `localhost` in a bare `*_HOST`, `*_ADDR` or `*_ADDRESS` with no user or password setting | warning | couldn't check |
 | `localhost` in a URL of an unrecognized type, without port or login | warning | couldn't check |
-| Host listed in `extra_hosts` or `external_links` | error | not reported |
+| Host listed in `extra_hosts` or `external_links`, also of the service whose network is used (`network_mode: service:`) | error | not reported |
+| Default container name of a service, such as `shop-db-1` | error | not reported |
 | Bucket or path in an `s3`-style or `file` URL | error or warning | not reported |
 | With `--probe`: SD205 for any case above, except a clear connection on an external network, which is still probed | error | couldn't check, or not reported |
 

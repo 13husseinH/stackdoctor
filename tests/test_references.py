@@ -101,6 +101,47 @@ def test_external_links_make_a_host_known() -> None:
     assert verdict(CACHE, {"external_links": ["other_redis_1:cache"]}) == ("fine", None)
 
 
+@pytest.mark.parametrize(
+    "known",
+    [
+        {"extra_hosts": ["cache=192.168.1.20"]},
+        {"external_links": ["other_redis_1:cache"]},
+        {"links": ["db:cache"]},
+    ],
+)
+def test_a_shared_network_brings_the_other_services_names(known: dict[str, Any]) -> None:
+    # As in a VPN sidecar: api has the hosts file and the DNS of postgres.
+    assert verdict(CACHE, {"network_mode": "service:postgres"}, postgres=known) == ("fine", None)
+
+
+@pytest.mark.parametrize("host", ["demo-postgres-1", "demo_postgres_2", "Demo-Postgres-1"])
+def test_default_container_names_are_known(host: str) -> None:
+    assert verdict({"A_URL": f"redis://{host}"}) == ("fine", None)
+
+
+@pytest.mark.parametrize(
+    ("host", "postgres"),
+    [
+        ("demo-postgres-1", {"container_name": "pg"}),  # this name replaces the default
+        ("demo-postgress-1", {}),
+        ("other-postgres-1", {}),
+        ("demo-postgres-x", {}),
+    ],
+)
+def test_other_names_like_default_container_names_stay_a_problem(
+    host: str, postgres: dict[str, Any]
+) -> None:
+    assert verdict({"A_URL": f"redis://{host}"}, postgres=postgres) == ("problem", None)
+
+
+def test_the_default_container_name_of_an_inactive_service() -> None:
+    inactive = (InactiveService(name="cache", profiles=("full",)),)
+
+    result = verdict({"A_URL": "redis://demo-cache-1"}, inactive=inactive, lookup="read")
+
+    assert result == ("unchecked", "inactive_profile")
+
+
 def test_extra_hosts_of_another_service_do_not_count() -> None:
     other = {"extra_hosts": ["cache=192.168.1.20"]}
 

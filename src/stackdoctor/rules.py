@@ -20,7 +20,7 @@ from stackdoctor.evidence import make_evidence
 from stackdoctor.models import ComposeProject, EvidenceRef, Finding, Service, Severity
 from stackdoctor.postgres import RULES as POSTGRES_RULES
 from stackdoctor.postgres import is_postgres
-from stackdoctor.references import assess_references, close_name, networking
+from stackdoctor.references import assess_references, close_name, network_owner, networking
 
 Rule = Callable[[ComposeProject], Iterable[Finding]]
 
@@ -33,11 +33,23 @@ _PORT_SPEC = re.compile(r"^(?P<start>\d{1,5})(?:-(?P<end>\d{1,5}))?(?:/\w+)?$")
 
 def unknown_host(project: ComposeProject) -> Iterable[Finding]:
     """SD101: a single-label host that no service, alias or container name answers to."""
+    services = {service.name: service for service in project.services}
     for item in assess_references(project):
         ref = item.reference
         if item.outcome != "problem" or ref.category != "unknown":
             continue
         close = close_name(project, ref.host)
+        # Docker takes extra_hosts only on the service that owns the network.
+        owner = network_owner(services, ref.source)
+        if close:
+            hint = f'Did you mean "{close}"?'
+        elif services[owner].network_mode == "none":
+            hint = None
+        else:
+            hint = (
+                f'If "{ref.host}" is a device outside this project, add it to extra_hosts '
+                f'on {owner}, for example "{ref.host}:192.168.1.20".'
+            )
         yield Finding(
             rule_id="SD101",
             severity=Severity.ERROR,
@@ -48,12 +60,7 @@ def unknown_host(project: ComposeProject) -> Iterable[Finding]:
                 "inside the container."
             ),
             service=ref.source,
-            hint=(
-                f'Did you mean "{close}"?'
-                if close
-                else f'If "{ref.host}" is a device outside this project, add it to extra_hosts '
-                f'on {ref.source}, for example "{ref.host}:192.168.1.20".'
-            ),
+            hint=hint,
             evidence=(_env_evidence(project, ref),),
         )
 
