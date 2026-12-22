@@ -323,7 +323,7 @@
     },
     "Notice": {
       "additionalProperties": false,
-      "description": "Something the user should know about what was not checked.\n\nNot a problem: it never affects the exit code. ``names`` are the variables\nor profiles it is about, if any.",
+      "description": "Something the user should know about what was not checked.\n\nNot a problem: it never affects the exit code. ``names`` are the variables,\nprofiles or services it is about, if any.",
       "properties": {
         "kind": {
           "enum": [
@@ -331,7 +331,8 @@
             "no_connections",
             "inactive_profiles",
             "unread_containers",
-            "unset_variables"
+            "unset_variables",
+            "customized_postgres"
           ],
           "title": "Kind",
           "type": "string"
@@ -424,7 +425,8 @@
             "profiles_unreadable",
             "browser_or_container",
             "hidden_address",
-            "empty_host"
+            "empty_host",
+            "customized_postgres"
           ],
           "title": "Reason",
           "type": "string"
@@ -432,7 +434,9 @@
         "rule_id": {
           "enum": [
             "SD101",
-            "SD104"
+            "SD104",
+            "SD106",
+            "SD108"
           ],
           "title": "Rule Id",
           "type": "string"

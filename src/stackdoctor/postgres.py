@@ -18,32 +18,58 @@ Clients are found in two forms:
 
 Passwords are compared only through `Service.secret_labels`, which discovery
 assigns before redaction; no rule ever sees a password.
+
+Another image, a command of its own or init scripts can create other users and
+databases. A login that does not match such a server is listed as one that
+couldn't be checked, not reported as a problem.
 """
 
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Literal
 
 from stackdoctor.dependencies import PASSWORD_SUFFIXES, USER_SUFFIXES, find_host_references
 from stackdoctor.evidence import make_evidence
-from stackdoctor.models import ComposeProject, EvidenceRef, Finding, Service, Severity
-from stackdoctor.redaction import REDACTED
+from stackdoctor.models import (
+    ComposeProject,
+    EvidenceRef,
+    Finding,
+    Service,
+    Severity,
+    UncheckedConnection,
+)
 
 POSTGRES_IMAGE = re.compile(r"(^|/)postgres([:@]|$)")
 DEFAULT_USER = "postgres"
 
-_URL_PARTS = re.compile(
-    r"^(?P<scheme>postgres(?:ql)?)://(?:(?P<user>[^:@/\s]*)(?::[^@/\s]*)?@)?"
-    r"[^/?#\s]*(?:/(?P<database>[^/?#\s]*))?",
-    re.IGNORECASE,
-)
+# The official image, also through a mirror of Docker Hub. Images that only have
+# the same name may create other users and databases.
+_OFFICIAL_IMAGE = re.compile(r"^(?:docker\.io/|(?:.+/)?library/)?postgres([:@]|$)")
+# Every server has these.
+_BUILT_IN_DATABASES = frozenset({"postgres", "template1"})
+_URL_SCHEMES = frozenset({"postgres", "postgresql"})
 _HOST_SUFFIX = re.compile(r"_(?:HOST|ADDR|ADDRESS)$", re.IGNORECASE)
 _DATABASE_SUFFIXES = ("NAME", "DB", "DATABASE", "DBNAME")
 
 
 def is_postgres(service: Service) -> bool:
-    """Whether the service runs the official PostgreSQL image (by name)."""
+    """Whether the service runs a PostgreSQL image (by name)."""
     return bool(service.image and POSTGRES_IMAGE.search(service.image))
+
+
+def customization(service: Service) -> tuple[str, str] | None:
+    """What may make a PostgreSQL service behave differently from the official image.
+
+    Returns the field that shows it and a description, or None.
+    """
+    if service.has_build:
+        return "has_build", "builds its own image"
+    if not _OFFICIAL_IMAGE.match(service.image or ""):
+        return "image", "uses an image that is not the official postgres image"
+    if service.runs_other_program:
+        return "runs_other_program", "has its own command or entrypoint"
+    return None
 
 
 @dataclass(frozen=True)
@@ -53,9 +79,12 @@ class Client:
     source: str
     target: str
     via: str  # the URL or *_HOST variable
+    host: str
+    port: int | None
     user: str | None
     user_variable: str | None  # None when the user is part of the URL
     password_variable: str | None
+    password_label: str | None
     database: str | None
     database_variable: str | None
 
@@ -67,11 +96,17 @@ class Server:
     service: Service
 
     @property
-    def user(self) -> str:
+    def user(self) -> str | None:
+        """None if it is in a file, which is not read."""
+        if self.service.environment.get("POSTGRES_USER_FILE"):
+            return None
         return self.service.environment.get("POSTGRES_USER") or DEFAULT_USER
 
     @property
-    def database(self) -> str:
+    def database(self) -> str | None:
+        """None if it is in a file, or is named like such a user."""
+        if self.service.environment.get("POSTGRES_DB_FILE"):
+            return None
         return self.service.environment.get("POSTGRES_DB") or self.user
 
     def has(self, variable: str) -> bool:
@@ -98,21 +133,21 @@ def find_clients(project: ComposeProject) -> list[Client]:
             continue
         source = services[ref.source]
         value = source.environment.get(ref.variable) or ""
-        url = _URL_PARTS.match(value)
-        if url:
+        if ref.scheme in _URL_SCHEMES and not value.lower().startswith("jdbc:"):
+            # A label belongs to the first URL of a value.
+            has_label = ref.variable in source.secret_labels and value.count("://") == 1
             clients.append(
                 Client(
                     source=ref.source,
                     target=target.name,
                     via=ref.variable,
-                    # Redaction removes a user given without a password (it may
-                    # be a token); the user is then unknown.
-                    user=url["user"] if url["user"] and url["user"] != REDACTED else None,
+                    host=ref.host,
+                    port=ref.port,
+                    user=ref.user,
                     user_variable=None,
-                    password_variable=ref.variable
-                    if ref.variable in source.secret_labels
-                    else None,
-                    database=url["database"] or None,
+                    password_variable=ref.variable if has_label else None,
+                    password_label=source.secret_labels[ref.variable] if has_label else None,
+                    database=ref.database,
                     database_variable=None,
                 )
             )
@@ -120,21 +155,25 @@ def find_clients(project: ComposeProject) -> list[Client]:
             prefix = _HOST_SUFFIX.sub("", ref.variable)
             user_variable = _sibling(source, prefix, USER_SUFFIXES)
             database_variable = _sibling(source, prefix, _DATABASE_SUFFIXES)
+            password_variable = _sibling(source, prefix, PASSWORD_SUFFIXES)
             clients.append(
                 Client(
                     source=ref.source,
                     target=target.name,
                     via=ref.variable,
+                    host=ref.host,
+                    port=ref.port,
                     user=source.environment.get(user_variable) if user_variable else None,
                     user_variable=user_variable,
-                    password_variable=_sibling(source, prefix, PASSWORD_SUFFIXES),
+                    password_variable=password_variable,
+                    password_label=source.secret_labels.get(password_variable or ""),
                     database=source.environment.get(database_variable)
                     if database_variable
                     else None,
                     database_variable=database_variable,
                 )
             )
-    return clients
+    return list(dict.fromkeys(clients))
 
 
 # --- SD106 -------------------------------------------------------------------------
@@ -145,7 +184,9 @@ def credential_mismatch(project: ComposeProject) -> Iterable[Finding]:
     services = {service.name: service for service in project.services}
     for client in find_clients(project):
         server = Server(services[client.target])
-        if client.user and client.user != server.user:
+        if _unjudged(client, server):
+            continue
+        if _is_other_user(client, server):
             yield Finding(
                 rule_id="SD106",
                 severity=Severity.WARNING,
@@ -163,39 +204,33 @@ def credential_mismatch(project: ComposeProject) -> Iterable[Finding]:
                 ),
             )
             continue
-        if server.sets_auth_method or server.has("POSTGRES_PASSWORD_FILE"):
-            continue  # another auth method, or the password is not visible
         password_variable = client.password_variable
-        if password_variable is None:
+        if password_variable is None or not _is_other_password(client, server):
             continue
-        client_label = services[client.source].secret_labels.get(password_variable)
-        server_label = server.password_label
-        if client_label is None or server_label is None or client_label == server_label:
-            continue
+        # Without a user, the client may log in as one with another password.
+        known_user = client.user is not None and server.user is not None
         yield Finding(
             rule_id="SD106",
-            severity=Severity.ERROR,
+            severity=Severity.ERROR if known_user else Severity.WARNING,
             title=f"{client.source} uses a different password than {client.target}",
             message=(
                 f"{password_variable} in {client.source} and POSTGRES_PASSWORD in "
                 f"{client.target} hold different values (compared without revealing them), "
-                f'so logging in as "{server.user}" fails with "password authentication '
-                'failed".'
+                f"so logging in as {_quoted_user(server)} fails with "
+                '"password authentication failed".'
             ),
             service=client.source,
             hint=(
                 f"Use the same value in both places, for example one variable from an "
                 f"env_file. Note that {client.target} only applies POSTGRES_PASSWORD when its "
                 "data directory is first initialized."
+                + (
+                    ""
+                    if known_user
+                    else f" Ignore this if {client.source} logs in as another user."
+                )
             ),
-            evidence=(
-                make_evidence(
-                    project, "services", client.source, "secret_labels", password_variable
-                ),
-                make_evidence(
-                    project, "services", client.target, "secret_labels", "POSTGRES_PASSWORD"
-                ),
-            ),
+            evidence=_password_evidence(project, client),
         )
 
 
@@ -205,11 +240,10 @@ def credential_mismatch(project: ComposeProject) -> Iterable[Finding]:
 def missing_superuser_password(project: ComposeProject) -> Iterable[Finding]:
     """SD107: the postgres image has no password and no alternative, so it cannot initialize."""
     for service in project.services:
-        if not is_postgres(service):
+        if not is_postgres(service) or customization(service):
             continue
         password = service.environment.get("POSTGRES_PASSWORD")
-        alternatives = ("POSTGRES_PASSWORD_FILE", "POSTGRES_HOST_AUTH_METHOD")
-        if password or any(service.environment.get(v) for v in alternatives):
+        if _has_password(service):
             continue
         empty = password == ""
         declared = "POSTGRES_PASSWORD" in service.environment
@@ -244,9 +278,9 @@ def database_mismatch(project: ComposeProject) -> Iterable[Finding]:
     services = {service.name: service for service in project.services}
     for client in find_clients(project):
         server = Server(services[client.target])
-        if not client.database or client.database == server.database:
+        if _unjudged(client, server) or not _is_other_database(client, server):
             continue
-        if client.user and client.user != server.user:
+        if _is_other_user(client, server):
             continue  # SD106 already reports the unknown user
         yield Finding(
             rule_id="SD108",
@@ -266,10 +300,105 @@ def database_mismatch(project: ComposeProject) -> Iterable[Finding]:
         )
 
 
+# --- What is not judged ------------------------------------------------------------
+
+
+def unchecked_logins(project: ComposeProject) -> Iterable[UncheckedConnection]:
+    """Logins that do not match a server which may have been set up differently."""
+    services = {service.name: service for service in project.services}
+    for client in find_clients(project):
+        server = Server(services[client.target])
+        cause = _unjudged(client, server)
+        if cause is None:
+            continue
+        field, description = cause
+        rule_id: Literal["SD106", "SD108"] = "SD106"
+        evidence: tuple[EvidenceRef, ...]
+        if _is_other_user(client, server):
+            what = f'logs in to {client.target} as "{client.user}"'
+            evidence = (_client_evidence(project, client, client.user_variable),)
+        elif _is_other_database(client, server):
+            rule_id = "SD108"
+            what = f'uses the database "{client.database}" on {client.target}'
+            evidence = (_client_evidence(project, client, client.database_variable),)
+        else:
+            what = f"uses a different password than POSTGRES_PASSWORD on {client.target}"
+            evidence = _password_evidence(project, client)
+        yield UncheckedConnection(
+            service=client.source,
+            variable=client.via,
+            host=client.host,
+            port=client.port,
+            rule_id=rule_id,
+            reason="customized_postgres",
+            message=f"{client.source} {what}. {client.target} {description}, so that may be right.",
+            hint=f"Check it against what {client.target} creates.",
+            evidence=(*evidence, make_evidence(project, "services", client.target, field)),
+        )
+
+
+def unjudged_servers(project: ComposeProject) -> tuple[str, ...]:
+    """PostgreSQL services without a password whose image may not need one."""
+    return tuple(
+        service.name
+        for service in project.services
+        if is_postgres(service)
+        and not service.runs_other_program
+        and customization(service)
+        and not _has_password(service)
+    )
+
+
 RULES = (credential_mismatch, missing_superuser_password, database_mismatch)
 
 
 # --- Helpers -----------------------------------------------------------------------
+
+
+def _has_password(service: Service) -> bool:
+    """Whether the server has a password, or a setting that replaces it."""
+    names = ("POSTGRES_PASSWORD", "POSTGRES_PASSWORD_FILE", "POSTGRES_HOST_AUTH_METHOD")
+    return any(service.environment.get(name) for name in names)
+
+
+def _is_other_user(client: Client, server: Server) -> bool:
+    return bool(client.user and server.user and client.user != server.user)
+
+
+def _is_other_database(client: Client, server: Server) -> bool:
+    return bool(
+        client.database
+        and server.database
+        and client.database != server.database
+        and client.database not in _BUILT_IN_DATABASES
+    )
+
+
+def _is_other_password(client: Client, server: Server) -> bool:
+    if server.sets_auth_method or server.has("POSTGRES_PASSWORD_FILE"):
+        return False  # another auth method, or the password is not visible
+    return bool(
+        client.password_label
+        and server.password_label
+        and client.password_label != server.password_label
+    )
+
+
+def _unjudged(client: Client, server: Server) -> tuple[str, str] | None:
+    """Why a login that does not match may be right: a field of the server, and a text."""
+    other_name = _is_other_user(client, server) or _is_other_database(client, server)
+    if other_name or _is_other_password(client, server):
+        cause = customization(server.service)
+        if cause:
+            return cause
+    # Scripts add users and databases. They hardly ever change the first password.
+    if other_name and server.service.has_init_scripts:
+        return "has_init_scripts", "has init scripts"
+    return None
+
+
+def _quoted_user(server: Server) -> str:
+    return "the user in POSTGRES_USER_FILE" if server.user is None else f'"{server.user}"'
 
 
 def _sibling(service: Service, prefix: str, suffixes: tuple[str, ...]) -> str | None:
@@ -281,6 +410,15 @@ def _sibling(service: Service, prefix: str, suffixes: tuple[str, ...]) -> str | 
 def _client_evidence(project: ComposeProject, client: Client, variable: str | None) -> EvidenceRef:
     # The value is in the URL itself, or in the sibling variable.
     return make_evidence(project, "services", client.source, "environment", variable or client.via)
+
+
+def _password_evidence(project: ComposeProject, client: Client) -> tuple[EvidenceRef, ...]:
+    # The labels, never the values.
+    variable = client.password_variable or client.via
+    return (
+        make_evidence(project, "services", client.source, "secret_labels", variable),
+        make_evidence(project, "services", client.target, "secret_labels", "POSTGRES_PASSWORD"),
+    )
 
 
 def _server_evidence(project: ComposeProject, server: Server, variable: str) -> EvidenceRef:

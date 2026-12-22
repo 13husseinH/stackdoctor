@@ -17,7 +17,8 @@ import ipaddress
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, NamedTuple
+from urllib.parse import unquote
 
 from stackdoctor.models import Dependency, Service
 from stackdoctor.redaction import REDACTED
@@ -48,6 +49,8 @@ _URL_WITHOUT_HOST = re.compile(
 WEB_SCHEMES = frozenset({"http", "https", "ws", "wss"})
 # A bare "host" or "host:port" value.
 _HOST_PORT = re.compile(r"(?P<host>\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9_.\-]+)(?::(?P<port>\d{1,5}))?")
+# The first part of a URL's path: for PostgreSQL, the database.
+_URL_PATH = re.compile(r"/([^/?#\s,;\"'`<>]+)")
 # The hosts after the first one in a URL.
 _HOST_AND_PORT = re.compile(r",(\[[0-9A-Fa-f:.]+\]|[^:,]+)(?::(\d{1,5}))?")
 _PORT_SPEC = re.compile(r"^(?P<start>\d{1,5})(?:-(?P<end>\d{1,5}))?(?:/\w+)?$")
@@ -88,6 +91,20 @@ class HostReference:
     # Whether the service maps the name itself (`extra_hosts`, `external_links`), so
     # it does not ask Compose's DNS for it.
     mapped: bool = False
+    # From a URL, decoded. None if not given, or if redaction hides the user.
+    user: str | None = None
+    database: str | None = None
+
+
+class _Host(NamedTuple):
+    """A host as it is written in a value."""
+
+    host: str
+    port: int | None
+    scheme: str | None = None
+    has_login: bool = False
+    user: str | None = None
+    database: str | None = None
 
 
 def find_host_references(services: Sequence[Service]) -> tuple[HostReference, ...]:
@@ -102,19 +119,22 @@ def find_host_references(services: Sequence[Service]) -> tuple[HostReference, ..
         for variable, value in sorted(service.environment.items()):
             if not value or value == REDACTED:
                 continue
-            for host, port, scheme, has_login in _hosts_in(variable, value, service.environment):
+            for found in _hosts_in(variable, value, service.environment):
+                host = found.host
                 target = links.get(host) or _answering(known.get(host, ()), owner)
                 references.append(
                     HostReference(
-                        service.name,
-                        variable,
-                        host,
-                        port,
-                        scheme,
-                        "service" if target else _classify(host),
-                        target,
-                        has_login,
-                        host in mapped,
+                        source=service.name,
+                        variable=variable,
+                        host=host,
+                        port=found.port,
+                        scheme=found.scheme,
+                        category="service" if target else _classify(host),
+                        target=target,
+                        has_login=found.has_login,
+                        mapped=host in mapped,
+                        user=found.user,
+                        database=found.database,
                     )
                 )
     return tuple(references)
@@ -240,10 +260,8 @@ def _link_names(service: Service) -> dict[str, str]:
     return names
 
 
-def _hosts_in(
-    variable: str, value: str, environment: Mapping[str, str | None]
-) -> Iterable[tuple[str, int | None, str | None, bool]]:
-    """Yield (host, port, scheme, has_login) for each host named in one variable.
+def _hosts_in(variable: str, value: str, environment: Mapping[str, str | None]) -> Iterable[_Host]:
+    """Yield each host named in one variable.
 
     Variables that configure where the service itself listens (bind/listen
     variables, `ASPNETCORE_URLS`) are skipped, and so are hosts that cannot be
@@ -259,10 +277,19 @@ def _hosts_in(
         for name, port in (first, *_HOST_AND_PORT.findall(more)):
             host = _clean_host(name)
             if _is_host(host):
-                yield host, _port(port), scheme, bool(match["login"])
+                user = (match["login"] or "")[:-1].partition(":")[0]
+                path = _URL_PATH.match(value, match.end())
+                yield _Host(
+                    host,
+                    _port(port),
+                    scheme,
+                    has_login=bool(match["login"]),
+                    user=_decoded(user) if user and user != REDACTED else None,
+                    database=_decoded(path[1]) if path else None,
+                )
     empty = list(_URL_WITHOUT_HOST.finditer(value))
     for match in empty:
-        yield "", _port(match["port"]), match["scheme"].lower(), True
+        yield _Host("", _port(match["port"]), match["scheme"].lower(), has_login=True)
     if urls or empty:
         return
     key = _HOST_KEY.match(variable.upper())
@@ -281,7 +308,16 @@ def _hosts_in(
         )
     logins = {f"{key['prefix']}_{suffix}" for suffix in (*USER_SUFFIXES, *PASSWORD_SUFFIXES)}
     has_login = any(value and name.upper() in logins for name, value in environment.items())
-    yield _clean_host(bare["host"]), port, None, has_login
+    yield _Host(_clean_host(bare["host"]), port, has_login=has_login)
+
+
+def _decoded(text: str) -> str:
+    """A part of a URL without its encoding.
+
+    It is printed, so an encoded control character stays encoded.
+    """
+    decoded = unquote(text)
+    return decoded if decoded.isprintable() else text
 
 
 def _is_host(host: str) -> bool:

@@ -23,7 +23,7 @@ from stackdoctor.dependencies import (
 from stackdoctor.evidence import make_evidence
 from stackdoctor.models import ComposeProject, EvidenceRef, Finding, Service, Severity
 from stackdoctor.postgres import RULES as POSTGRES_RULES
-from stackdoctor.postgres import is_postgres
+from stackdoctor.postgres import customization, is_postgres
 from stackdoctor.references import assess_references, close_name, networking
 
 Rule = Callable[[ComposeProject], Iterable[Finding]]
@@ -151,18 +151,19 @@ def host_port_used_internally(project: ComposeProject) -> Iterable[Finding]:
                     make_evidence(project, "services", ref.target, "ports", published[0]),
                 ),
             )
-        elif is_postgres(target):
+        elif is_postgres(target) and not customization(target):
+            listens_on = target.command_port or POSTGRES_DEFAULT_PORT
             yield Finding(
                 rule_id="SD103",
                 severity=Severity.WARNING,
                 title=f"{ref.target} probably does not listen on {ref.port}",
                 message=(
                     f"{ref.variable} connects to {ref.target}:{ref.port}, but {ref.target} runs "
-                    f"PostgreSQL, which listens on {POSTGRES_DEFAULT_PORT} unless configured "
+                    f"PostgreSQL, which listens on {listens_on} unless configured "
                     "otherwise, and the Compose file declares no other port for it."
                 ),
                 service=ref.source,
-                hint=f"Use {ref.target}:{POSTGRES_DEFAULT_PORT}, or declare the port it uses.",
+                hint=f"Use {ref.target}:{listens_on}, or declare the port it uses.",
                 evidence=(
                     _env_evidence(project, ref),
                     make_evidence(project, "services", ref.target, "image"),
@@ -272,7 +273,7 @@ def _network_evidence(project: ComposeProject, service: Service) -> EvidenceRef:
 def _container_ports(service: Service) -> set[int]:
     ports = declared_ports(service)
     if is_postgres(service):
-        ports.add(POSTGRES_DEFAULT_PORT)
+        ports.add(service.command_port or POSTGRES_DEFAULT_PORT)
         pgport = service.environment.get("PGPORT")
         if pgport and pgport.isdigit():
             ports.add(int(pgport))

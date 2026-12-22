@@ -80,6 +80,9 @@ What `validate` reports now, compared with 1.0.1:
 | `localhost` in an `http`, `https`, `ws` or `wss` URL | warning | couldn't check |
 | `localhost` in a bare `*_HOST`, `*_ADDR` or `*_ADDRESS` with no user or password setting | warning | couldn't check |
 | `localhost` in a URL of an unrecognized type | warning | couldn't check |
+| Another user or database than PostgreSQL creates, if it has init scripts | warning | couldn't check |
+| The same, or another password, if it is not the official image or has its own command | warning or error | couldn't check |
+| Another password than PostgreSQL has, if the client's user is unknown | error | warning |
 | Host listed in `extra_hosts` or `external_links`, also of the service whose network is used (`network_mode: service:`) | error | not reported |
 | Default container name of a service, such as `shop-db-1` | error | not reported |
 | Bucket or path in an `s3`-style or `file` URL | error or warning | not reported |
@@ -105,6 +108,12 @@ What `validate` reports now, compared with 1.0.1:
   is used.
 - A service that names its own published port, or `localhost` on its own port, is
   no longer reported. Neither are `*_ROOT_HOST` and advertised addresses.
+- A password, user or database that is encoded in a URL, as `%40` for `@`, is
+  compared with the plain value (SD106, SD108).
+- The PostgreSQL rules no longer warn about the built-in databases, a user or
+  database given in a file, a client that uses the `postgres` image, or a port
+  set in the command. With several URLs in one variable, each is compared with its
+  own user and database.
 - Every host in a URL such as `mongodb://a,b` is checked, and so are URLs in
   quotes, lists and brackets.
 - Compose errors show the project's path again instead of `[REDACTED]`.

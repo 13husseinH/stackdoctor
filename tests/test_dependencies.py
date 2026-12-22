@@ -175,7 +175,9 @@ def test_reference_records_source_and_variable() -> None:
     api = service("api", environment={"DATABASE_URL": "postgres://db:5432/app"})
 
     assert find_host_references([api, service("db")]) == (
-        HostReference("api", "DATABASE_URL", "db", 5432, "postgres", "service", "db"),
+        HostReference(
+            "api", "DATABASE_URL", "db", 5432, "postgres", "service", "db", database="app"
+        ),
     )
 
 
