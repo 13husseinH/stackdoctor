@@ -5,7 +5,8 @@ name: Action self-test
 #
 # - static: a healthy project passes; a faulty one fails with the expected
 #   finding, outputs and JSON report; a working project with a connection that
-#   can't be checked passes and says so; an invalid input is refused.
+#   can't be checked passes and says so; an invalid input and a wrong path are
+#   refused.
 # - live: a small healthy project is started on an internal network, and
 #   `live: true` checks its running containers.
 #
@@ -45,9 +46,12 @@ jobs:
         with:
           path: tests/fixtures/compose/basic
 
+      # The job's own Python must not matter to the action.
       - name: Healthy project, explicit file, failing on warnings
         id: files
         uses: ./
+        env:
+          UV_PYTHON: "3.11"
         with:
           path: tests/fixtures/compose/basic
           files: |
@@ -76,8 +80,16 @@ jobs:
           path: tests/fixtures/compose/basic
           live: "yes"
 
+      - name: Wrong path (expected to fail)
+        id: missing
+        continue-on-error: true
+        uses: ./
+        with:
+          path: tests/fixtures/no-such-project
+
       - name: Check the results
         env:
+          MISSING_CODE: ${{ steps.missing.outputs.exit-code }}
           HEALTHY_CODE: ${{ steps.healthy.outputs.exit-code }}
           HEALTHY_ERRORS: ${{ steps.healthy.outputs.errors }}
           FILES_CODE: ${{ steps.files.outputs.exit-code }}
@@ -111,6 +123,7 @@ jobs:
           test "$UNCHECKED_COUNT" = 1
           test "$INVALID_OUTCOME" = failure
           test "$INVALID_CODE" = 2
+          test "$MISSING_CODE" = 3
           echo "All action self-tests passed."
 
   live:

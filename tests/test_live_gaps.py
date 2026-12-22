@@ -219,8 +219,10 @@ def test_the_configuration_report_survives(
 
     assert result.exit_code == 4
     assert "SD101" in result.stdout
-    assert "docker ps failed" in result.stderr
-    assert "Start Docker, or run without --live." in result.stderr
+    # In GitHub Actions, errors are annotations on stdout.
+    errors = result.stdout if option == "--github" else result.stderr
+    assert "docker ps failed" in errors
+    assert "Start Docker, or run without --live." in errors
     report = ValidationReport.model_validate_json(file.read_text(encoding="utf-8"))
     assert report.live is not None
     assert (report.live.status, report.live.reason) == (

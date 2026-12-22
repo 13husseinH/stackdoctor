@@ -299,8 +299,8 @@ the server's stderr logging. If the client cannot find `uvx` or `uv`, use its
 absolute path as `command`.
 
 MCP clients usually start servers with only a few environment variables. If the
-tool reports `unknown flag: --format`, Docker cannot find its Compose plugin in
-that environment. On Windows, add `"env": {"ProgramFiles": "C:\\Program Files"}`
+tool reports that the Docker Compose plugin was not found, Docker cannot find it
+in that environment. On Windows, add `"env": {"ProgramFiles": "C:\\Program Files"}`
 to the server entry; Docker uses that variable to find
 `C:\Program Files\Docker\cli-plugins`.
 
@@ -310,10 +310,20 @@ to the server entry; Docker uses that variable to find
 |---|---|---|---|
 | 0 | Success | No findings at or above `--fail-on` (default: `error`) | A diagnosis, or no problem found |
 | 1 | | Findings at or above `--fail-on` | |
-| 2 | Invalid usage | Invalid usage | Invalid usage |
+| 2 | Invalid usage | Invalid usage, or the `--json-file` could not be written | Invalid usage |
 | 3 | Project could not be discovered | Project could not be discovered | Project could not be discovered |
 | 4 | | `--live` checks could not run (for example, Docker is not running) | `--live` checks could not run |
 | 5 | | | No supported diagnosis (a limit was reached, or the answer was invalid or unsupported) |
 | 6 | | | The provider is not installed or configured, or it failed |
+| 70 | Internal error, a bug in StackDoctor | Internal error | Internal error |
 
-Errors go to stderr.
+Errors go to stderr. With `--github` they are annotations on stdout.
+
+## Troubleshooting
+
+| Message | What to do |
+|---|---|
+| `The Docker Compose plugin was not found` | [Install the plugin](https://docs.docker.com/compose/install/), and check it with `docker compose version`. |
+| `This version of Docker Compose is too old` | Update to Compose 2.3.4 or later. |
+| `Compose file not found: ... is relative to the project directory` | Unlike `docker compose -f`, `-f` is looked up in the project directory you pass. |
+| `docker compose config failed ...` | Compose itself cannot read the project. The text after it is Compose's own error; often a `.env` file or a required variable is missing. |

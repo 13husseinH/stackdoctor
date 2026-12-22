@@ -42,6 +42,10 @@ judge. It now says that it couldn't check it, why, and what to do.
   `docker run` command, or connect a probe to the host's network.
 - `inspect_compose_runtime` is no longer marked as read-only if the MCP server
   was started with `--allow-probes`.
+- A value with a line break can no longer print a line that looks like a finding.
+  It is shown as `\n`.
+- With `--github`, a Compose error can no longer contain workflow commands.
+- The GitHub Action no longer downloads an unpinned build tool.
 - A hint no longer suggests plain `docker inspect`, which prints all secrets.
 - A project can no longer show secrets from the caller's environment by
   inserting them into an ordinary setting (`FOO: ${MY_API_TOKEN}`). This matters
@@ -81,6 +85,7 @@ judge. It now says that it couldn't check it, why, and what to do.
   run stops early.
 - `diagnose` says what it sends to whom and the run's limits before it starts, and
   prints each step, on stderr.
+- `-h` for help.
 - Prices for `claude-sonnet-5-6` and `claude-opus-5-6`.
 
 ### Changed
@@ -114,6 +119,17 @@ What `validate` reports now, compared with 1.0.1:
 
 ### Fixed
 
+- A crash no longer exits with 1, which means "problems found", or prints a
+  traceback. An internal error exits with 70, a Docker command that cannot be
+  started with 3, and a `--json-file` that cannot be written with 2, after the
+  report was printed. Time limits are at most 3600 seconds.
+- Long Compose errors keep their end, where the cause is, and repeated warnings
+  are left out.
+- Clear messages for a file given as the directory, `-f` relative to the wrong
+  directory, and a missing or too old Compose plugin.
+- The GitHub Action explains every failure in an annotation, and the job summary
+  has the hints. It no longer uses the job's `UV_PYTHON` and
+  `UV_PROJECT_ENVIRONMENT`.
 - `diagnose` no longer reports "no problem" if nothing was checked, or without
   saying that StackDoctor's own rules found one.
 - `diagnose` no longer accepts a finding about a service that does not exist.

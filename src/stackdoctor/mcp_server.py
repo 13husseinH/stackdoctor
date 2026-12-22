@@ -46,6 +46,7 @@ from stackdoctor.validation import validate_project
 OUTSIDE_ROOTS = "Project directory is outside the allowed roots."
 COMPOSE_FILE_OUTSIDE_ROOTS = "Compose file is outside the allowed roots."
 INVALID_PATH = "Invalid path."
+IS_A_FILE = "That is a file. Give its directory as project_dir, and the file in compose_files."
 NOT_FOUND = "Project directory not found inside the allowed roots."
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -155,6 +156,8 @@ def create_server(
             raise ToolError(COMPOSE_FILE_OUTSIDE_ROOTS) from None
         # Checked here rather than left to discover(), whose message includes
         # the path; MCP error messages stay free of host paths.
+        if directory.is_file():
+            raise ToolError(IS_A_FILE)
         if not directory.is_dir():
             raise ToolError(NOT_FOUND)
 
