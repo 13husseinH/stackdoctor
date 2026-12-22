@@ -204,7 +204,8 @@ model's published price (refused, not ignored, when the price is unknown); and
 and network errors, honoring Retry-After. One repair turn is allowed for a
 malformed or badly cited answer, or a text answer instead of a submission.
 Every path through the loop ends, and a run that stops early still returns a
-`Diagnosis` (status `incomplete`, with the stop reason and what was used).
+`Diagnosis` (status `incomplete`, with the stop reason, what was used and what
+the rules found). "No problem" is accepted only after a tool returned a result.
 Providers that cannot force a tool call (Claude, Ollama) get the same
 instruction in text, and the loop checks what the model did.
 
@@ -272,7 +273,8 @@ chosen, so `scan`, `validate` and `mcp` need neither the SDK nor a key.
   `GEMINI_API_KEY`/`GOOGLE_API_KEY` lookup is never used), and is never
   stored, logged or printed. Both variables are removed from the MCP
   server's environment, and both values are redacted. The client is pinned to the Gemini Developer API.
-- The default model is `gemini-3.8-flash` (stable, no `-latest` alias), with a
+- The default model is `gemini-3.5-flash-lite` (stable, no `-latest` alias; the
+  one the [benchmark](benchmark.md) measured), with a
   low thinking level by default. Thinking tokens are reported separately and
   priced as output.
 - Automatic function calling and the SDK's own retries are disabled; the loop
@@ -290,7 +292,8 @@ are split out of `completion_tokens`.
 explicit base URL, so `ANTHROPIC_BASE_URL`, an auth token or a stored profile
 cannot redirect requests or switch credentials. Content blocks, thinking
 included, go back unchanged; thinking is adaptive, with `--thinking-level` as
-the effort. Current Claude models reject a forced tool call, so none is sent.
+the effort. Claude Opus and Sonnet 5.5 and later reject a forced tool call, so
+none is sent to any Claude model.
 A refusal ends the run, and Anthropic's server-side fallbacks stay off so the
 report always names the model that answered.
 
@@ -378,10 +381,14 @@ cause, findings and a suggested fix, each citing `EvidenceRef`s:
 3. A citation of an unknown item, a path that does not resolve, or a value
    too broad to be specific (a whole service) is a problem. The model gets one
    repair turn; claims whose citations still do not all resolve are kept, but
-   moved to `unsupported` with the reasons, and never count as findings.
-4. `status` is `diagnosed` only when the root cause is supported by resolved
-   citations. `check_diagnosis` resolves every reference again before the
+   moved to `unsupported` with the reasons, and never count as findings. The
+   same goes for a finding that names a service the project does not have.
+4. `status` is `diagnosed` only when the root cause's citations all resolve.
+   `check_diagnosis` resolves every reference again before the
    diagnosis is returned.
+5. `checks` holds the report of StackDoctor's own rules, made without the AI. It
+   is always shown next to the answer, also when the run stops early or the AI
+   and the rules disagree.
 - A valid evidence reference does not by itself prove a diagnosis. Findings
   are claims supported by evidence, not guaranteed truths.
 - Logs, configuration, and tool results are untrusted data, never instructions

@@ -122,7 +122,7 @@ files: how each one ended and how many provider errors it hit. Those runs
 stay on disk but are not counted. Giving a dropped model with `--models`
 runs it again.
 
-- `gemini:gemini-3.8-flash`, StackDoctor's default model, was too often
+- `gemini:gemini-3.8-flash`, StackDoctor's default model until 1.1, was too often
   unavailable on the free tier to benchmark. Its free tier allows 20
   requests a day, and during M6 Google's servers kept failing (timeouts, 503
   and 504 errors) on the runs that did start.
@@ -206,6 +206,11 @@ below). The OpenAI-compatible adapter also sends optional submit arguments as
 nullable, which the hash does not cover (it is the same for every provider).
 Results from the two prompt versions are never mixed: M6's results stay as
 they were, and the spot check is reported on its own.
+
+The prompts changed again in version 1.1 (prompt version `7be0a8fd6323a3b8`), to
+explain connections that couldn't be checked and to refuse "no problem" when no
+tool returned a result. **No benchmark has been run with them yet**, so the
+results here describe the earlier versions.
 
 ## Post-M6 spot check: no-problem scenarios
 

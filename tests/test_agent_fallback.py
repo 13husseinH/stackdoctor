@@ -74,7 +74,7 @@ def test_overload_after_retries_moves_on_and_reports_every_model() -> None:
 )
 def test_quota_and_size_failures_move_on_without_retrying(error: ProviderError) -> None:
     sleeps = Sleeps()
-    fallback = backup(submit(NO_PROBLEM))
+    fallback = backup(tools(call(VALIDATE_TOOL)), submit(NO_PROBLEM))
 
     diagnosis = run(ScriptedProvider([error]), fallbacks=[fallback], sleep=sleeps)
 
@@ -178,7 +178,7 @@ def test_carried_results_are_redacted_again(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_a_fallback_without_results_gets_the_initial_message() -> None:
-    fallback = backup(submit(NO_PROBLEM))
+    fallback = backup(tools(call(VALIDATE_TOOL)), submit(NO_PROBLEM))
 
     run(ScriptedProvider([busy()]), fallbacks=[fallback], limits=Limits(max_retries=0))
 
@@ -238,7 +238,7 @@ def test_cost_cap_needs_a_price_for_every_model() -> None:
 
 
 def test_unknown_price_makes_the_total_unknown() -> None:
-    fallback = backup(submit(NO_PROBLEM), price=None)
+    fallback = backup(tools(call(VALIDATE_TOOL)), submit(NO_PROBLEM), price=None)
 
     diagnosis = run(
         ScriptedProvider([busy()]),

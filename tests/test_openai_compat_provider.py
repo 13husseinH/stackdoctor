@@ -623,7 +623,7 @@ def test_settings_and_prices(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert (groq.name, groq.model) == ("groq", "openai/gpt-oss-120b")
     assert groq.settings == {"reasoning_effort": "high"}
-    assert groq.price() == Price(0.15, 0.60)
+    assert groq.price() == Price(0.33, 0.71)
     assert elsewhere.settings == {
         "reasoning_effort": "low",
         "base_url": "https://proxy.example.com",
@@ -693,6 +693,29 @@ def test_ollama_with_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
     assert opened == ["http://127.0.0.1:9999/v1/models"]
     assert made.settings == {"base_url": "http://127.0.0.1:9999"}
     assert made.can_force_tool is False
+
+
+@pytest.mark.parametrize(
+    ("model", "listed"),
+    [
+        ("llama3.2", "llama3.2:latest"),
+        ("llama3.2:latest", "llama3.2"),
+        ("hf.co/team/model", "hf.co/team/model:latest"),
+    ],
+)
+def test_ollama_lists_an_untagged_model_as_latest(
+    monkeypatch: pytest.MonkeyPatch, model: str, listed: str
+) -> None:
+    fake_urlopen(monkeypatch, json.dumps({"data": [{"id": listed}]}).encode())
+
+    assert ollama(model).model == model
+
+
+def test_another_tag_is_another_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_urlopen(monkeypatch, json.dumps({"data": [{"id": "llama3.2:1b"}]}).encode())
+
+    with pytest.raises(ProviderUnavailableError, match=r"no model 'llama3\.2'"):
+        ollama()
 
 
 def test_ollama_with_an_unexpected_model_list(monkeypatch: pytest.MonkeyPatch) -> None:

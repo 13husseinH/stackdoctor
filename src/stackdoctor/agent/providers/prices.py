@@ -29,9 +29,9 @@ class PriceEntry:
 
 
 GEMINI_PRICING_URL = "https://aistudio.google.com/docs/pricing"
-_GEMINI_CHECKED = date(2026, 11, 28)
+_GEMINI_CHECKED = date(2026, 12, 21)
 ANTHROPIC_PRICING_URL = "https://platform.claude.com/docs/en/about-claude/pricing"
-_ANTHROPIC_CHECKED = date(2026, 11, 28)
+_ANTHROPIC_CHECKED = date(2026, 12, 21)
 
 # (provider, model) -> price entries, oldest first.
 PRICES: dict[tuple[str, str], tuple[PriceEntry, ...]] = {
@@ -54,13 +54,19 @@ PRICES: dict[tuple[str, str], tuple[PriceEntry, ...]] = {
     ("anthropic", "claude-opus-5-5"): (
         PriceEntry(date.min, Price(4.00, 20.00), ANTHROPIC_PRICING_URL, _ANTHROPIC_CHECKED),
     ),
+    ("anthropic", "claude-sonnet-5-6"): (
+        PriceEntry(date.min, Price(2.00, 10.00), ANTHROPIC_PRICING_URL, _ANTHROPIC_CHECKED),
+    ),
+    ("anthropic", "claude-opus-5-6"): (
+        PriceEntry(date.min, Price(4.00, 20.00), ANTHROPIC_PRICING_URL, _ANTHROPIC_CHECKED),
+    ),
     # Groq lists each price on the model's own page.
     ("groq", "openai/gpt-oss-120b"): (
         PriceEntry(
             date.min,
-            Price(0.15, 0.60),
+            Price(0.33, 0.71),
             "https://console.groq.com/docs/model/openai/gpt-oss-120b",
-            date(2026, 11, 28),
+            date(2026, 12, 21),
         ),
     ),
     ("groq", "qwen/qwen3.8-27b"): (
@@ -68,7 +74,7 @@ PRICES: dict[tuple[str, str], tuple[PriceEntry, ...]] = {
             date.min,
             Price(0.80, 4.00),
             "https://console.groq.com/docs/model/qwen/qwen3.8-27b",
-            date(2026, 11, 28),
+            date(2026, 12, 21),
         ),
     ),
 }

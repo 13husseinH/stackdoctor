@@ -228,11 +228,16 @@ def _check_local_server(spec: ProviderSpec, base_url: str, model: str) -> None:
         ) from None
     data = listed.get("data") if isinstance(listed, dict) else None
     names = [str(item.get("id")) for item in data or () if isinstance(item, dict)]
-    if names and model not in names:
+    if names and _tagged(model) not in {_tagged(name) for name in names}:
         raise ProviderUnavailableError(
             f"The {spec.title} server has no model {model!r}. "
             f"Available: {', '.join(names[:20])}. For Ollama: 'ollama pull {model}'."
         )
+
+
+def _tagged(model: str) -> str:
+    """The model with its tag: Ollama lists ``llama3.2`` as ``llama3.2:latest``."""
+    return model if ":" in model.rpartition("/")[2] else f"{model}:latest"
 
 
 class OpenAICompatibleProvider:

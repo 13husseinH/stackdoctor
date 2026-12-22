@@ -41,6 +41,9 @@ from stackdoctor.validation import (
 if TYPE_CHECKING:
     # Only for annotations: `scan`, `validate` and `mcp` never import the agent.
     from stackdoctor.agent.diagnosis import AIFinding, Diagnosis
+    from stackdoctor.agent.loop import Limits
+    from stackdoctor.agent.providers import ProviderSpec
+    from stackdoctor.agent.providers.base import LLMProvider
 
 app = typer.Typer(
     name="stackdoctor",
@@ -329,7 +332,7 @@ def diagnose(
             "--model",
             envvar="STACKDOCTOR_MODEL",
             help=(
-                "Model ID. Defaults: gemini-3.8-flash (gemini), openai/gpt-oss-120b (groq), "
+                "Model ID. Defaults: gemini-3.5-flash-lite (gemini), openai/gpt-oss-120b (groq), "
                 "claude-haiku-5-5 (anthropic). "
                 "Required for ollama and openai-compatible."
             ),
@@ -465,8 +468,9 @@ def diagnose(
 
     The agent uses StackDoctor's own read-only MCP tools (the same ones
     external agents see) and cites the evidence they return. Every citation
-    is checked against the collected evidence: claims are supported by
-    evidence, not proven. Nothing is changed; a suggested fix is only text.
+    is checked against the collected evidence, which does not prove the
+    diagnosis: check it. What StackDoctor's own rules found is always shown
+    next to it. Nothing is changed; a suggested fix is only text.
 
     Providers: gemini (STACKDOCTOR_GEMINI_API_KEY, gemini extra), groq
     (STACKDOCTOR_GROQ_API_KEY, openai extra), anthropic (ANTHROPIC_API_KEY,
@@ -570,6 +574,10 @@ def diagnose(
 
     directory = path.resolve()
     try:
+        chain_used = list(zip(specs, [llm, *fallbacks], strict=True))
+        loop.check_prices([model_used for _, model_used in chain_used], limits)
+        for line in _run_notice(chain_used, limits, live=live):
+            typer.echo(_printable(line), err=True)
         diagnosis = asyncio.run(
             loop.run_agent(
                 llm,
@@ -586,6 +594,8 @@ def diagnose(
                 secret_variables=[api_key_env] if api_key_env else [],
                 live=live,
                 limits=limits,
+                checks=validate_project(project),
+                progress=lambda line: typer.echo(f"  {_printable(line)}", err=True),
             )
         )
     except loop.AgentConfigError as error:
@@ -604,6 +614,31 @@ def diagnose(
         raise typer.Exit(code=EXIT_PROVIDER_UNAVAILABLE)
     if diagnosis.status not in ("diagnosed", "no_problem_found"):
         raise typer.Exit(code=EXIT_NO_DIAGNOSIS)
+
+
+def _run_notice(
+    chain: "Sequence[tuple[ProviderSpec, LLMProvider]]", limits: "Limits", *, live: bool
+) -> list[str]:
+    """What is about to be sent, to whom, and the run's limits."""
+    data = "the redacted configuration" + (", container state and log events" if live else "")
+    (first, *others) = [_recipient(spec, model) for spec, model in chain]
+    local = chain[0][0].local and "base_url" not in chain[0][1].settings
+    lines = [f"Using {first}" if local else f"Sending {data} to {first}"]
+    if others:
+        lines.append(f"If that fails: {', then '.join(others)}")
+    if any(spec.name == ProviderName.GEMINI.value for spec, _ in chain):
+        lines.append(
+            "On the Gemini API free tier, Google may use what it receives to improve its products."
+        )
+    cost = "no cost cap" if limits.max_cost_usd is None else f"${limits.max_cost_usd:g}"
+    lines.append(f"Limits: {limits.timeout_seconds:g} s, {limits.max_tokens} tokens, {cost}")
+    return lines
+
+
+def _recipient(spec: "ProviderSpec", model: "LLMProvider") -> str:
+    address = model.settings.get("base_url")
+    where = f" at {address}" if address else " on this machine" if spec.local else ""
+    return f"{spec.recipient} ({model.model}){where}"
 
 
 @app.command("mcp")
@@ -698,9 +733,19 @@ def format_project(project: ComposeProject) -> str:
 
 def format_report(report: ValidationReport) -> str:
     """Render a validation report as plain, human-readable text."""
+    lines = [f"Project: {report.project}", *_format_outcome(report)]
+    lines += ["", *format_dependencies(report.dependencies)]
+    if report.checked is not None:
+        lines += ["", f"Checked: {format_checked(report.checked)}"]
+        lines += [f"Note: {notice.message}" for notice in report.notices]
+    return "\n".join(_printable(line) for line in lines)
+
+
+def _format_outcome(report: ValidationReport) -> list[str]:
+    """The result, the findings, what could not be checked, and the live checks."""
     errors = f"{report.error_count} error{'' if report.error_count == 1 else 's'}"
     warnings = f"{report.warning_count} warning{'' if report.warning_count == 1 else 's'}"
-    lines = [f"Project: {report.project}", result_line(report) or f"Findings: {errors}, {warnings}"]
+    lines = [result_line(report) or f"Findings: {errors}, {warnings}"]
     if report.findings and report.unchecked:
         lines.append(f"Not checked: {count_connections(report)}")
     for finding in report.findings:
@@ -710,15 +755,11 @@ def format_report(report: ValidationReport) -> str:
     live = format_live(report)
     if live is not None:
         lines.append(live)
-    lines += ["", *format_dependencies(report.dependencies)]
-    if report.checked is not None:
-        lines += ["", f"Checked: {format_checked(report.checked)}"]
-        lines += [f"Note: {notice.message}" for notice in report.notices]
-    return "\n".join(_printable(line) for line in lines)
+    return lines
 
 
 _DIAGNOSIS_STATUS = {
-    "diagnosed": "root cause found (supported by the cited evidence, not proven)",
+    "diagnosed": "the AI's most likely cause; check the citations",
     "no_problem_found": "the agent found no problem",
     "unsupported": "no root cause is supported by collected evidence",
     "incomplete": "stopped before an answer",
@@ -727,9 +768,12 @@ _DIAGNOSIS_STATUS = {
 
 def format_diagnosis(diagnosis: "Diagnosis") -> str:
     """Render an agent diagnosis as plain, human-readable text."""
+    status = _DIAGNOSIS_STATUS[diagnosis.status]
+    if diagnosis.status == "no_problem_found" and diagnosis.checks and diagnosis.checks.findings:
+        status = "the AI found no problem, but StackDoctor's own checks did"
     lines = [
         f"Project: {diagnosis.project or '(not discovered)'}",
-        f"Diagnosis: {_DIAGNOSIS_STATUS[diagnosis.status]}",
+        f"Diagnosis: {status}",
     ]
     if diagnosis.root_cause is not None:
         lines += ["", "Root cause", f"  {diagnosis.root_cause.summary}"]
@@ -742,12 +786,19 @@ def format_diagnosis(diagnosis: "Diagnosis") -> str:
         for finding in diagnosis.findings:
             lines += _format_ai_finding(finding)
     if diagnosis.unsupported:
-        lines += ["", "Unsupported claims (their citations did not resolve)"]
+        lines += ["", "Unsupported claims (their citations or services do not exist)"]
         for claim in diagnosis.unsupported:
             lines.append(f"  - {claim.title}: {claim.explanation}")
             lines += [f"    problem: {problem}" for problem in claim.problems]
     if diagnosis.suggested_fix:
         lines += ["", "Suggested fix (not applied)", f"  {diagnosis.suggested_fix}"]
+    if diagnosis.checks is not None:
+        checks = [
+            *_format_outcome(diagnosis.checks),
+            *(f"Note: {notice.message}" for notice in diagnosis.checks.notices),
+        ]
+        lines += ["", "StackDoctor's own checks (no AI)"]
+        lines += [f"  {line}" if line else "" for line in checks]
     lines += ["", *_format_run(diagnosis)]
     return "\n".join(_printable(line) for line in lines)
 

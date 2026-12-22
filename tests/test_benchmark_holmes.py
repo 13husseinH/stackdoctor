@@ -115,7 +115,7 @@ def test_a_run_is_scored_from_its_text(status: Path, monkeypatch: pytest.MonkeyP
         250,
         150,
     )
-    assert fields["estimated_cost_usd"] == pytest.approx(9000 * 0.15e-6 + 400 * 0.6e-6)
+    assert fields["estimated_cost_usd"] == pytest.approx(9000 * 0.33e-6 + 400 * 0.71e-6)
     assert fields["answer"] == {"text": ANSWER, "tool_calls": ["validate_compose_project"]}
     ((args, options),) = fake.calls
     assert args[1:3] == ["ask", holmes.PROMPT]

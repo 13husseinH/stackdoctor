@@ -53,11 +53,10 @@ LOCAL_AGENTS = ("baseline", "stackdoctor")
 SENTINEL = re.compile(r"SD_FAKE_SENTINEL_\w+")
 # The prompts M6 ran with (docs/benchmark.md), kept for the record.
 M6_PROMPT_HASH = "9d17edadc490dfbb"
-# The current prompts: changed after M6 so that no-problem answers are
-# accepted (docs/benchmark.md, "Frozen prompts"). A change to any prompt or
-# tool description changes this hash; update it only with a benchmark run on
-# the new prompts.
-PROMPT_HASH = "d613ec3cf413cd39"
+# The current prompts, not benchmarked yet (docs/benchmark.md, "Frozen
+# prompts"). A change to any prompt or tool description changes this hash;
+# record it there, and never mix results from different prompts.
+PROMPT_HASH = "7be0a8fd6323a3b8"
 
 
 @dataclass
@@ -224,7 +223,8 @@ def test_a_run_whose_tool_calls_all_fail_is_a_tool_failure(
     provider = ScriptedProvider(
         [
             tools(call("no_such_tool"), call(VALIDATE_TOOL), call(DISCOVER_TOOL)),
-            submit({"status": "no_problem_found", "findings": []}),
+            submit(),
+            submit(),
         ]
     )
     jobs = [Job(SCENARIOS[0], "stackdoctor", MODEL, 1)]

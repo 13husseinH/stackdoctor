@@ -140,7 +140,9 @@ def test_live_tool_is_not_offered_without_live() -> None:
 
 
 def test_live_tool_is_hidden_even_if_the_server_offers_it() -> None:
-    provider = ScriptedProvider([submit({"status": "no_problem_found", "findings": []})])
+    provider = ScriptedProvider(
+        [tools(call(VALIDATE_TOOL)), submit({"status": "no_problem_found", "findings": []})]
+    )
 
     run(provider, live=False, live_tools=True)
 
@@ -148,7 +150,9 @@ def test_live_tool_is_hidden_even_if_the_server_offers_it() -> None:
 
 
 def test_live_tool_is_offered_with_live() -> None:
-    provider = ScriptedProvider([submit({"status": "no_problem_found", "findings": []})])
+    provider = ScriptedProvider(
+        [tools(call(VALIDATE_TOOL)), submit({"status": "no_problem_found", "findings": []})]
+    )
 
     run(provider, live=True)
 
@@ -156,7 +160,9 @@ def test_live_tool_is_offered_with_live() -> None:
 
 
 def test_tool_specs_hide_the_argument_list() -> None:
-    provider = ScriptedProvider([submit({"status": "no_problem_found", "findings": []})])
+    provider = ScriptedProvider(
+        [tools(call(VALIDATE_TOOL)), submit({"status": "no_problem_found", "findings": []})]
+    )
 
     run(provider)
 
@@ -302,7 +308,13 @@ def test_rate_limits_and_server_errors_are_retried_with_backoff() -> None:
 def test_backoff_is_capped() -> None:
     sleeps = Sleeps()
     errors = [ProviderError("busy", retryable=True, status=500, retry_after=5.0) for _ in range(3)]
-    provider = ScriptedProvider([*errors, submit({"status": "no_problem_found", "findings": []})])
+    provider = ScriptedProvider(
+        [
+            *errors,
+            tools(call(VALIDATE_TOOL)),
+            submit({"status": "no_problem_found", "findings": []}),
+        ]
+    )
 
     run(provider, sleep=sleeps, limits=Limits(backoff_seconds=4.0, max_backoff_seconds=5.0))
 
@@ -465,14 +477,18 @@ def test_malformed_submission_call_twice_stops() -> None:
 def test_malformed_tool_call_is_reported_not_run() -> None:
     broken = ToolCall(VALIDATE_TOOL, {}, id="c1", error="arguments are not a JSON object")
     provider = ScriptedProvider(
-        [tools(broken), submit({"status": "no_problem_found", "findings": []})]
+        [
+            tools(broken),
+            tools(call(VALIDATE_TOOL)),
+            submit({"status": "no_problem_found", "findings": []}),
+        ]
     )
 
     diagnosis = run(provider)
 
     assert diagnosis.status == "no_problem_found"
     # A call that was not run is not counted as a tool call.
-    assert diagnosis.run.tool_calls == 0
+    assert diagnosis.run.tool_calls == 1
     (result,) = results(provider.requests[1])
     assert result.content == {"error": "Not run: arguments are not a JSON object"}
 
@@ -746,7 +762,12 @@ def test_compose_files_reach_every_tool_call() -> None:
 def test_runs_against_the_real_server_over_stdio(tmp_path: Path) -> None:
     # No tool call, so no Docker is needed: this checks the subprocess,
     # the stdio transport and the server's tool list.
-    provider = ScriptedProvider([submit({"status": "no_problem_found", "findings": []})])
+    provider = ScriptedProvider(
+        [
+            submit({"status": "no_problem_found", "findings": []}),
+            submit({"status": "no_problem_found", "findings": []}),
+        ]
+    )
 
     diagnosis = asyncio.run(
         run_agent(
@@ -758,7 +779,9 @@ def test_runs_against_the_real_server_over_stdio(tmp_path: Path) -> None:
         )
     )
 
-    assert diagnosis.status == "no_problem_found"
+    # The run reached the model, so the server started; without a tool call
+    # "no problem" is not accepted.
+    assert diagnosis.run.stop_reason == "invalid_output"
     assert offered(provider) == [DISCOVER_TOOL, VALIDATE_TOOL, SUBMIT_TOOL]
 
 
@@ -775,7 +798,12 @@ def test_python_files_of_the_project_are_never_run(
 
     diagnosis = asyncio.run(
         run_agent(
-            ScriptedProvider([submit({"status": "no_problem_found", "findings": []})]),
+            ScriptedProvider(
+                [
+                    submit({"status": "no_problem_found", "findings": []}),
+                    submit({"status": "no_problem_found", "findings": []}),
+                ]
+            ),
             server_parameters(tmp_path, live=False),
             project_dir=str(tmp_path),
             limits=Limits(timeout_seconds=60),
@@ -784,7 +812,9 @@ def test_python_files_of_the_project_are_never_run(
     )
 
     assert not marker.exists()
-    assert diagnosis.status == "no_problem_found"
+    # The run reached the model, so the server started; without a tool call
+    # "no problem" is not accepted.
+    assert diagnosis.run.stop_reason == "invalid_output"
 
 
 def test_server_that_cannot_start(tmp_path: Path) -> None:

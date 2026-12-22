@@ -76,7 +76,20 @@ judge. It now says that it couldn't check it, why, and what to do.
   is probably meant, or the services there are, and suggests `extra_hosts`, for a
   device outside the project.
 
+- `diagnose` always shows what StackDoctor's own rules found, and what they
+  couldn't check, next to the AI's answer (`checks` in the JSON), also when the
+  run stops early.
+- `diagnose` says what it sends to whom and the run's limits before it starts, and
+  prints each step, on stderr.
+- Prices for `claude-sonnet-5-6` and `claude-opus-5-6`.
+
 ### Changed
+
+- The default Gemini model of `diagnose` is `gemini-3.5-flash-lite`, the one the
+  benchmark measured. `gemini-3.8-flash` was often unavailable on the free tier;
+  choose it with `--model`.
+- `diagnose` calls its result "the AI's most likely cause; check the citations"
+  instead of "supported by the cited evidence".
 
 What `validate` reports now, compared with 1.0.1:
 
@@ -101,6 +114,15 @@ What `validate` reports now, compared with 1.0.1:
 
 ### Fixed
 
+- `diagnose` no longer reports "no problem" if nothing was checked, or without
+  saying that StackDoctor's own rules found one.
+- `diagnose` no longer accepts a finding about a service that does not exist.
+- The price of `openai/gpt-oss-120b` on Groq was out of date, so a run could cost
+  up to 2.2 times its cost cap.
+- On Groq, `diagnose` leaves out a result that is too large instead of stopping,
+  if the model has another one. If it must stop, it names the options.
+- Ollama models are found without their `:latest` tag.
+- If a run of `diagnose` takes too long, the provider's last error is shown.
 - A database user with a name like `authentik` or `supabase_auth_admin` is no
   longer reported as an unknown host, and a host named like `auth` keeps its
   port, so SD103 can check it.
