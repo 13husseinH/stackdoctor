@@ -2,7 +2,8 @@
 
 Findings become workflow annotations (``::error`` and ``::warning`` lines on
 stdout), and a Markdown table goes to the job summary (the file named by
-``GITHUB_STEP_SUMMARY``).
+``GITHUB_STEP_SUMMARY``). Connections that couldn't be checked get their own
+table, and one ``::notice`` with their number.
 
 Everything shown comes from the report, which is already redacted, but its
 text is untrusted: a configuration value can contain anything. So:
@@ -28,7 +29,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from stackdoctor.evidence import format_ref
-from stackdoctor.models import Finding, Severity, ValidationReport
+from stackdoctor.models import Finding, Severity, UncheckedConnection, ValidationReport
+from stackdoctor.validation import count_connections, format_connection, result_line
 
 # Compose's own lookup order for the default file in a project directory.
 DEFAULT_COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
@@ -83,15 +85,22 @@ def workspace() -> Path | None:
 
 
 def annotations(report: ValidationReport, file: str | None) -> list[str]:
-    """One workflow command per finding."""
+    """One workflow command per finding, and one notice if anything is unchecked."""
+    location = [] if file is None else [f"file={escape_property(file)}"]
     lines = []
     for finding in report.findings:
         command = "error" if finding.severity is Severity.ERROR else "warning"
-        properties = [f"title={escape_property(_title(finding))}"]
-        if file is not None:
-            properties.insert(0, f"file={escape_property(file)}")
+        properties = [*location, f"title={escape_property(_title(finding))}"]
         message = _message(finding)[:MAX_MESSAGE]
         lines.append(f"::{command} {','.join(properties)}::{escape_data(message)}")
+    if report.unchecked:
+        # One for all: there is no way to dismiss an item, so one each would
+        # repeat on every run.
+        message = (
+            f"{count_connections(report)} couldn't be checked. See the job summary for the reasons."
+        )
+        properties = [*location, "title=StackDoctor"]
+        lines.append(f"::notice {','.join(properties)}::{escape_data(message)}")
     return lines
 
 
@@ -120,36 +129,51 @@ def without_commands(text: str, token: str) -> list[str]:
 
 def summary(report: ValidationReport) -> str:
     """The job summary, in Markdown."""
-    title = f"## StackDoctor: `{_cell(report.project)}`"
-    if not report.findings:
-        return f"{title}\n\nNo problems found.\n"
+    lines = [f"## StackDoctor: `{_cell(report.project)}`", ""]
+    result = result_line(report)
+    lines += [result, ""] if result else _findings_table(report)
+    if report.unchecked:
+        lines += _unchecked_table(report)
+    if report.findings or report.unchecked:
+        lines += ["The evidence is the redacted configuration; secret values never appear.", ""]
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def _findings_table(report: ValidationReport) -> list[str]:
     counts = (
         f"{report.error_count} error{'' if report.error_count == 1 else 's'}, "
         f"{report.warning_count} warning{'' if report.warning_count == 1 else 's'}"
     )
     lines = [
-        title,
-        "",
         f"Findings: {counts}.",
         "",
         "| Severity | Rule | Service | Finding | Evidence |",
         "|---|---|---|---|---|",
     ]
     for finding in report.findings:
-        evidence = "<br>".join(
-            _cell(f"{format_ref(ref)} = {ref.excerpt}") for ref in finding.evidence
-        )
         lines.append(
             f"| {finding.severity.value} | {_cell(finding.rule_id)} | "
             f"{_cell(finding.service or '')} | "
-            f"**{_cell(finding.title)}**<br>{_cell(finding.message)} | {evidence} |"
+            f"**{_cell(finding.title)}**<br>{_cell(finding.message)} | "
+            f"{_evidence_cell(finding)} |"
         )
-    lines += [
-        "",
-        "Findings cite the redacted configuration; secret values never appear.",
-        "",
-    ]
-    return "\n".join(lines)
+    return [*lines, ""]
+
+
+def _unchecked_table(report: ValidationReport) -> list[str]:
+    lines = [] if result_line(report) else [f"{count_connections(report)} couldn't be checked.", ""]
+    lines += ["| Service | Connection | Why | Evidence |", "|---|---|---|---|"]
+    for item in report.unchecked:
+        why = _cell(item.message) + (f"<br>Hint: {_cell(item.hint)}" if item.hint else "")
+        lines.append(
+            f"| {_cell(item.service)} | {_cell(format_connection(item))} | {why} | "
+            f"{_evidence_cell(item)} |"
+        )
+    return [*lines, ""]
+
+
+def _evidence_cell(entry: Finding | UncheckedConnection) -> str:
+    return "<br>".join(_cell(f"{format_ref(ref)} = {ref.excerpt}") for ref in entry.evidence)
 
 
 def _cell(text: str) -> str:

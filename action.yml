@@ -47,6 +47,11 @@ outputs:
   warnings:
     description: Number of warning findings.
     value: ${{ steps.validate.outputs.warnings }}
+  unchecked:
+    description: >-
+      Number of connections that couldn't be checked. They never fail the step;
+      the job summary gives the reasons.
+    value: ${{ steps.validate.outputs.unchecked }}
   report:
     description: Path of the JSON report (empty if there is none), for upload-artifact.
     value: ${{ steps.validate.outputs.report }}
@@ -112,7 +117,7 @@ runs:
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
         if [ -f "$report" ]; then
           uv run --project "$GITHUB_ACTION_PATH" --locked --no-dev --quiet \
-            python -c 'import json, sys; r = json.load(open(sys.argv[1], encoding="utf-8")); print("errors=%d" % r["error_count"]); print("warnings=%d" % r["warning_count"])' \
+            python -c 'import json, sys; r = json.load(open(sys.argv[1], encoding="utf-8")); print("errors=%d" % r["error_count"]); print("warnings=%d" % r["warning_count"]); print("unchecked=%d" % r["unchecked_count"])' \
             "$report" >> "$GITHUB_OUTPUT"
           echo "report=$report" >> "$GITHUB_OUTPUT"
         else

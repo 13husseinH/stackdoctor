@@ -207,3 +207,86 @@ def test_github_and_json_together_are_refused(basic_compose_dir: Path) -> None:
 
     assert result.exit_code == 2
     assert "--json-file" in result.stderr
+
+
+# --- Connections that couldn't be checked ----------------------------------------------
+
+
+def write_summary_for(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, environment: dict[str, str]
+) -> tuple[Result, str]:
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
+    (tmp_path / "compose.yaml").write_text("services: {}\n", encoding="utf-8")
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    services = {"api": {"environment": environment}, "postgres": {}}
+    use_output(monkeypatch, RunResult(0, json.dumps({"name": "demo", "services": services}), ""))
+    result = invoke(tmp_path, "--github", "--fail-on", "warning")
+    return result, summary.read_text(encoding="utf-8")
+
+
+def test_unchecked_connections_get_one_notice_and_a_table(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    result, text = write_summary_for(
+        monkeypatch, tmp_path, {"DB_HOST": "postgress", "PUBLIC_URL": "http://localhost:8000"}
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout.splitlines()[0] == (
+        "::notice file=compose.yaml,title=StackDoctor::"
+        "2 connections couldn't be checked. See the job summary for the reasons."
+    )
+    assert result.stdout.count("::notice") == 1
+    assert (
+        "No problems found in what could be checked. 2 connections couldn't be checked.\n" in text
+    )
+    assert "| Service | Connection | Why | Evidence |" in text
+    assert (
+        "| api | DB\\_HOST -&gt; postgress | DB\\_HOST may not be a connection: it has no matching "
+        "user or password setting.<br>Hint: Did you mean &quot;postgres&quot;? | "
+        "services.api.environment.DB\\_HOST = postgress |" in text
+    )
+
+
+def test_findings_come_before_unchecked_connections(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    result, text = write_summary_for(
+        monkeypatch, tmp_path, {"A_URL": "redis://zzzz", "DB_HOST": "postgress"}
+    )
+
+    assert result.exit_code == 1
+    commands = [line.split(" ")[0] for line in result.stdout.splitlines()[:2]]
+    assert commands == ["::error", "::notice"]
+    assert "Findings: 1 error, 0 warnings.\n" in text
+    assert "1 connection couldn't be checked.\n" in text
+    assert text.index("| Severity |") < text.index("| Service | Connection |")
+
+
+def test_no_notice_when_everything_was_checked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    result, text = write_summary_for(monkeypatch, tmp_path, {})
+
+    assert "::notice" not in result.stdout
+    assert "Connection |" not in text
+
+
+def test_a_hostile_unchecked_value_stays_plain_text(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    secret = "SD_FAKE_SENTINEL_UNCHECKED_0802"
+    url = f"http://u:{secret}@localhost:3000/|[link](https://evil.example)<script>\n::add-mask::x"
+
+    result, text = write_summary_for(monkeypatch, tmp_path, {"PUBLIC_URL": url})
+
+    lines = result.stdout.splitlines()
+    stop = next(i for i, line in enumerate(lines) if line.startswith("::stop-commands::"))
+    assert stop == 1  # only the notice comes before the stopped block
+    assert lines[0].startswith("::notice ")
+    assert "<script>" not in text
+    assert not re.search(r"(?<!\\)[\[\]]", text)
+    (row,) = [line for line in text.splitlines() if line.startswith("| api")]
+    assert row.count(" | ") == 3
+    assert secret not in result.output + text
