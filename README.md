@@ -1,9 +1,9 @@
-<h1 align="center">
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/banner-dark.svg">
     <img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/banner-light.svg" alt="StackDoctor. Healthy containers. Broken connections?" width="640">
   </picture>
-</h1>
+</p>
 
 <p align="center"><strong>Finds broken connections between the services of a Docker Compose project. No AI needed.</strong></p>
 
@@ -38,18 +38,18 @@ uvx --from stackdoctor-cli stackdoctor validate
 
 ## What it finds
 
-<table>
+<table align="center">
   <tr>
-    <td width="50%"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-localhost.svg" alt="" width="40" height="40"><br><strong><code>localhost</code> in a container</strong><br>It means the container itself.</td>
-    <td width="50%"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-host.svg" alt="" width="40" height="40"><br><strong>Wrong hostname</strong><br><code>postgress</code> instead of <code>postgres</code></td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-localhost.svg" alt="" width="40" height="40"><br><strong><code>localhost</code> in a container</strong><br>It means the container itself.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-host.svg" alt="" width="40" height="40"><br><strong>Wrong hostname</strong><br><code>postgress</code> instead of <code>postgres</code></td>
   </tr>
   <tr>
-    <td width="50%"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-port.svg" alt="" width="40" height="40"><br><strong>Host port used inside</strong><br><code>db:5433</code> instead of <code>db:5432</code></td>
-    <td width="50%"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-network.svg" alt="" width="40" height="40"><br><strong>No shared network</strong><br>The services cannot see each other.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-port.svg" alt="" width="40" height="40"><br><strong>Host port used inside</strong><br><code>db:5433</code> instead of <code>db:5432</code></td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-network.svg" alt="" width="40" height="40"><br><strong>No shared network</strong><br>The services cannot see each other.</td>
   </tr>
   <tr>
-    <td width="50%"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-login.svg" alt="" width="40" height="40"><br><strong>PostgreSQL login mismatch</strong><br>Different user, password or database.</td>
-    <td width="50%"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-health.svg" alt="" width="40" height="40"><br><strong>Missing health check</strong><br>A service waits for one that does not exist.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-login.svg" alt="" width="40" height="40"><br><strong>PostgreSQL login mismatch</strong><br>Different user, password or database.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-health.svg" alt="" width="40" height="40"><br><strong>Missing health check</strong><br>A service waits for one that does not exist.</td>
   </tr>
 </table>
 
@@ -64,51 +64,37 @@ uvx --from stackdoctor-cli stackdoctor validate
   </picture>
 </p>
 
-<table>
+<table align="center">
   <tr>
-    <td width="50%"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-rules.svg" alt="" width="40" height="40"><br><strong>No AI needed</strong><br>Plain rules, no API key.</td>
-    <td width="50%"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-read.svg" alt="" width="40" height="40"><br><strong>Read-only</strong><br>Never changes your project.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-rules.svg" alt="" width="40" height="40"><br><strong>No AI needed</strong><br>Plain rules, no API key.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-read.svg" alt="" width="40" height="40"><br><strong>Read-only</strong><br>Never changes your project.</td>
   </tr>
   <tr>
-    <td width="50%"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-evidence.svg" alt="" width="40" height="40"><br><strong>Shows evidence</strong><br>Every finding points at the exact setting.</td>
-    <td width="50%"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-lock.svg" alt="" width="40" height="40"><br><strong>Hides secrets it recognizes</strong><br>Not every secret: <a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/known-issues.md#secrets-that-redaction-cannot-recognize">known limits</a>.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-evidence.svg" alt="" width="40" height="40"><br><strong>Shows evidence</strong><br>Every finding points at the exact setting.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-lock.svg" alt="" width="40" height="40"><br><strong>Hides secrets it recognizes</strong><br>Not every secret: <a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/known-issues.md#secrets-that-redaction-cannot-recognize">known limits</a>.</td>
   </tr>
 </table>
 
 ## Do more
 
-<table>
+<table align="center">
   <tr>
-    <td><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-live.svg" alt="" width="40" height="40"></td>
-    <td><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/live-checks.md"><code>validate --live</code></a></td>
-    <td>Also checks the running containers</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-live.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/live-checks.md"><code>validate --live</code></a></strong><br>Also checks the running containers.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-scan.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#scanning-a-project"><code>scan</code></a></strong><br>Maps services, networks and dependencies.</td>
   </tr>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-scan.svg" alt="" width="40" height="40"></td>
-    <td><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#scanning-a-project"><code>scan</code></a></td>
-    <td>Maps services, networks and dependencies</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-action.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/github-action.md">GitHub Action</a></strong><br>Checks your pull requests.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-mcp.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#mcp-server"><code>mcp</code></a></strong><br>Gives AI assistants the same read-only checks.</td>
   </tr>
   <tr>
-    <td><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-action.svg" alt="" width="40" height="40"></td>
-    <td><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/github-action.md">GitHub Action</a></td>
-    <td>Checks every pull request</td>
-  </tr>
-  <tr>
-    <td><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-mcp.svg" alt="" width="40" height="40"></td>
-    <td><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#mcp-server"><code>mcp</code></a></td>
-    <td>Gives AI assistants the same read-only checks</td>
-  </tr>
-  <tr>
-    <td><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-ai.svg" alt="" width="40" height="40"></td>
-    <td><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#diagnosing-with-ai"><code>diagnose</code></a></td>
-    <td>Optional: an AI explains the cause, with checked citations</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-ai.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#diagnosing-with-ai"><code>diagnose</code></a></strong><br>Optional: an AI explains the cause and cites the evidence.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-docs.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/README.md">Documentation</a></strong><br>Every command, rule and limit.</td>
   </tr>
 </table>
 
 ---
 
 <p align="center">
-  <a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/README.md">Documentation</a> ·
   <a href="https://github.com/13husseinH/stackdoctor/blob/main/CHANGELOG.md">Changelog</a> ·
   <a href="https://github.com/13husseinH/stackdoctor/blob/main/CONTRIBUTING.md">Contributing</a> ·
   <a href="https://github.com/13husseinH/stackdoctor/blob/main/SECURITY.md">Security</a> ·

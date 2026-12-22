@@ -120,6 +120,7 @@ def story(theme: Theme) -> str:
 
 
 # Drawn on a 24 x 24 grid.
+DOCUMENT = "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"
 ICONS = {
     # What it finds
     "host": "M4 6h11l5 6-5 6H4zM8.4 10.2a2 2 0 1 1 2.8 1.8c-.6.3-.8.6-.8 1.2M10.4 15.6v.1",
@@ -127,18 +128,19 @@ ICONS = {
     "network": "M7 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0M17 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0M12 3v3M12 18v3",
     "port": "M8 3v5M16 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
     "login": "M8 15m-4.5 0a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0M11.3 11.7L20 3M16 7l3 3",
-    "health": "M12 20C5 15 3 12 3 8.7A4.7 4.7 0 0 1 12 6.900a4.700 4.700 0 0 1 9 1.800C21 12 19 15 12 20zM6.500 12h3l1.500-2.500 2 5 1.500-2.500h3",
+    "health": "M12 20C5 15 3 12 3 8.7A4.7 4.7 0 0 1 12 6.9a4.7 4.7 0 0 1 9 1.8C21 12 19 15 12 20zM6.5 12h3l1.5-2.5 2 5 1.5-2.5h3",
     # Why trust it
-    "rules": "M4 6l1.500 1.500L8 5M4 12l1.500 1.500L8 11M4 18l1.500 1.500L8 17M12 6h8M12 12h8M12 18h8",
-    "read": "M2.500 12C5 7.500 8 5.500 12 5.500s7 2 9.500 6.500c-2.500 4.500-5.500 6.500-9.500 6.500S5 16.500 2.500 12zM12 12m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
-    "evidence": "M13 3H6v18h6M13 3l5 5v2M13 3v5h5M16 16m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0M18.200 18.200L21 21",
-    "lock": "M5 11h14v10H5zM8 11V7.500a4 4 0 0 1 8 0V11M12 15v2",
+    "rules": "M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6h8M12 12h8M12 18h8",
+    "read": "M2.5 12C5 7.5 8 5.5 12 5.5s7 2 9.5 6.5c-2.5 4.5-5.5 6.5-9.5 6.5S5 16.5 2.5 12zM12 12m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
+    "evidence": "M13 3H6v18h6M13 3l5 5v2M13 3v5h5M16 16m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0M18.2 18.2L21 21",
+    "lock": "M5 11h14v10H5zM8 11V7.5a4 4 0 0 1 8 0V11M12 15v2",
     # More ways to use it
-    "live": "M2.500 12H7l3-7 4 14 3-7h4.500",
-    "scan": "M10.500 10.500m-6.500 0a6.500 6.500 0 1 0 13 0a6.500 6.500 0 1 0-13 0M15.300 15.300L21 21",
-    "ai": "M11 4l1.900 5.100L18 11l-5.100 1.900L11 18l-1.900-5.100L4 11l5.100-1.900zM18.500 15.500v5M16 18h5",
-    "action": "M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0-18 0M8 12.300l2.700 2.700L16 9.500",
-    "mcp": "M9 7H6.500a5 5 0 0 0 0 10H9M15 7h2.500a5 5 0 0 1 0 10H15M8.500 12h7",
+    "live": "M2.5 12H7l3-7 4 14 3-7h4.5",
+    "scan": "M10.5 10.5m-6.5 0a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0M15.3 15.3L21 21",
+    "ai": "M11 4l1.9 5.1L18 11l-5.1 1.9L11 18l-1.9-5.1L4 11l5.1-1.9zM18.5 15.5v5M16 18h5",
+    "action": "M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0-18 0M8 12.3l2.7 2.7L16 9.5",
+    "docs": DOCUMENT,
+    "mcp": "M9 7H6.5a5 5 0 0 0 0 10H9M15 7h2.5a5 5 0 0 1 0 10H15M8.5 12h7",
 }  # fmt: skip
 
 
@@ -154,7 +156,7 @@ def icon(name: str) -> str:
 
 def steps(theme: Theme) -> str:
     nodes = (
-        ("compose.yaml", "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"),
+        ("compose.yaml", DOCUMENT),
         ("hide secrets", ICONS["lock"]),
         ("check rules", ICONS["rules"]),
         ("show evidence", ICONS["evidence"]),
@@ -172,7 +174,7 @@ def steps(theme: Theme) -> str:
             f'  <circle cx="{x}" cy="66" r="48" fill="{theme.panel}" stroke="{theme.ink}" '
             'stroke-width="4"/>\n'
             f'  <path transform="translate({x - 26} 40) scale(2.17)" d="{path}" fill="none" '
-            f'stroke="{theme.good}" stroke-width="1.700" stroke-linecap="round" '
+            f'stroke="{theme.good}" stroke-width="1.7" stroke-linecap="round" '
             'stroke-linejoin="round"/>\n'
             f'  <text x="{x}" y="152" font-size="27" text-anchor="middle" '
             f'fill="{theme.ink}">{label}</text>'
@@ -208,7 +210,7 @@ def terminal(output: list[str]) -> str:
     width, bottom = 840, 84 + (len(output) + 2) * height
     typing = 1.4
     rows = [
-        f'  <rect x="1.500" y="1.500" width="{width - 3}" height="{bottom - 3}" rx="16" '
+        f'  <rect x="1.5" y="1.5" width="{width - 3}" height="{bottom - 3}" rx="16" '
         'fill="#111827" stroke="#3b475a" stroke-width="3"/>',
         *(
             f'  <circle cx="{34 + i * 26}" cy="32" r="8" fill="{color}"/>'
