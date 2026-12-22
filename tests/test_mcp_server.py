@@ -578,12 +578,17 @@ def test_validate_tool_shows_what_could_not_be_checked(
     assert SENTINEL not in all_output(result)
 
 
-def test_compose_errors_do_not_name_the_root(root: Path) -> None:
+@pytest.mark.parametrize("password", ["unrelated", "root"])
+def test_compose_errors_do_not_name_the_root(
+    password: str, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GitHub's Windows runners set PGPASSWORD=root, which hides that part of the path.
+    monkeypatch.setenv("PGPASSWORD", password)
     path = root.resolve() / "project" / "missing.env"
     server = create_server([root], runner=FakeRunner(RunResult(1, "", f"{path} not found")))
 
     text = error_text(call_tool(server, {"project_dir": "project"}))
 
-    assert str(root.resolve()) not in text
+    assert str(root.resolve().parent) not in text
     assert "<root>" in text
     assert "missing.env not found" in text

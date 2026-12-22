@@ -40,6 +40,7 @@ from stackdoctor.discovery import (
 )
 from stackdoctor.live import DEFAULT_BUDGET_SECONDS, LiveUnavailableError, collect
 from stackdoctor.models import ComposeProject, ValidationReport
+from stackdoctor.redaction import redact_text, sensitive_environment_values
 from stackdoctor.validation import validate_project
 
 OUTSIDE_ROOTS = "Project directory is outside the allowed roots."
@@ -155,8 +156,11 @@ def create_server(
             return discover(directory, files, runner=runner, timeout=timeout)
         except DiscoveryError as error:
             message = str(error)
-            for root in sorted(resolved_roots, key=lambda root: len(str(root)), reverse=True):
-                message = message.replace(str(root), "<root>")
+            known_secrets = sensitive_environment_values()
+            for root in sorted(map(str, resolved_roots), key=len, reverse=True):
+                # Redaction may have hidden a part of the path.
+                for shown in (root, redact_text(root, known_secrets)):
+                    message = message.replace(shown, "<root>")
             raise ToolError(message) from None
 
     @server.tool(annotations=read_only)
