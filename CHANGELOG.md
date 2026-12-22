@@ -7,6 +7,8 @@ this repository.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-22
+
 `validate` no longer fails working projects because of a connection it cannot
 judge. It now says that it couldn't check it, why, and what to do.
 
@@ -67,8 +69,7 @@ judge. It now says that it couldn't check it, why, and what to do.
   The GitHub Action shows what the live checks did in the job summary, and a
   warning if nothing was running.
 - The JSON report has new fields: `unchecked`, `unchecked_count`, `checked` and
-  `notices`.
-  Existing fields and exit codes keep their meaning, and `schema_version` stays
+  `notices`. Existing fields and exit codes keep their meaning, and `schema_version` stays
   1. `scan --json` has new fields too: `extra_hosts` and `external_links` for
   each service (names only), `inactive_services` and `profile_lookup`.
 - The GitHub Action has an `unchecked` output, one notice with the number, and
@@ -79,7 +80,6 @@ judge. It now says that it couldn't check it, why, and what to do.
 - An unknown-host error (SD101) with no similar name now names the service that
   is probably meant, or the services there are, and suggests `extra_hosts`, for a
   device outside the project.
-
 - `diagnose` always shows what StackDoctor's own rules found, and what they
   couldn't check, next to the AI's answer (`checks` in the JSON), also when the
   run stops early.
@@ -301,6 +301,7 @@ See [docs/known-issues.md](docs/known-issues.md): false alarms on healthy
 projects, and gpt-oss on Groq often failing to submit a no-problem answer,
 are left for after v1.0.
 
-[Unreleased]: https://github.com/13husseinH/stackdoctor/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/13husseinH/stackdoctor/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v1.1.0
 [1.0.1]: https://github.com/13husseinH/stackdoctor/releases/tag/v1.0.1
 [1.0.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v1.0.0
