@@ -14,6 +14,9 @@ DOCUMENTED = [
     ("groq", "qwen/qwen3.8-27b"),
     ("anthropic", "claude-sonnet-5-5"),
     ("anthropic", "claude-opus-5-5"),
+    ("anthropic", "claude-sonnet-5-6"),
+    ("anthropic", "claude-opus-5-6"),
+    ("gemini", "gemini-3.8-flash"),
 ]
 
 
@@ -59,3 +62,7 @@ def test_unknown_models_have_no_price() -> None:
 def test_thinking_tokens_are_billed_as_output() -> None:
     usage = Usage(input_tokens=1_000_000, output_tokens=500_000, thinking_tokens=500_000)
     assert Price(1.0, 2.0).cost(usage) == 3.0
+
+
+def test_the_groq_price_matches_its_page() -> None:
+    assert price_for("groq", "openai/gpt-oss-120b") == Price(0.33, 0.71)

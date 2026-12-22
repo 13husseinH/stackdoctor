@@ -18,8 +18,8 @@ Choices worth knowing:
 - **Thinking.** Adaptive thinking, with ``--thinking-level`` as the effort.
   ``output_tokens`` includes the thinking tokens; the response's breakdown
   splits them out.
-- **No forced tool calls.** Current Claude models reject a forced
-  ``tool_choice`` (or do not combine it with thinking), so the loop's
+- **No forced tool calls.** Claude Opus and Sonnet 5.5 and later reject a
+  forced ``tool_choice``, so for every Claude model the loop's
   instruction to call ``submit_diagnosis`` is the only steer, and the loop
   checks what the model did.
 - **Refusals.** A ``refusal`` stop ends the run with that reason. It is not

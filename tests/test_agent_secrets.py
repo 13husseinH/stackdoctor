@@ -89,7 +89,11 @@ def test_environment_secrets_in_tool_errors_are_removed(
     monkeypatch.setenv(key_variable, FAKE_API_KEY)
     failure = RunResult(1, "", f"error: unexpected value {FAKE_API_KEY}")
     provider = ScriptedProvider(
-        [tools(call(VALIDATE_TOOL)), submit({"status": "no_problem_found", "findings": []})]
+        [
+            tools(call(VALIDATE_TOOL)),
+            submit({"status": "no_problem_found", "findings": []}),
+            submit({"status": "no_problem_found", "findings": []}),
+        ]
     )
 
     run(provider, result=failure, known_secrets=None)

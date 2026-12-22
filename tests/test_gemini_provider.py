@@ -309,7 +309,7 @@ def test_settings_and_defaults() -> None:
     provider = GeminiProvider(client=FakeClient())
 
     assert provider.name == "gemini"
-    assert provider.model == "gemini-3.8-flash"
+    assert provider.model == "gemini-3.5-flash-lite"
     assert provider.settings == {"thinking_level": "low"}
 
 

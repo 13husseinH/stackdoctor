@@ -185,7 +185,7 @@ The model decides which tools to call, then submits a root cause, findings and
 a suggested fix, each citing the evidence the tools returned.
 
 ```bash
-stackdoctor diagnose path/to/project      # gemini-3.8-flash, low thinking level
+stackdoctor diagnose path/to/project      # gemini-3.5-flash-lite, low thinking level
 stackdoctor diagnose --live               # also inspect the running containers
 stackdoctor diagnose --json               # the diagnosis as JSON
 stackdoctor diagnose -f compose.prod.yaml # Compose files, as for scan and validate
@@ -198,9 +198,15 @@ stackdoctor diagnose --provider groq \
 StackDoctor checks every citation against the evidence it actually collected
 in that run, and records the cited value. Claims whose citations do not
 resolve are reported separately as unsupported. A resolvable citation shows
-that the cited data exists; it does not prove the diagnosis, so claims are
-"supported by" evidence, never "proven". The suggested fix is only text:
-nothing is changed.
+that the cited data exists; it does not prove the diagnosis, so check it. The
+suggested fix is only text: nothing is changed.
+
+What StackDoctor's own rules found, and what they couldn't check, is always
+shown next to the AI's answer (`checks` in the JSON), also when the run stops
+early. If the AI finds no problem but the rules do, the result says so.
+
+Before it starts, `diagnose` says what is sent to whom and the run's limits, and
+then prints each step. Both go to stderr, so `--json` output stays clean.
 
 Installing a provider's extra, its key and the `.env` file are covered in
 [providers.md](providers.md), with each provider's details. In short:

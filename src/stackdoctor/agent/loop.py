@@ -38,6 +38,7 @@ import inspect
 import json
 import os
 import random
+import re
 import sys
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -71,6 +72,7 @@ from stackdoctor.agent.diagnosis import (
 from stackdoctor.agent.prompts import (
     INITIAL_MESSAGE,
     LIMIT_REACHED,
+    NOTHING_CHECKED,
     SYSTEM_PROMPT,
     TEXT_ONLY,
     handover_message,
@@ -89,7 +91,13 @@ from stackdoctor.agent.providers.base import (
     Usage,
 )
 from stackdoctor.evidence import config_item
-from stackdoctor.models import ComposeProject, EvidenceItem, EvidenceRef, ValidationReport
+from stackdoctor.models import (
+    CONFIG_EVIDENCE_ID,
+    ComposeProject,
+    EvidenceItem,
+    EvidenceRef,
+    ValidationReport,
+)
 from stackdoctor.redaction import (
     distinctive_secrets,
     redact_json,
@@ -101,6 +109,13 @@ DISCOVER_TOOL = "discover_compose_project"
 VALIDATE_TOOL = "validate_compose_project"
 RUNTIME_TOOL = "inspect_compose_runtime"
 STATIC_TOOLS = (DISCOVER_TOOL, VALIDATE_TOOL)
+# Results that do not fit a small request limit are left out in this order. The
+# reports also hold the configuration that discovery returns.
+LEAVE_OUT_ORDER = (DISCOVER_TOOL, VALIDATE_TOOL, RUNTIME_TOOL)
+SIZE_OPTIONS = (
+    "If your account allows larger requests, raise --max-request-tokens; "
+    "or add a model with --fallback PROVIDER:MODEL"
+)
 
 # One repair turn for a malformed or badly cited submission, or a text answer.
 MAX_REPAIRS = 1
@@ -116,6 +131,8 @@ FALLBACK_KINDS: frozenset[ErrorKind] = frozenset({"transient", "exhausted", "too
 
 ServerTarget = MCPServer | StdioServerParameters
 Sleep = Callable[[float], Awaitable[None]]
+# Receives one short, redacted line for each step of a run.
+Progress = Callable[[str], None]
 
 
 class AgentConfigError(ValueError):
@@ -177,6 +194,20 @@ def server_parameters(
     return StdioServerParameters(command=sys.executable, args=args, env=env)
 
 
+def check_prices(chain: Sequence[LLMProvider], limits: Limits) -> None:
+    """Require a known price for every model, if there is a cost cap.
+
+    Raises:
+        AgentConfigError: if a price is unknown.
+    """
+    for model in chain:
+        if limits.max_cost_usd is not None and model.price() is None:
+            raise AgentConfigError(
+                f"The price of model {model.model!r} is not known, so the cost cap cannot be "
+                "enforced. Give its price or disable the cost cap."
+            )
+
+
 async def run_agent(
     provider: LLMProvider,
     server: ServerTarget,
@@ -188,6 +219,8 @@ async def run_agent(
     limits: Limits | None = None,
     known_secrets: Sequence[str] | None = None,
     secret_variables: Sequence[str] = (),
+    checks: ValidationReport | None = None,
+    progress: Progress = lambda line: None,
     sleep: Sleep = asyncio.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> Diagnosis:
@@ -213,6 +246,9 @@ async def run_agent(
         secret_variables: More environment variables whose values are
             secret, whatever their names (such as one named by
             ``--api-key-env``).
+        checks: What StackDoctor's own rules found before the run. It is
+            reported if the tools return no report; it is never sent.
+        progress: Called with one short line for each step.
         sleep, clock: Replaceable in tests.
 
     Raises:
@@ -221,12 +257,7 @@ async def run_agent(
     """
     limits = limits or Limits()
     chain = (provider, *fallbacks)
-    for model in chain:
-        if limits.max_cost_usd is not None and model.price() is None:
-            raise AgentConfigError(
-                f"The price of model {model.model!r} is not known, so the cost cap cannot be "
-                "enforced. Give its price or disable the cost cap."
-            )
+    check_prices(chain, limits)
     secrets = sensitive_environment_values() if known_secrets is None else list(known_secrets)
     for variable in (*providers.key_variables(), *secret_variables):
         if value := os.environ.get(variable):
@@ -240,14 +271,20 @@ async def run_agent(
         limits=limits,
         secrets=secrets,
         sleep=sleep,
+        progress=progress,
     )
+    if checks is not None:
+        run.keep_report(checks.model_dump(mode="json"))
     started = clock()
     outcome: _Answer | _Stopped
     try:
         async with asyncio.timeout(limits.timeout_seconds):
             outcome = await run.investigate()
     except TimeoutError:
-        outcome = _Stopped("timeout", f"stopped after {limits.timeout_seconds:g} seconds")
+        detail = f"stopped after {limits.timeout_seconds:g} seconds"
+        if run.attempts and run.attempt.last_error:
+            detail += f"; the last error was: {run.attempt.last_error}"
+        outcome = _Stopped("timeout", detail)
     except OSError as error:
         outcome = _server_error(error)
     except ExceptionGroup as group:
@@ -302,6 +339,8 @@ class _Attempt:
     retries: int = 0
     usage: Usage = field(default_factory=Usage)
     stopped: "_Stopped | None" = None
+    # The provider's last error, redacted, until a reply arrives.
+    last_error: str = ""
 
     def cost(self) -> float | None:
         price = self.provider.price()
@@ -318,10 +357,15 @@ class _Run:
     limits: Limits
     secrets: list[str]
     sleep: Sleep
+    progress: Progress
     tool_calls: int = 0
     repairs: int = 0
     project: str | None = None
     evidence: dict[str, EvidenceItem] = field(default_factory=dict)
+    # The last report of StackDoctor's rules, one with live checks if there is any.
+    checks: ValidationReport | None = None
+    # Whether the current model has been sent a tool's result.
+    informed: bool = False
     attempts: list[_Attempt] = field(default_factory=list)
     # Every tool result so far, as (tool name, wrapped output): handed to a
     # fallback model so it does not start from nothing.
@@ -375,6 +419,7 @@ class _Run:
                     raise
                 # The message is already redacted (see _send).
                 self.attempt.stopped = _Stopped("provider_error", str(error))
+                self._say(f"{provider.model} failed: {error}")
         raise AssertionError("unreachable")  # pragma: no cover
 
     async def _converse_with(
@@ -389,12 +434,14 @@ class _Run:
         self.context_tokens = compaction.estimate_tokens(
             [SYSTEM_PROMPT, *(vars(spec) for spec in specs)]
         )
+        self.informed = False
         message: str | list[ToolResult] = (
             self._handover(provider) if self.collected else INITIAL_MESSAGE
         )
         force: str | None = None
 
         for _ in range(self.limits.max_tool_calls + EXTRA_TURNS):
+            self._say(f"asking {provider.model}")
             turn = await self._send(session, message, force)
             submit = next((c for c in turn.tool_calls if c.name == SUBMIT_TOOL), None)
 
@@ -411,13 +458,17 @@ class _Run:
                 if stopped:
                     return stopped
                 self.repairs += 1
+                repair = repair_message(problems)
+                if not self.informed:
+                    repair = f"{repair}\n{NOTHING_CHECKED}"
                 message = [
-                    ToolResult(call, self._note(repair_message(problems)))
+                    ToolResult(call, self._note(repair))
                     if call is submit
                     else ToolResult(call, self._note("Not run: submit_diagnosis again."))
                     for call in turn.tool_calls
                 ]
-                force = SUBMIT_TOOL
+                can_collect = self.tool_calls < self.limits.max_tool_calls
+                force = None if can_collect and not self.informed else SUBMIT_TOOL
                 continue
 
             if stopped := self._over_budget():
@@ -483,9 +534,15 @@ class _Run:
                 if kind != "transient" or attempt >= self.limits.max_retries:
                     raise ProviderError(detail, kind=kind, status=error.status) from None
                 self.attempt.retries += 1
-                await self.sleep(self._backoff(attempt, error.retry_after))
+                self.attempt.last_error = detail
+                delay = self._backoff(attempt, error.retry_after)
+                self._say(
+                    f"{detail}; retry {attempt + 1} of {self.limits.max_retries} in {delay:.0f} s"
+                )
+                await self.sleep(delay)
                 attempt += 1
                 continue
+            self.attempt.last_error = ""
             used = self.attempt.usage
             self.attempt.model_calls += 1
             self.attempt.usage = Usage(
@@ -541,30 +598,42 @@ class _Run:
         return None if limit is None else limit - self.context_tokens
 
     def _fit(self, provider: LLMProvider, results: list[ToolResult]) -> list[ToolResult]:
-        """Tool results, compacted if needed to fit the provider's request limit.
+        """Tool results, compacted or left out if needed to fit the request limit.
 
         Raises:
-            ProviderError: ``too_large``, if they do not fit even compacted.
+            ProviderError: ``too_large``, if the model would be left without
+                any result.
         """
+        informative = [_has_result(result.content) for result in results]
         budget = self._budget(provider)
         if budget is None:
+            self.informed = self.informed or any(informative)
             return results
         contents: list[JsonValue] = [dict(result.content) for result in results]
-        fitted = compaction.fit(contents, budget)
-        if fitted is None:
-            raise ProviderError(
-                f"the tool results do not fit the {provider.name} request limit of "
-                f"{provider.max_request_tokens} tokens, even shortened",
-                kind="too_large",
-            )
+        order = _leave_out_order([result.call.name for result in results], informative)
+        fitted = compaction.fit_most(contents, budget, order)
+        delivered = _delivered(fitted, informative)
+        if fitted is None or (any(informative) and not delivered and not self.informed):
+            raise self._too_large("the tool results do", provider)
+        self.informed = self.informed or delivered
         if fitted == contents:
             return results
         return [
             ToolResult(
-                result.call, {**cast(dict[str, JsonValue], content), "note": compaction.NOTE}
+                result.call,
+                self._note(compaction.LEFT_OUT)
+                if content is None
+                else {**cast(dict[str, JsonValue], content), "note": compaction.NOTE},
             )
             for result, content in zip(results, fitted, strict=True)
         ]
+
+    def _too_large(self, what: str, provider: LLMProvider) -> ProviderError:
+        return ProviderError(
+            f"{what} not fit the {provider.name} request limit of "
+            f"{provider.max_request_tokens} tokens, even shortened. {SIZE_OPTIONS}",
+            kind="too_large",
+        )
 
     def _handover(self, provider: LLMProvider) -> str:
         """The first message for a fallback model: the task and the results so far.
@@ -574,9 +643,9 @@ class _Run:
         provider has a request limit.
 
         Raises:
-            ProviderError: ``too_large``, if the results do not fit even
-                compacted.
+            ProviderError: ``too_large``, if no result fits even compacted.
         """
+        informative = [_has_result(content) for _, content in self.collected]
         collected: list[JsonValue] = [
             {"tool": name, **cast(dict[str, JsonValue], self._redact_json(content))}
             for name, content in self.collected
@@ -584,15 +653,19 @@ class _Run:
         budget = self._budget(provider)
         if budget is not None:
             budget -= compaction.estimate_tokens(handover_message(""))
-            fitted = compaction.fit(collected, budget)
-            if fitted is None:
-                raise ProviderError(
-                    f"the collected tool results do not fit the {provider.name} request "
-                    f"limit of {provider.max_request_tokens} tokens, even shortened",
-                    kind="too_large",
-                )
+            order = _leave_out_order([name for name, _ in self.collected], informative)
+            fitted = compaction.fit_most(collected, budget, order)
+            if fitted is None or (any(informative) and not _delivered(fitted, informative)):
+                raise self._too_large("the collected tool results do", provider)
             if fitted != collected:
-                collected = [*fitted, {"note": compaction.NOTE}]
+                collected = [
+                    {"tool": name, **self._note(compaction.LEFT_OUT)}
+                    if content is None
+                    else content
+                    for (name, _), content in zip(self.collected, fitted, strict=True)
+                ]
+                collected.append({"note": compaction.NOTE})
+        self.informed = any(informative)
         return handover_message(json.dumps(collected, ensure_ascii=False))
 
     # --- Tools --------------------------------------------------------------------
@@ -624,6 +697,7 @@ class _Run:
         if self.compose_files:
             arguments["compose_files"] = list(self.compose_files)
         self.tool_calls += 1
+        self._say(f"running {call.name}")
         result = await client.call_tool(call.name, arguments)
         wrapped = self._wrap(result)
         self.collected.append((call.name, wrapped))
@@ -643,7 +717,7 @@ class _Run:
         items: Sequence[EvidenceItem]
         try:
             if "evidence" in data:
-                report = ValidationReport.model_validate(data)
+                report = self.keep_report(data)
                 self.project, items = report.project, report.evidence
             else:
                 project = ComposeProject.model_validate(data)
@@ -652,6 +726,18 @@ class _Run:
             return
         for item in items:
             self.evidence[item.id] = item
+
+    def keep_report(self, data: dict[str, Any]) -> ValidationReport:
+        """Keep a report of StackDoctor's rules, to show next to the answer."""
+        report = ValidationReport.model_validate(
+            redact_json(data, distinctive_secrets(self.secrets))
+        )
+        if self.checks is None or self.checks.live is None or report.live is not None:
+            self.checks = report
+        return report
+
+    def _say(self, line: str) -> None:
+        self.progress(self._redact(line))
 
     def _note(self, text: str) -> dict[str, JsonValue]:
         # A message from the loop itself, not tool output.
@@ -665,12 +751,15 @@ class _Run:
         parsed = parse_submission(submit.arguments)
         if isinstance(parsed, list):
             return None, parsed
+        if parsed.status == "no_problem_found" and not self.informed:
+            return None, ["the model reported no problem without checking anything"]
         answer = self._resolve(parsed)
         return answer, answer.problems
 
     def _resolve(self, submission: Submission) -> _Answer:
         fix = self._redact(submission.suggested_fix) if submission.suggested_fix else None
         if submission.status == "no_problem_found":
+            # Only after a tool returned a result (see _judge).
             return _Answer("no_problem_found", suggested_fix=fix)
         answer = _Answer("unsupported", suggested_fix=fix)
         cause = submission.root_cause
@@ -691,6 +780,7 @@ class _Run:
             answer.status = "diagnosed"
         for finding in submission.findings:
             refs, problems = resolve_citations(finding.evidence, self.evidence)
+            problems += self._unknown_services(finding.service)
             title, explanation = self._redact(finding.title), self._redact(finding.explanation)
             if problems:
                 answer.unsupported.append(
@@ -712,11 +802,24 @@ class _Run:
                 )
         return answer
 
+    def _unknown_services(self, named: str | None) -> list[str]:
+        """What is wrong with a finding's service: a name the project does not have."""
+        config = self.evidence.get(CONFIG_EVIDENCE_ID)
+        services = config.data.get("services") if config is not None else None
+        if not named or not isinstance(services, dict) or named in services:
+            return []
+        # Models name two services as "api, db" or "api and db".
+        names = [name for name in re.split(r"[\s,/&+]+", named) if name and name != "and"]
+        unknown = [name for name in names if name not in services]
+        shown = self._redact(_printable(named))
+        return [f"the project has no service named {shown!r}"] if unknown or not names else []
+
     def finish(self, outcome: "_Answer | _Stopped", *, duration: float) -> Diagnosis:
         if isinstance(outcome, _Stopped):
             diagnosis = Diagnosis(
                 project=self.project,
                 status="incomplete",
+                checks=self.checks,
                 run=self._stats(duration, outcome.reason, self._redact(outcome.detail)),
             )
         else:
@@ -733,6 +836,7 @@ class _Run:
                 unsupported=tuple(outcome.unsupported),
                 suggested_fix=outcome.suggested_fix,
                 evidence=tuple(self.evidence[item] for item in cited),
+                checks=self.checks,
                 run=self._stats(duration, "submitted", None),
             )
         check_diagnosis(diagnosis)
@@ -795,6 +899,25 @@ def _report(attempt: _Attempt) -> Attempt:
         estimated_cost_usd=attempt.cost(),
         stop_reason=stopped.reason,
         stop_detail=stopped.detail or None,
+    )
+
+
+def _has_result(content: Mapping[str, JsonValue]) -> bool:
+    """Whether this is a tool's result, not an error or a note from the loop."""
+    output = content.get("untrusted_tool_output")
+    return isinstance(output, dict) and "error" not in output
+
+
+def _leave_out_order(names: Sequence[str], informative: Sequence[bool]) -> list[int]:
+    """The indexes of the results that may be left out, the least useful first."""
+    indexes = [index for index, has in enumerate(informative) if has]
+    return sorted(indexes, key=lambda index: LEAVE_OUT_ORDER.index(names[index]))
+
+
+def _delivered(fitted: Sequence[JsonValue] | None, informative: Sequence[bool]) -> bool:
+    """Whether at least one tool result is still there."""
+    return any(
+        has and content is not None for has, content in zip(informative, fitted or (), strict=False)
     )
 
 

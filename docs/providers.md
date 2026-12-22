@@ -7,7 +7,7 @@ chosen, so `scan`, `validate` and `mcp` need no SDK and no key.
 
 | `--provider` | Extra | API key | Default model | Notes |
 |---|---|---|---|---|
-| `gemini` (default) | `gemini` | `STACKDOCTOR_GEMINI_API_KEY` | `gemini-3.8-flash` | Google's `google-genai` SDK |
+| `gemini` (default) | `gemini` | `STACKDOCTOR_GEMINI_API_KEY` | `gemini-3.5-flash-lite` | Google's `google-genai` SDK |
 | `groq` | `openai` | `STACKDOCTOR_GROQ_API_KEY` | `openai/gpt-oss-120b` | Slow on the free tier (see below) |
 | `anthropic` | `anthropic` | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` | Anthropic's `anthropic` SDK |
 | `ollama` | `openai` | none | `--model` required | A local server; nothing leaves the machine |
@@ -72,6 +72,10 @@ export STACKDOCTOR_GEMINI_API_KEY=...  # https://aistudio.google.com/apikey
 stackdoctor diagnose path/to/project
 ```
 
+The default, `gemini-3.5-flash-lite`, is the model the
+[benchmark](benchmark.md) measured. `gemini-3.8-flash` was often unavailable on
+the free tier; choose it with `--model`.
+
 `--thinking-level` sets Gemini's thinking level. On the Gemini API free tier,
 Google may use what it receives to improve its products.
 
@@ -113,8 +117,9 @@ The default, `claude-haiku-5-5`, fits the default $0.10 cost cap. Larger
 models need a higher `--max-cost`: `claude-opus-5-5` costs $4 / $20 per
 million input / output tokens, so a single run can exceed $0.10.
 
-Thinking is adaptive, with `--thinking-level` as the effort. Current Claude
-models do not accept a forced tool call, so the agent asks the model in text
+Thinking is adaptive, with `--thinking-level` as the effort. Claude Opus and
+Sonnet 5.5 and later do not accept a forced tool call, so for every Claude model
+the agent asks the model in text
 to submit its diagnosis, and checks that it did. A refusal ends the run; it is
 not retried with another model. Anthropic's server-side fallbacks are not
 used, because the report must name the model that produced the answer.
@@ -131,11 +136,19 @@ stackdoctor diagnose path/to/project --provider ollama --model MODEL
 
 StackDoctor checks that the server answers at `http://localhost:11434/v1` and
 has the model before the run starts (`--base-url` for another address on this
-machine). The price is zero, and the run defaults to 600 seconds because local
-models can be slow. Ollama does not support forced tool calls, so the agent
-asks in text, as for Anthropic. Small local models may not follow the tool
-protocol well; the run still ends within its limits. If the server does not
-report token usage, the token budget cannot be enforced for that run.
+machine). A model without a tag means `:latest`, as in Ollama. The price is
+zero, and the run defaults to 600 seconds because local models can be slow.
+Ollama does not support forced tool calls, so the agent asks in text, as for
+Anthropic. Small local models may not follow the tool protocol well; the run
+still ends within its limits. If the server does not report token usage, the
+token budget cannot be enforced for that run.
+
+**Give the model enough context.** With less than 24 GiB of video memory,
+Ollama starts a model with only about 4,000 tokens of context, which is too
+little for a run: the model may then miss part of the project without any
+error. Start the server with more, for example
+`OLLAMA_CONTEXT_LENGTH=64000 ollama serve`, as [Ollama recommends](https://docs.ollama.com/context-length)
+for agents, or as much as the machine's memory allows.
 
 ## Any other OpenAI-compatible endpoint (OpenAI, OpenRouter, vLLM, ...)
 
@@ -213,8 +226,12 @@ before sending:
 - citations are checked against the full evidence kept locally, so excerpts in
   the diagnosis are never shortened.
 
-If the results cannot fit even shortened, the run moves on to the next
-fallback model, or stops with a provider error.
+If the results do not fit even shortened, whole results are left out, the least
+useful first, and the model is told. If the model would have no result at all,
+the run moves on to the next fallback model, or stops with a provider error. On
+Groq's free tier this happens with projects of about a dozen services. If your
+account allows larger requests, raise `--max-request-tokens`; otherwise add a
+model with `--fallback`. What StackDoctor's own rules found is shown either way.
 
 ## Output cap
 
@@ -227,7 +244,7 @@ run, fallbacks included, and the report records it in the run's settings:
 | `gemini` | `max_output_tokens` |
 | `anthropic` | `max_tokens`, only when lower than StackDoctor's 16,000 |
 | `groq`, `openai-compatible` | `max_completion_tokens` |
-| `ollama` | `max_tokens` (it supports only that) |
+| `ollama` | `max_tokens` |
 
 Thinking counts toward the cap on Anthropic, and may on the others. A reply
 cut short by the cap is usually a malformed or missing submission, which gets
@@ -256,15 +273,17 @@ fallback model, and a call that did not run does not count as a tool call.
 The cost cap uses each model's published standard (paid) price, in USD per
 million tokens. Thinking tokens are billed as output.
 
-| Provider | Model | Input | Output | Source (checked 2026-11-28) |
+| Provider | Model | Input | Output | Source (checked 2026-12-21) |
 |---|---|---|---|---|
 | gemini | `gemini-3.8-flash` | $0.75 (from 2027-01-01: $1.50) | $3.75 (from 2027-01-01: $7.50) | [Gemini API pricing](https://aistudio.google.com/docs/pricing) |
 | gemini | `gemini-3.5-flash-lite` | $0.30 | $2.50 | [Gemini API pricing](https://aistudio.google.com/docs/pricing) |
-| groq | `openai/gpt-oss-120b` | $0.15 | $0.60 | [Groq model page](https://console.groq.com/docs/model/openai/gpt-oss-120b) |
+| groq | `openai/gpt-oss-120b` | $0.33 | $0.71 | [Groq model page](https://console.groq.com/docs/model/openai/gpt-oss-120b) |
 | groq | `qwen/qwen3.8-27b` | $0.80 | $4.00 | [Groq model page](https://console.groq.com/docs/model/qwen/qwen3.8-27b) |
 | anthropic | `claude-haiku-5-5` | $0.10 | $0.50 | [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing) |
 | anthropic | `claude-sonnet-5-5` | $2.00 | $10.00 | [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing) |
+| anthropic | `claude-sonnet-5-6` | $2.00 | $10.00 | [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing) |
 | anthropic | `claude-opus-5-5` | $4.00 | $20.00 | [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing) |
+| anthropic | `claude-opus-5-6` | $4.00 | $20.00 | [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing) |
 | ollama | any | $0 | $0 | Runs locally |
 
 Claude Haiku 5.5 costs more for a prompt over 100,000 tokens ($0.50 /

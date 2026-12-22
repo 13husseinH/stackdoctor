@@ -29,6 +29,9 @@ How to work:
   the path to a specific value inside its data, for example
   item "config", path ["services", "api", "environment", "DATABASE_URL"].
   Cite only values that tools returned in this conversation.
+- StackDoctor lists connections it could not check under "unchecked", each with
+  a reason. An unchecked connection is not a problem found: name it as the
+  cause only if other evidence shows that it fails.
 - Findings are claims supported by evidence, not proof. Say what the evidence
   shows; do not overstate it.
 - Suggest a fix a person could apply. Never claim you changed anything.
@@ -47,6 +50,11 @@ INITIAL_MESSAGE = (
 
 LIMIT_REACHED = (
     f"The tool-call limit is reached. Call {SUBMIT_TOOL} now with what you have collected."
+)
+
+NOTHING_CHECKED = (
+    "No tool has returned a result yet, so nothing was checked. "
+    f"Call validate_compose_project first, then {SUBMIT_TOOL}."
 )
 
 TEXT_ONLY = f"Do not answer in text. Call {SUBMIT_TOOL} with your diagnosis."

@@ -129,7 +129,7 @@ def test_diagnosis_text(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.exit_code == 0, result.stderr
     out = result.stdout
     assert "Project: stackdoctor-fault-unknown-host" in out
-    assert "Diagnosis: root cause found (supported by the cited evidence, not proven)" in out
+    assert "Diagnosis: the AI's most likely cause; check the citations" in out
     assert "DATABASE_URL names host postgress" in out
     assert (
         "evidence: services.api.environment.DATABASE_URL = "
@@ -154,7 +154,8 @@ def test_diagnosis_json(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_no_problem_found_exits_0(monkeypatch: pytest.MonkeyPatch) -> None:
-    setup = Setup(monkeypatch, ScriptedProvider([submit(NO_PROBLEM)]))
+    provider = ScriptedProvider([tools(call(VALIDATE_TOOL)), submit(NO_PROBLEM)])
+    setup = Setup(monkeypatch, provider, FAULTS_DIR.parent / "basic")
 
     result = setup.invoke()
 
@@ -171,7 +172,7 @@ def test_unsupported_diagnosis_exits_5(monkeypatch: pytest.MonkeyPatch) -> None:
     result = setup.invoke()
 
     assert result.exit_code == cli.EXIT_NO_DIAGNOSIS
-    assert "Unsupported claims (their citations did not resolve)" in result.stdout
+    assert "Unsupported claims (their citations or services do not exist)" in result.stdout
     assert "problem: evidence item 'inspect:db' was not returned" in result.stdout
 
 
@@ -249,7 +250,7 @@ def test_discovery_failure_exits_3_without_calling_the_provider(
 
 
 def test_options_reach_the_provider_and_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
-    provider = ScriptedProvider([submit(NO_PROBLEM)], price_value=None)
+    provider = ScriptedProvider([tools(call(VALIDATE_TOOL)), submit(NO_PROBLEM)], price_value=None)
     setup = Setup(monkeypatch, provider)
     monkeypatch.setenv("STACKDOCTOR_MODEL", "gemini-from-env")
 
@@ -281,7 +282,7 @@ def test_options_reach_the_provider_and_the_loop(monkeypatch: pytest.MonkeyPatch
 
 
 def test_model_option_and_no_cost_cap(monkeypatch: pytest.MonkeyPatch) -> None:
-    provider = ScriptedProvider([submit(NO_PROBLEM)], price_value=None)
+    provider = ScriptedProvider([tools(call(VALIDATE_TOOL)), submit(NO_PROBLEM)], price_value=None)
     setup = Setup(monkeypatch, provider)
 
     result = setup.invoke("--model", "gemini-x", "--no-cost-cap", "--json")
@@ -411,7 +412,9 @@ def test_invalid_fallbacks_exit_2(monkeypatch: pytest.MonkeyPatch, value: str) -
 
 def test_models_tried_are_listed_in_the_text_report(monkeypatch: pytest.MonkeyPatch) -> None:
     failing = ScriptedProvider([ProviderError("Gemini API error 503: busy", kind="exhausted")])
-    answering = ScriptedProvider([submit(NO_PROBLEM)], name="groq", model="openai/gpt-oss-120b")
+    answering = ScriptedProvider(
+        [tools(call(VALIDATE_TOOL)), submit(NO_PROBLEM)], name="groq", model="openai/gpt-oss-120b"
+    )
     setup = Setup(monkeypatch, failing, fallbacks=[answering])
 
     result = setup.invoke("--fallback", "groq:openai/gpt-oss-120b")
@@ -423,7 +426,7 @@ def test_models_tried_are_listed_in_the_text_report(monkeypatch: pytest.MonkeyPa
         "fake fake-model: 0 model calls, stopped: provider_error (Gemini API error 503: busy)"
         in result.stdout
     )
-    assert "groq openai/gpt-oss-120b: 1 model call, stopped: submitted" in result.stdout
+    assert "groq openai/gpt-oss-120b: 2 model calls, stopped: submitted" in result.stdout
 
 
 def test_max_request_tokens_reaches_the_provider(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -509,7 +512,7 @@ def test_invalid_usage_exits_2(
 
 
 def test_live_checks_docker_first(monkeypatch: pytest.MonkeyPatch) -> None:
-    setup = Setup(monkeypatch, ScriptedProvider([submit(NO_PROBLEM)]))
+    setup = Setup(monkeypatch, ScriptedProvider([tools(call(VALIDATE_TOOL)), submit(NO_PROBLEM)]))
     checked: list[str] = []
     monkeypatch.setattr(cli, "check_docker", lambda project, timeout: checked.append(project.name))
 
@@ -538,7 +541,7 @@ def test_live_without_docker_exits_4(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_static_run_does_not_offer_live_tools(monkeypatch: pytest.MonkeyPatch) -> None:
-    setup = Setup(monkeypatch, ScriptedProvider([submit(NO_PROBLEM)]))
+    setup = Setup(monkeypatch, ScriptedProvider([tools(call(VALIDATE_TOOL)), submit(NO_PROBLEM)]))
 
     setup.invoke()
 
@@ -617,3 +620,78 @@ def test_cli_import_does_not_load_the_agent_or_any_sdk() -> None:
     )
 
     assert completed.stdout.strip() == "[]"
+
+
+# --- What the user sees while it runs -------------------------------------------------
+
+
+def test_a_notice_says_what_is_sent_where(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, diagnosed(), fallbacks=[diagnosed()])
+
+    result = setup.invoke("--json", "--fallback", "groq:openai/gpt-oss-120b", "--max-time", "90")
+
+    assert result.exit_code == 0, result.stderr
+    assert "Sending the redacted configuration to Google (fake-model)" in result.stderr
+    assert "If that fails: Groq (fake-model)" in result.stderr
+    assert "Limits: 90 s, 150000 tokens, $0.1" in result.stderr
+    assert "free tier, Google may use" in result.stderr
+    # stdout stays valid JSON.
+    Diagnosis.model_validate_json(result.stdout)
+
+
+def test_the_notice_names_live_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+    monkeypatch.setattr(cli, "check_docker", lambda project, *, timeout: None)
+
+    result = setup.invoke("--live", "--provider", "anthropic", "--no-cost-cap")
+
+    assert "configuration, container state and log events to Anthropic" in result.stderr
+    assert "no cost cap" in result.stderr
+    assert "Google" not in result.stderr
+
+
+def test_a_local_model_sends_nothing_away(monkeypatch: pytest.MonkeyPatch) -> None:
+    setup = Setup(monkeypatch, diagnosed())
+
+    result = setup.invoke("--provider", "ollama", "--model", "llama3.2")
+
+    assert "Using Ollama (fake-model) on this machine" in result.stderr
+    assert "Sending" not in result.stderr
+
+
+def test_a_custom_address_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = diagnosed()
+    provider.settings = {"base_url": "https://models.example.com"}
+    setup = Setup(monkeypatch, provider)
+
+    result = setup.invoke(
+        "--provider", "ollama", "--model", "m", "--base-url", "https://models.example.com/v1"
+    )
+
+    assert "to Ollama (fake-model) at https://models.example.com" in result.stderr
+
+
+def test_progress_goes_to_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+    busy = ProviderError("Fake API error 503: busy", retryable=True, status=503)
+    provider = ScriptedProvider([busy, tools(call(VALIDATE_TOOL)), submit()])
+    setup = Setup(monkeypatch, provider)
+    monkeypatch.setattr("random.uniform", lambda low, high: 0.0)
+
+    result = setup.invoke()
+
+    lines = result.stderr.splitlines()
+    assert "  asking fake-model" in lines
+    assert any("Fake API error 503: busy; retry 1 of 3" in line for line in lines)
+    assert "  running validate_compose_project" in lines
+    assert "asking" not in result.stdout
+
+
+def test_the_rules_findings_survive_a_provider_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    # No tool ran, so the findings come from StackDoctor itself.
+    failure = ProviderError("Gemini API error 403 PERMISSION_DENIED: denied", retryable=False)
+    setup = Setup(monkeypatch, ScriptedProvider([failure]))
+
+    result = setup.invoke()
+
+    assert result.exit_code == cli.EXIT_PROVIDER_UNAVAILABLE
+    assert "SD101" in result.stdout

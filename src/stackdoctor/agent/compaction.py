@@ -10,6 +10,9 @@ and every evidence ID stays, so every path the model could cite still
 exists, and citations resolve against the full evidence the loop keeps
 locally: excerpts in the diagnosis are never shortened.
 
+If results do not fit even so, `fit_most` leaves whole results out, the least
+useful first, and the model is told.
+
 Token counts are estimated from the JSON text: providers tokenize
 differently, so the estimate is deliberately conservative.
 """
@@ -29,6 +32,11 @@ PROTECTED_KEYS = frozenset({"id", "item"})
 NOTE = (
     "Long text values in this result were shortened to fit the model's request limit. "
     "Every key, list item and evidence ID is kept, so citations still resolve."
+)
+
+LEFT_OUT = (
+    "This result was left out: it does not fit the model's request limit. Do not call this "
+    "tool again. Submit your diagnosis from the results you have."
 )
 
 
@@ -63,4 +71,23 @@ def fit(results: Sequence[JsonValue], budget_tokens: int) -> list[JsonValue] | N
         shortened = [shorten(result, limit) for result in results]
         if estimate_tokens(shortened) <= budget_tokens:
             return shortened
+    return None
+
+
+def fit_most(
+    results: Sequence[JsonValue], budget_tokens: int, order: Sequence[int]
+) -> list[JsonValue | None] | None:
+    """The results, shortened, with None for each one that must be left out.
+
+    ``order`` lists the indexes that may be left out, the first to go first.
+    None if the results do not fit even without all of them.
+    """
+    for count in range(len(order) + 1):
+        gone = set(order[:count])
+        kept = [result for index, result in enumerate(results) if index not in gone]
+        note = estimate_tokens({"error": LEFT_OUT}) * count
+        fitted = fit(kept, budget_tokens - note)
+        if fitted is not None:
+            rest = iter(fitted)
+            return [None if index in gone else next(rest) for index in range(len(results))]
     return None

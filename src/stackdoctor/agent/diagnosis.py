@@ -13,7 +13,8 @@ without mistaking it for a supported finding.
 
 A resolvable citation shows that the cited data exists and says what the
 excerpt says. It does not prove the diagnosis: claims here are *supported by*
-evidence, not proven.
+evidence, not proven. The report also carries what StackDoctor's own rules
+found (``checks``), so an answer can be compared with them.
 """
 
 import json
@@ -31,7 +32,7 @@ from pydantic import (
 )
 
 from stackdoctor.evidence import EvidenceError, format_path, format_value, resolve_path
-from stackdoctor.models import EvidenceItem, EvidenceRef
+from stackdoctor.models import EvidenceItem, EvidenceRef, ValidationReport
 
 # Version of the `Diagnosis` JSON shape (docs/schema/). Bump it when a field is
 # removed or changes meaning; adding an optional field does not.
@@ -153,6 +154,10 @@ class Diagnosis(_Model):
 
     ``evidence`` holds every item the claims cite, so a diagnosis can be
     checked on its own (`check_diagnosis`).
+
+    ``checks`` is what StackDoctor's own rules found, without the AI: the last
+    report the tools returned, or the one made before the run. It can hold
+    problems although the model found none.
     """
 
     schema_version: int = DIAGNOSIS_SCHEMA_VERSION
@@ -163,6 +168,7 @@ class Diagnosis(_Model):
     unsupported: tuple[UnsupportedClaim, ...] = ()
     suggested_fix: str | None = None
     evidence: tuple[EvidenceItem, ...] = ()
+    checks: ValidationReport | None = None
     run: RunStats
 
     @model_validator(mode="after")
@@ -306,7 +312,13 @@ SUBMIT_PARAMETERS: dict[str, JsonValue] = {
                 "properties": {
                     "title": {"type": "string"},
                     "explanation": {"type": "string"},
-                    "service": {"type": "string"},
+                    "service": {
+                        "type": "string",
+                        "description": (
+                            "The exact name of the affected service in this project. "
+                            "Left out when no single service is affected."
+                        ),
+                    },
                     "evidence": {"type": "array", "items": _CITATION_SCHEMA},
                 },
                 "required": ["title", "explanation", "evidence"],

@@ -447,6 +447,7 @@ async def prompt_hash() -> str:
         prompts.INITIAL_MESSAGE,
         prompts.LIMIT_REACHED,
         prompts.TEXT_ONLY,
+        prompts.NOTHING_CHECKED,
         prompts.handover_message("{collected}"),
         prompts.repair_message(["{problem}"]),
         prompts.rejected_message("{problem}", ["{tool}"]),

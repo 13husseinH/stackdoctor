@@ -31,6 +31,8 @@ class ProviderSpec:
 
     name: str
     title: str
+    # Who receives the data, as named to the user.
+    recipient: str
     # The optional extra that installs the provider's SDK: stackdoctor-cli[<extra>],
     # and the SDK's package name.
     extra: str
@@ -57,14 +59,16 @@ class ProviderSpec:
     max_request_tokens: int | None = None
     # For OpenAI-compatible providers: the request field that caps the
     # reply's tokens (--max-output-tokens). Groq and OpenAI deprecate
-    # ``max_tokens`` for it; Ollama supports only ``max_tokens``.
+    # ``max_tokens`` for it; every Ollama version supports ``max_tokens``.
     output_cap_field: str = "max_completion_tokens"
     max_time_seconds: float = DEFAULT_MAX_TIME_SECONDS
     max_backoff_seconds: float = DEFAULT_MAX_BACKOFF_SECONDS
 
 
 # A stable model ID: no "-latest" alias, no preview model.
-GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"
+# The benchmark's Gemini model: gemini-3.8-flash was too often unavailable on
+# the free tier.
+GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"
 # Only StackDoctor's own name: a key exported for other tools under the
 # standard name (GEMINI_API_KEY) is never used.
 GEMINI_KEY_VARIABLES = ("STACKDOCTOR_GEMINI_API_KEY",)
@@ -72,6 +76,7 @@ GEMINI_KEY_VARIABLES = ("STACKDOCTOR_GEMINI_API_KEY",)
 GEMINI = ProviderSpec(
     name="gemini",
     title="Gemini",
+    recipient="Google",
     extra="gemini",
     package="google-genai",
     key_variables=GEMINI_KEY_VARIABLES,
@@ -81,6 +86,7 @@ GEMINI = ProviderSpec(
 GROQ = ProviderSpec(
     name="groq",
     title="Groq",
+    recipient="Groq",
     extra="openai",
     package="openai",
     # Only StackDoctor's own name, as for Gemini; GROQ_API_KEY is never used.
@@ -101,19 +107,22 @@ GROQ = ProviderSpec(
 ANTHROPIC = ProviderSpec(
     name="anthropic",
     title="Anthropic",
+    recipient="Anthropic",
     extra="anthropic",
     package="anthropic",
     key_variables=("ANTHROPIC_API_KEY",),
     # Fits the default $0.10 cost cap. Larger models (claude-opus-5-5, at
     # $4 / $20 per million tokens) need a higher --max-cost.
     default_model="claude-haiku-5-5",
-    # Current Claude models reject a forced tool_choice.
+    # Claude Opus and Sonnet 5.5 and later reject a forced tool_choice. Haiku
+    # accepts it, but every model is asked in text, the same way.
     can_force_tool=False,
 )
 
 OLLAMA = ProviderSpec(
     name="ollama",
     title="Ollama",
+    recipient="Ollama",
     extra="openai",
     package="openai",
     key_variables=(),
@@ -130,6 +139,7 @@ OLLAMA = ProviderSpec(
 OPENAI_COMPATIBLE = ProviderSpec(
     name="openai-compatible",
     title="OpenAI-compatible",
+    recipient="the server",
     extra="openai",
     package="openai",
     key_variables=(),
