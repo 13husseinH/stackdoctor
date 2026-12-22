@@ -28,7 +28,7 @@ HostCategory = Literal["service", "loopback", "ip", "external", "unknown"]
 # urllib.parse treats "[REDACTED]" in the userinfo as a malformed IPv6 address.
 _URL = re.compile(
     r"""(?P<scheme>\b[A-Za-z][A-Za-z0-9+.\-]*)://
-        (?:[^/\s?#]*@)?
+        (?P<login>[^/\s?#]*@)?
         (?P<host>\[[0-9A-Fa-f:.]+\]|[^:/\s?#@\[\],;]+)
         (?::(?P<port>\d{1,5}))?""",
     re.VERBOSE,
@@ -39,6 +39,9 @@ _HOST_PORT = re.compile(r"(?P<host>\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9_.\-]+)(?::(?P<p
 # bind or listen address, describe where a server listens, not what it calls.
 _HOST_KEY = re.compile(r"^(?P<prefix>.+)_(?:HOST|ADDR|ADDRESS)$")
 _BIND_WORDS = ("BIND", "LISTEN")
+# Variables next to `<prefix>_HOST` that hold its login: `<prefix>_USER`, ...
+USER_SUFFIXES = ("USER", "USERNAME")
+PASSWORD_SUFFIXES = ("PASSWORD", "PASS", "PASSWD", "PWD")
 # Variables known to hold the server's own listen URLs, not targets it calls.
 _LISTEN_URL_VARIABLES = frozenset(
     {"ASPNETCORE_URLS", "ASPNETCORE_HTTP_URLS", "ASPNETCORE_HTTPS_URLS"}
@@ -60,6 +63,9 @@ class HostReference:
     scheme: str | None
     category: HostCategory
     target: str | None = None  # the matching service, when category == "service"
+    # Whether a user or password comes with it: in the URL, or in a matching
+    # variable such as DB_USER for DB_HOST.
+    has_login: bool = False
 
 
 def find_host_references(services: Sequence[Service]) -> tuple[HostReference, ...]:
@@ -71,10 +77,12 @@ def find_host_references(services: Sequence[Service]) -> tuple[HostReference, ..
         for variable, value in sorted(service.environment.items()):
             if not value or value == REDACTED:
                 continue
-            for host, port, scheme in _hosts_in(variable, value, service.environment):
+            for host, port, scheme, has_login in _hosts_in(variable, value, service.environment):
                 category, target = _classify(host, names)
                 references.append(
-                    HostReference(service.name, variable, host, port, scheme, category, target)
+                    HostReference(
+                        service.name, variable, host, port, scheme, category, target, has_login
+                    )
                 )
     return tuple(references)
 
@@ -153,8 +161,8 @@ def _link_names(service: Service) -> dict[str, str]:
 
 def _hosts_in(
     variable: str, value: str, environment: Mapping[str, str | None]
-) -> Iterable[tuple[str, int | None, str | None]]:
-    """Yield (host, port, scheme) for each host named in one variable.
+) -> Iterable[tuple[str, int | None, str | None, bool]]:
+    """Yield (host, port, scheme, has_login) for each host named in one variable.
 
     Variables that configure where the service itself listens (bind/listen
     variables, `ASPNETCORE_URLS`) are skipped, and so are hosts that cannot be
@@ -167,7 +175,7 @@ def _hosts_in(
     for match in urls:
         host = _clean_host(match["host"])
         if _is_host(host):
-            yield host, _port(match["port"]), match["scheme"].lower()
+            yield host, _port(match["port"]), match["scheme"].lower(), bool(match["login"])
     if urls:
         return
     key = _HOST_KEY.match(upper)
@@ -184,7 +192,9 @@ def _hosts_in(
             (_port(v) for k, v in environment.items() if k.upper() == port_key),
             None,
         )
-    yield _clean_host(bare["host"]), port, None
+    logins = {f"{key['prefix']}_{suffix}" for suffix in (*USER_SUFFIXES, *PASSWORD_SUFFIXES)}
+    has_login = any(value and name.upper() in logins for name, value in environment.items())
+    yield _clean_host(bare["host"]), port, None, has_login
 
 
 def _is_host(host: str) -> bool:

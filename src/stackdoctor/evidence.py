@@ -32,8 +32,8 @@ class EvidenceError(LookupError):
 def config_item(project: ComposeProject) -> EvidenceItem:
     """The discovered Compose configuration as an evidence item.
 
-    Services, their ``depends_on`` entries and top-level networks are keyed by
-    name, the way Compose itself keys them; lists (such as ``ports``) are
+    Services (inactive ones apart), their ``depends_on`` entries and top-level
+    networks are keyed by name, the way Compose itself keys them; lists (such as ``ports``) are
     addressed by index.
     """
     return EvidenceItem(
@@ -131,4 +131,5 @@ def _keyed(project: ComposeProject) -> dict[str, Any]:
         "name": data["name"],
         "services": services,
         "networks": {network["name"]: network for network in data["networks"]},
+        "inactive_services": {entry["name"]: entry for entry in data["inactive_services"]},
     }

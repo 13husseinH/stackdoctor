@@ -24,7 +24,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from stackdoctor.dependencies import find_host_references
+from stackdoctor.dependencies import PASSWORD_SUFFIXES, USER_SUFFIXES, find_host_references
 from stackdoctor.evidence import make_evidence
 from stackdoctor.models import ComposeProject, EvidenceRef, Finding, Service, Severity
 from stackdoctor.redaction import REDACTED
@@ -38,8 +38,6 @@ _URL_PARTS = re.compile(
     re.IGNORECASE,
 )
 _HOST_SUFFIX = re.compile(r"_(?:HOST|ADDR|ADDRESS)$", re.IGNORECASE)
-_USER_SUFFIXES = ("USER", "USERNAME")
-_PASSWORD_SUFFIXES = ("PASSWORD", "PASS", "PASSWD", "PWD")
 _DATABASE_SUFFIXES = ("NAME", "DB", "DATABASE", "DBNAME")
 
 
@@ -120,7 +118,7 @@ def find_clients(project: ComposeProject) -> list[Client]:
             )
         elif ref.scheme is None and _HOST_SUFFIX.search(ref.variable):
             prefix = _HOST_SUFFIX.sub("", ref.variable)
-            user_variable = _sibling(source, prefix, _USER_SUFFIXES)
+            user_variable = _sibling(source, prefix, USER_SUFFIXES)
             database_variable = _sibling(source, prefix, _DATABASE_SUFFIXES)
             clients.append(
                 Client(
@@ -129,7 +127,7 @@ def find_clients(project: ComposeProject) -> list[Client]:
                     via=ref.variable,
                     user=source.environment.get(user_variable) if user_variable else None,
                     user_variable=user_variable,
-                    password_variable=_sibling(source, prefix, _PASSWORD_SUFFIXES),
+                    password_variable=_sibling(source, prefix, PASSWORD_SUFFIXES),
                     database=source.environment.get(database_variable)
                     if database_variable
                     else None,

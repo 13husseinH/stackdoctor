@@ -153,6 +153,29 @@ def test_reference_records_source_and_variable() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("environment", "has_login"),
+    [
+        ({"A_URL": "postgres://app:pw@db"}, True),
+        ({"A_URL": "https://sometoken@db"}, True),
+        ({"A_URL": "postgres://db"}, False),
+        ({"DB_HOST": "db", "DB_USER": "app"}, True),
+        ({"DB_HOST": "db", "DB_PASSWORD": "pw"}, True),
+        ({"db_host": "db", "db_pass": "pw"}, True),
+        ({"DB_HOST": "db", "DB_PASSWORD": ""}, False),
+        ({"DB_HOST": "db", "DB_USER": None}, False),
+        ({"DB_HOST": "db", "DB_PORT": "5432"}, False),
+        ({"DB_HOST": "db", "REDIS_PASSWORD": "pw"}, False),
+    ],
+)
+def test_references_record_whether_a_login_is_set(
+    environment: dict[str, str | None], has_login: bool
+) -> None:
+    (reference,) = find_host_references([service("api", environment=environment), service("db")])
+
+    assert reference.has_login is has_login
+
+
 # --- Dependencies -----------------------------------------------------------------------
 
 

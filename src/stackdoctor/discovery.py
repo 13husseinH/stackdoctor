@@ -22,6 +22,7 @@ than print their values.
 """
 
 import json
+import re
 import subprocess
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -35,8 +36,10 @@ from stackdoctor.dependencies import map_dependencies
 from stackdoctor.models import (
     ComposeProject,
     Healthcheck,
+    InactiveService,
     Network,
     PortMapping,
+    ProfileLookup,
     Service,
     ServiceDependency,
 )
@@ -149,8 +152,17 @@ def discover(
     return parse_compose_config(data)
 
 
-def parse_compose_config(data: object) -> ComposeProject:
-    """Build a redacted `ComposeProject` from parsed `docker compose config` JSON."""
+def parse_compose_config(
+    data: object,
+    *,
+    inactive_services: Sequence[InactiveService] = (),
+    profile_lookup: ProfileLookup = "not_needed",
+) -> ComposeProject:
+    """Build a redacted `ComposeProject` from parsed `docker compose config` JSON.
+
+    Services behind inactive profiles are not in that JSON; what is known about
+    them is passed in.
+    """
     root = _mapping(data, "the top level")
     services = _mapping(root.get("services"), "services")
     networks = _mapping(root.get("networks"), "networks", allow_missing=True)
@@ -169,6 +181,8 @@ def parse_compose_config(data: object) -> ComposeProject:
             services=service_models,
             networks=network_models,
             dependencies=map_dependencies(service_models),
+            inactive_services=tuple(inactive_services),
+            profile_lookup=profile_lookup,
         )
 
 
@@ -253,8 +267,26 @@ def _parse_service(name: str, spec: Mapping[str, Any], secret_labels: dict[str, 
             container_name=spec.get("container_name"),
             network_mode=spec.get("network_mode"),
             links=tuple(links),
+            extra_hosts=_extra_hosts(spec.get("extra_hosts"), f"{where}.extra_hosts"),
+            external_links=_external_links(spec.get("external_links"), f"{where}.external_links"),
             secret_labels=secret_labels,
         )
+
+
+def _extra_hosts(value: object, where: str) -> tuple[str, ...]:
+    """The host names in `extra_hosts`, without their addresses.
+
+    Depending on its version, Compose prints ``name=address``,
+    ``name:address`` or a mapping. Addresses can be IPv6, so only the first
+    separator counts.
+    """
+    entries = list(value) if isinstance(value, dict) else _strings(value, where)
+    return tuple(sorted({re.split("[=:]", entry, maxsplit=1)[0].lower() for entry in entries}))
+
+
+def _external_links(value: object, where: str) -> tuple[str, ...]:
+    """The names `external_links` give containers outside the project."""
+    return tuple(sorted({link.rpartition(":")[2].lower() for link in _strings(value, where)}))
 
 
 def _parse_port(spec: Mapping[str, Any], where: str) -> PortMapping:
@@ -330,6 +362,13 @@ def _sequence(value: object, where: str) -> list[Any]:
     if not isinstance(value, list):
         raise ComposeOutputError(f"Compose output has an unexpected shape at {where}.")
     return value
+
+
+def _strings(value: object, where: str) -> list[str]:
+    entries = _sequence(value, where)
+    if not all(isinstance(entry, str) for entry in entries):
+        raise ComposeOutputError(f"Compose output has an unexpected shape at {where}.")
+    return entries
 
 
 def _describe_validation_error(error: ValidationError, where: str) -> str:

@@ -473,3 +473,42 @@ def test_subprocess_runner_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyP
 def test_fixture_is_valid_json(basic_compose_dir: Path) -> None:
     # Keeps the captured fixture loadable even if someone edits it by hand.
     assert isinstance(json.loads(fixture_output(basic_compose_dir)), dict)
+
+
+# --- Hosts known outside the project ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "extra_hosts",
+    [
+        # The shapes different Compose versions print.
+        ["nas=192.168.1.20", "six=::1"],
+        ["nas:192.168.1.20", "six:::1"],
+        {"nas": "192.168.1.20", "six": "::1"},
+        {"nas": ["192.168.1.20"], "six": ["::1"]},
+        ["Six=::1", "NAS=192.168.1.20"],
+    ],
+)
+def test_extra_hosts_keep_only_names(extra_hosts: Any) -> None:
+    project = parse_compose_config(minimal_config(extra_hosts=extra_hosts))
+
+    assert project.services[0].extra_hosts == ("nas", "six")
+    assert "192.168.1.20" not in project.model_dump_json()
+
+
+def test_external_links_keep_the_name_used_inside() -> None:
+    project = parse_compose_config(minimal_config(external_links=["other_redis_1:redis", "legacy"]))
+
+    assert project.services[0].external_links == ("legacy", "redis")
+
+
+@pytest.mark.parametrize("value", [7, [7], "nas=1.2.3.4"])
+def test_malformed_extra_hosts_are_reported_by_location(value: Any) -> None:
+    with pytest.raises(ComposeOutputError, match=r"services\.app\.extra_hosts"):
+        parse_compose_config(minimal_config(extra_hosts=value))
+
+
+def test_profile_facts_default_to_not_needed() -> None:
+    project = parse_compose_config(minimal_config())
+
+    assert (project.inactive_services, project.profile_lookup) == ((), "not_needed")
