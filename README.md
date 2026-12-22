@@ -136,6 +136,6 @@ calls, time, tokens and an estimated cost (default $0.10).
 
 [Apache License 2.0](https://github.com/13husseinH/stackdoctor/blob/main/LICENSE).
 StackDoctor contains no third-party source code; its dependencies are
-installed separately under their own licenses (MIT or Apache-2.0). The test
+installed separately under their own licenses. The test
 corpus derived from [docker/awesome-compose](https://github.com/docker/awesome-compose)
 is CC0-1.0 (see [its README](https://github.com/13husseinH/stackdoctor/blob/main/tests/corpus/README.md)).

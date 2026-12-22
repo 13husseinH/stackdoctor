@@ -10,8 +10,8 @@ the result and the review of every finding.
 **What this corpus measures.** awesome-compose is a collection of working
 samples, so a finding on it is far more likely to be a false positive than a
 real problem. It is a good test for crashes and false positives. It cannot
-measure missed problems (recall); that needs projects with known faults and is
-planned for the M6 benchmarks, together with larger real-world projects.
+measure missed problems (recall); the [benchmark](benchmark.md) does that, on
+projects with known faults. Larger real-world projects are not covered yet.
 
 ## Result
 

@@ -27,7 +27,9 @@ uv run python -m stackdoctor.benchmark run --agents holmesgpt
 ```
 
 The benchmark checks that `holmes version` is exactly 0.48.0 before any run,
-and finds `holmes` on `PATH` or where `uv tool install` puts it.
+and finds `holmes` on `PATH` or where `uv tool install` puts it. It writes
+HolmesGPT's configuration for each run; to run HolmesGPT by hand, start from
+[holmes-config.example.yaml](comparison/holmes-config.example.yaml).
 
 ## What is the same, and what differs
 

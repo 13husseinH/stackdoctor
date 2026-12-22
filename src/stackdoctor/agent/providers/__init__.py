@@ -40,8 +40,6 @@ class ProviderSpec:
     key_variables: tuple[str, ...]
     # None: the provider has no sensible default, so --model is required.
     default_model: str | None
-    # Where the data goes, for the documentation and `diagnose --help`.
-    recipient: str
     # The OpenAI-compatible endpoint, for providers that use one. None for
     # providers with their own SDK, and for `openai-compatible` (--base-url).
     base_url: str | None = None
@@ -78,7 +76,6 @@ GEMINI = ProviderSpec(
     package="google-genai",
     key_variables=GEMINI_KEY_VARIABLES,
     default_model=GEMINI_DEFAULT_MODEL,
-    recipient="Google",
 )
 
 GROQ = ProviderSpec(
@@ -89,7 +86,6 @@ GROQ = ProviderSpec(
     # Only StackDoctor's own name, as for Gemini; GROQ_API_KEY is never used.
     key_variables=("STACKDOCTOR_GROQ_API_KEY",),
     default_model="openai/gpt-oss-120b",
-    recipient="Groq",
     base_url="https://api.groq.com/openai/v1",
     sends_reasoning_effort=True,
     returns_reasoning=True,
@@ -111,7 +107,6 @@ ANTHROPIC = ProviderSpec(
     # Fits the default $0.10 cost cap. Larger models (claude-opus-5-5, at
     # $4 / $20 per million tokens) need a higher --max-cost.
     default_model="claude-haiku-5-5",
-    recipient="Anthropic",
     # Current Claude models reject a forced tool_choice.
     can_force_tool=False,
 )
@@ -123,7 +118,6 @@ OLLAMA = ProviderSpec(
     package="openai",
     key_variables=(),
     default_model=None,
-    recipient="the Ollama server on this machine",
     base_url="http://localhost:11434/v1",
     # Ollama's OpenAI-compatible API does not support tool_choice.
     can_force_tool=False,
@@ -140,7 +134,6 @@ OPENAI_COMPATIBLE = ProviderSpec(
     package="openai",
     key_variables=(),
     default_model=None,
-    recipient="the server at --base-url",
 )
 
 PROVIDER_SPECS: dict[str, ProviderSpec] = {
@@ -199,9 +192,6 @@ def install_hint(spec: ProviderSpec) -> str:
         "StackDoctor's package on PyPI is stackdoctor-cli: the 'stackdoctor' package "
         "there is a different project."
     )
-
-
-INSTALL_HINT = install_hint(GEMINI)
 
 
 def provider_spec(name: str) -> ProviderSpec:
