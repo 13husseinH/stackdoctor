@@ -7,6 +7,37 @@ this repository.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-23
+
+StackDoctor is now one thing: careful, offline checks for Docker Compose, with no AI and
+no API key. `diagnose` is gone. `scan`, `validate`, `--live`, the JSON output, the GitHub
+Action and the MCP server stay.
+[How well it works](docs/accuracy.md) was measured on real problems, misses included, with
+1.1.0 and a version just before 2.0.
+
+### Upgrading from 1.x
+
+- **You use `diagnose`:** use `validate`, or connect your own AI app to the
+  [MCP server](docs/usage.md#mcp-server). To keep `diagnose`, stay on
+  `stackdoctor-cli==1.1.0`; it gets no further updates.
+- **You install an extra** (`stackdoctor-cli[gemini]`, `[openai]`, `[anthropic]`): install
+  `stackdoctor-cli`. The extras no longer exist, and no API key is
+  read any more, such as `STACKDOCTOR_GEMINI_API_KEY`. Delete keys that you made only for this.
+- **You fail CI on findings:** a project that passed can now fail.
+  - New errors: SD101, SD102, SD103, SD106 and SD112; with `--live` also SD201 and SD211;
+    with `--probe` also SD205 to SD207.
+  - New warnings, which only fail with `--fail-on warning`: SD104, SD109, SD110 and SD111.
+  - Fewer errors: an address from a shared `.env` file may now be listed as couldn't be
+    checked, and a stopped container is a warning.
+- **You use the GitHub Action:** its inputs and outputs are the same, but it can report
+  the new findings above. With `live: true` it also shows the last error line of a stopped
+  container in the log, the annotations and the job summary. Recognized secrets are
+  hidden, but not every secret is recognized: think of that in a public repository.
+- **You read the JSON:** `schema_version` stays 1 and no field was removed. New are the
+  rule IDs SD109 to SD112 and SD211; in `unchecked`, the reasons `shared_variable` and
+  `custom_dns` and the rule SD102; in `notices`, the kind `remote_docker`; and fields in
+  the services of `scan --json` and in the live evidence. Update a copy of the JSON Schema.
+
 ### Removed
 
 - `stackdoctor diagnose` and everything that belongs to it: the AI providers, their
@@ -27,8 +58,9 @@ this repository.
   the service it waits for (SD201), and one that lost the network it shares with a
   restarted or replaced container (SD211).
 - `validate` reads addresses in more places: connection strings
-  (`Host=db;Port=5432;...`), lists of Kafka brokers, and `*_SERVER`, `*_BROKER` and
-  `*_HOSTNAME` variables with a matching login.
+  (`Host=db;Port=5432;...`), lists of Kafka brokers, and `*_SERVER` and
+  `*_BROKER` variables of a database, mail server or broker with a matching login. Others,
+  and `*_HOSTNAME`, are listed as couldn't be checked if no service has that name.
 
 ### Fixed
 
@@ -37,18 +69,18 @@ this repository.
   live probes). It is listed as couldn't be checked, with the new reason
   `shared_variable`.
 - `validate` and `--live` no longer report these as problems: an unknown host of a
-  service with a private `dns` server or a `dns_search` domain (couldn't be checked, with the new reason
-  `custom_dns`), published ports of a Docker on another machine (a note), and a host name
+  service with a private `dns` server or a `dns_search` domain (couldn't be checked, with
+  the new reason `custom_dns`), published ports of a Docker on another machine (a note), and a host name
   whose lookup took too long (a note).
 - A container that was stopped, for example with `docker compose stop`, is now a warning
-  instead of an error (SD201, exit codes 130, 137 and 143), so `validate --live` exits
-  with 0. It stays an error after an `on-failure` policy gave up.
+  instead of an error (SD201, exit codes 130, 137 and 143), so on
+  its own it no longer makes `validate --live` exit with 1. It stays an error after an `on-failure` policy gave up.
 - A very long value of a variable no longer slows `validate` down.
 
 ### Security
 
-- A password with spaces in a connection string (`Password=two words;`) is now hidden
-  completely.
+- A password with spaces or quotes in a connection string (`Password=two words;`) is now
+  hidden completely.
 - MySQL logins for Go without a protocol, `user:password@(db:3306)`, are now
   redacted.
 
@@ -346,7 +378,8 @@ See the [known issues of 1.1](https://github.com/13husseinH/stackdoctor/blob/v1.
 projects, and gpt-oss on Groq often failing to submit a no-problem answer,
 are left for after v1.0.
 
-[Unreleased]: https://github.com/13husseinH/stackdoctor/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/13husseinH/stackdoctor/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v2.0.0
 [1.1.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v1.1.0
 [1.0.1]: https://github.com/13husseinH/stackdoctor/releases/tag/v1.0.1
 [1.0.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v1.0.0

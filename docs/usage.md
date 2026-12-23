@@ -142,8 +142,9 @@ They also appear when there is no active service, when no connection was found,
 and when the project has `jobs` or `pre_start` steps, which are not read yet.
 
 **Strict checks against an old copy of the JSON Schema fail.** The schema allows
-no unknown fields, so a copy from version 1.0.1 or earlier rejects `unchecked`,
-`unchecked_count`, `checked` and `notices`. Update the copy.
+no unknown fields or values. A copy from 1.0.1 or earlier rejects `unchecked`,
+`unchecked_count`, `checked` and `notices`, and one from 1.1.0 rejects the reasons
+`shared_variable` and `custom_dns` and the notice `remote_docker`. Update the copy.
 
 ### What it checks, and what it doesn't
 

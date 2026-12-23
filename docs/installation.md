@@ -25,7 +25,7 @@ open a new terminal.
 From GitHub:
 
 ```bash
-uv tool install "stackdoctor-cli @ git+https://github.com/13husseinH/stackdoctor@v1.1.0"
+uv tool install "stackdoctor-cli @ git+https://github.com/13husseinH/stackdoctor@v2.0.0"
 ```
 
 Next: [using StackDoctor](usage.md).

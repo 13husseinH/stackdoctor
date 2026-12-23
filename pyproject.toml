@@ -1,6 +1,6 @@
 [project]
 name = "stackdoctor-cli"
-version = "1.1.0"
+version = "2.0.0"
 description = "Careful, offline checks for Docker Compose projects. No AI, no API key."
 keywords = ["docker", "docker-compose", "compose", "linter", "validation", "devops", "networking", "mcp"]
 readme = "README.md"
