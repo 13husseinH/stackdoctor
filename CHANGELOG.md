@@ -58,8 +58,9 @@ Action and the MCP server stay.
   the service it waits for (SD201), and one that lost the network it shares with a
   restarted or replaced container (SD211).
 - `validate` reads addresses in more places: connection strings
-  (`Host=db;Port=5432;...`), lists of Kafka brokers, and `*_SERVER`, `*_BROKER` and
-  `*_HOSTNAME` variables with a matching login.
+  (`Host=db;Port=5432;...`), lists of Kafka brokers, and `*_SERVER` and
+  `*_BROKER` variables of a database, mail server or broker with a matching login. Others,
+  and `*_HOSTNAME`, are listed as couldn't be checked if no service has that name.
 
 ### Fixed
 
@@ -68,18 +69,18 @@ Action and the MCP server stay.
   live probes). It is listed as couldn't be checked, with the new reason
   `shared_variable`.
 - `validate` and `--live` no longer report these as problems: an unknown host of a
-  service with a private `dns` server or a `dns_search` domain (couldn't be checked, with the new reason
-  `custom_dns`), published ports of a Docker on another machine (a note), and a host name
+  service with a private `dns` server or a `dns_search` domain (couldn't be checked, with
+  the new reason `custom_dns`), published ports of a Docker on another machine (a note), and a host name
   whose lookup took too long (a note).
 - A container that was stopped, for example with `docker compose stop`, is now a warning
-  instead of an error (SD201, exit codes 130, 137 and 143), so `validate --live` exits
-  with 0. It stays an error after an `on-failure` policy gave up.
+  instead of an error (SD201, exit codes 130, 137 and 143), so on
+  its own it no longer makes `validate --live` exit with 1. It stays an error after an `on-failure` policy gave up.
 - A very long value of a variable no longer slows `validate` down.
 
 ### Security
 
-- A password with spaces in a connection string (`Password=two words;`) is now hidden
-  completely.
+- A password with spaces or quotes in a connection string (`Password=two words;`) is now
+  hidden completely.
 - MySQL logins for Go without a protocol, `user:password@(db:3306)`, are now
   redacted.
 
