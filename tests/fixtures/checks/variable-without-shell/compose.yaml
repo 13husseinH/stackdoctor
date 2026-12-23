@@ -1,0 +1,16 @@
+# SD111: the health check of db runs without a shell; the one of cache has one.
+name: stackdoctor-check-variable-without-shell
+
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      SA_PASSWORD: SD_FAKE_SENTINEL_CHECK_1111
+    healthcheck:
+      test: ["CMD", "sqlcmd", "-U", "sa", "-P", "$$SA_PASSWORD", "-Q", "SELECT 1"]
+  cache:
+    image: redis:7
+    environment:
+      REDIS_PASSWORD: SD_FAKE_SENTINEL_CHECK_1112
+    healthcheck:
+      test: ["CMD", "sh", "-c", "redis-cli -a $$REDIS_PASSWORD ping"]

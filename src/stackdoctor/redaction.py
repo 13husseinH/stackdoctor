@@ -2,7 +2,7 @@
 
 `docker compose config --format json` resolves environment variables, so its
 output can contain real credentials. Every value that leaves the core engine
-(CLI output, MCP tool results, logs, reports, AI prompts) must pass through
+(CLI output, MCP tool results, logs, reports) must pass through
 this module first.
 
 Design choices:
@@ -17,11 +17,15 @@ Design choices:
   redact defensively without corrupting each other's output.
 """
 
+import json
 import os
 import re
 import string
+import unicodedata
 from collections.abc import Collection, Iterable, Iterator, Mapping
-from typing import Any, NamedTuple
+from dataclasses import dataclass
+from typing import Any, NamedTuple, Self
+from urllib.parse import quote, unquote
 
 REDACTED = "[REDACTED]"
 
@@ -79,9 +83,9 @@ _NOT_A_PORT = re.compile(r":(?!\d{0,5}(?:[,;\"'`.!)\]}>]|$))")
 # A host with a domain or a port, and not a version such as `v1.2`.
 _FULL_HOST = re.compile(r"[\w\-]+(?:(?:\.[\w\-]+)*\.[A-Za-z]{2,}\b|:\d)")
 _LOOPBACK = frozenset({"localhost", "127.0.0.1"})
-# Logins outside URLs: `user:password@tcp(host)` (MySQL in Go) and
+# Logins outside URLs: `user:password@tcp(host)` (MySQL in Go, also without `tcp`) and
 # `jdbc:oracle:thin:user/password@host`.
-_GO_ADDRESS = re.compile(r"@(?:tcp|udp|unix)\d?\(")
+_GO_ADDRESS = re.compile(r"@(?:(?:tcp|udp|unix)\d?)?\(")
 _ORACLE_LOGIN = re.compile(r"jdbc:oracle:\w{1,16}:")
 # How far to look back for the start of a login, to bound the work.
 _MAX_LOGIN_LENGTH = 1024
@@ -109,9 +113,25 @@ _VALUE = re.compile(
     r"""\[REDACTED\](?=[}\])])|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'(?:\\''[^']*')*|"[^"]*"|'[^']*'|["'][^\n]*
         |\\+["'](?:[^"'\\]|\\(?!["'\\]))*+|\{[^{}\n]*\}
         |(?:[^\s,;&"'\\]|\\[ ]?|["'](?=[^\s"',;:&\])}<>])
-            |[,;&]++(?![\s"']|$|[A-Za-z_][A-Za-z0-9_.\-]*\s*[=:]))+""",
+            |[,;&]++(?![\s"']|$|[A-Za-z_][A-Za-z0-9_.\-]*\s*[=:]
+                |(?i:data\ source|initial\ catalog|user\ id)=))+""",
     re.VERBOSE | re.DOTALL,
 )
+# One setting of a connection string: `Password=two words;`. Its value is in quotes or
+# braces (written twice inside it), or ends where the next setting starts, not at a
+# space. The settings of Redis for .NET have `,` between them.
+_SETTING_KEY = r"\s{0,40}[A-Za-z_][\w.\-\s]{0,60}="
+_QUOTED_SETTING = (
+    r"""\s{0,40}(?:"(?:[^"]|"")*+"|'(?:[^']|'')*+'|\{(?:[^}]|\}\})*+\})(?=\s{0,40}(?:;|$))"""
+)
+_SETTING = re.compile(
+    rf"""(?:^\s{{0,40}}["']?|;)(?P<key>{_SETTING_KEY})"""
+    rf"(?P<value>{_QUOTED_SETTING}|(?:[^;]|;(?!\s*$|{_SETTING_KEY}))*)"
+)
+_COMMA_SETTING = re.compile(
+    rf",(?P<key>{_SETTING_KEY})(?P<value>(?:[^,;]|[,;](?!\s*$|{_SETTING_KEY}))*)"
+)
+_INNER_KEY = re.compile(_SETTING_KEY)
 _OPENING_QUOTE = re.compile(r"""\\*["']""")
 # Between `--password` and its value: a space, or the next item of a JSON list.
 _OPTION_GAP = re.compile(r"""[ \t]+(?=[^\s\-])|["']\s*,\s*(?=["'][^\-])""")
@@ -419,6 +439,23 @@ def _key_values(text: str, urls: Iterable[_Url]) -> Iterator[_Span]:
         position = value.end()
 
 
+def _settings(text: str) -> Iterator[_Span]:
+    """The values of sensitive settings in a connection string."""
+    patterns = [
+        pattern for sign, pattern in ((";", _SETTING), (",", _COMMA_SETTING)) if sign in text
+    ]
+    for pattern in patterns:
+        for setting in pattern.finditer(text):
+            key, (start, end) = setting["key"], setting.span("value")
+            # `ConnectionString=Password=x`: the setting is in the value of another one.
+            while not is_sensitive_key(key) and (inner := _INNER_KEY.match(text, start, end)):
+                key, start = inner[0], inner.end()
+            if is_sensitive_key(key):
+                while start < end and text[start].isspace():
+                    start += 1
+                yield start, end
+
+
 def _occurrences(text: str, known_values: Iterable[str]) -> Iterator[_Span]:
     for value in {v for v in known_values if len(v) >= _MIN_KNOWN_VALUE_LENGTH}:
         start = text.find(value)
@@ -459,26 +496,105 @@ def redact_text(text: str, known_values: Iterable[str] = (), *, one_value: bool 
     Pattern matching cannot catch every secret (for example a password passed
     as ``-pSECRET``), so prefer not to collect such text at all.
     """
-    urls = _urls(text, one_value=one_value)
     return _replace(
-        text,
-        [
-            *_url_secrets(text, urls),
-            *_other_logins(text),
-            *_recognizable(text),
-            *_key_values(text, urls),
-            *_occurrences(text, known_values),
-        ],
+        text, [*_secrets_in(text, one_value=one_value), *_occurrences(text, known_values)]
     )
+
+
+def _secrets_in(text: str, *, one_value: bool) -> Iterator[_Span]:
+    urls = _urls(text, one_value=one_value)
+    yield from _url_secrets(text, urls)
+    yield from _other_logins(text)
+    yield from _recognizable(text)
+    yield from _key_values(text, urls)
+    if one_value and "=" in text:
+        yield from _settings(text)
+
+
+# Colors, cursor movements, window titles and the like.
+_TERMINAL_CODE = re.compile(
+    r"\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)?|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b."
+)
+
+
+def plain_text(text: str) -> str:
+    """Without terminal codes and invisible characters. Other control characters become spaces."""
+    text = _TERMINAL_CODE.sub("", text)
+    return "".join(
+        char if char.isprintable() else "" if unicodedata.category(char) == "Cf" else " "
+        for char in text
+    )
+
+
+@dataclass(frozen=True, repr=False)
+class KnownSecrets:
+    """Secret values that can be hidden in a text, and are not meant to be read.
+
+    Printing this object shows none of them.
+    """
+
+    _values: frozenset[str] = frozenset()
+
+    @classmethod
+    def of(cls, values: Iterable[str]) -> Self:
+        """From ``values``, also in the other ways a program may write them."""
+        found: set[str] = set()
+        for value in values:
+            # Compose prints every `$` twice.
+            for text in {value, value.replace("$$", "$")}:
+                bare = text.strip().strip("\"'")
+                found |= {text, bare, unquote(bare)}
+                # A variable in the shell can have bytes that are not UTF-8.
+                found |= {quote(bare, safe, errors="surrogatepass") for safe in ("/", "")}
+                found |= {json.dumps(bare)[1:-1], repr(bare)[1:-1], bare.replace("'", "\\'")}
+                # As it is after `plain_text`.
+                found |= {plain_text(bare), " ".join(plain_text(bare).split())}
+                lines = (line.strip() for line in text.splitlines())
+                found |= {line for line in lines if len(line) >= _MIN_DISTINCTIVE_LENGTH}
+        return cls(frozenset(v for v in found if len(v) >= _MIN_KNOWN_VALUE_LENGTH))
+
+    def hide(self, text: str) -> str:
+        """Redact ``text``, and every one of these values in it."""
+        return redact_text(text, self._values)
+
+    def __repr__(self) -> str:
+        return f"KnownSecrets({len(self._values)} values)"
+
+
+# `mysql -pSECRET`. Not `-p5432`, which is a port.
+_SHORT_OPTION = re.compile(r"(?:^|\s)-[pPa](?!\d+(?:\s|$))([^\s\-=]\S*)")
+
+
+def secrets_in_config(value: object, key: str = "") -> Iterator[str]:
+    """Every value in a raw configuration that is, or looks like, a secret."""
+    if isinstance(value, dict):
+        for name, item in value.items():
+            yield from secrets_in_config(item, str(name))
+    elif isinstance(value, list):
+        # A command: an option and its value are two words.
+        yield from _secrets_in_text(" ".join(str(item) for item in value))
+        for item in value:
+            yield from secrets_in_config(item)
+    elif isinstance(value, str | int) and not isinstance(value, bool):
+        text = str(value)
+        if is_sensitive_key(key) and not key.upper().endswith("_FILE"):
+            yield text
+        yield from _secrets_in_text(text)
+
+
+def _secrets_in_text(text: str) -> Iterator[str]:
+    for start, end in _secrets_in(text, one_value=True):
+        yield text[start:end]
+    for option in _SHORT_OPTION.finditer(text):
+        yield option[1]
 
 
 def redact_json(value: Any, known_values: Iterable[str] = ()) -> Any:
     """Apply :func:`redact_text` to every string inside a JSON-like value.
 
-    Used as a last line of defense on collected evidence and on everything
-    sent to an AI provider. Keys are left alone: they are structural (service
-    names, field names), and replacing a subtree because its key looks
-    sensitive (a service called ``auth``) would break evidence paths.
+    Used as a last line of defense on collected evidence. Keys are left alone:
+    they are structural (service names, field names), and replacing a subtree
+    because its key looks sensitive (a service called ``auth``) would break evidence paths.
     Producers must still allowlist what they collect.
     """
     known = tuple(known_values)

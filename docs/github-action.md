@@ -29,13 +29,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: 13husseinH/stackdoctor@v1.1.0
+      - uses: 13husseinH/stackdoctor@v2.0.0
         with:
           path: deploy            # the directory with compose.yaml
 ```
 
 **Pin a release tag or, better, a full commit SHA**, for example
-`13husseinH/stackdoctor@<commit-sha> # v1.1.0`. There is no moving `v1`
+`13husseinH/stackdoctor@<commit-sha> # v2.0.0`. There is no moving `v1`
 tag. A commit SHA cannot be moved by anyone, so the code you reviewed is the
 code that runs.
 
@@ -50,7 +50,7 @@ config`, so no Docker daemon is needed unless `live` is on.
 | `path` | `.` | Directory of the Compose project, relative to the workspace. |
 | `files` | Compose's own lookup | Compose files, one per line, relative to `path` (like `-f`). |
 | `fail-on` | `error` | Lowest severity that fails the step: `error` or `warning`. |
-| `live` | `false` | `true` also checks the running containers: state, health, networks, published ports and known errors in PostgreSQL's logs. |
+| `live` | `false` | `true` also checks the running containers: state, health, networks, published ports, known errors in PostgreSQL's logs, and the last error line of a stopped container. Recognized secrets in that line are hidden, but [not every secret is recognized](known-issues.md#secrets-that-redaction-cannot-recognize), and in a public repository anyone can read it. |
 | `live-timeout` | 60 | Total seconds allowed for the live checks. |
 
 ## Outputs
@@ -72,7 +72,7 @@ Start the project first; the action only looks at it:
 ```yaml
       - name: Start the stack
         run: docker compose --project-directory deploy up -d --wait
-      - uses: 13husseinH/stackdoctor@v1.1.0
+      - uses: 13husseinH/stackdoctor@v2.0.0
         with:
           path: deploy
           live: "true"
@@ -116,45 +116,3 @@ The action's own workflow,
 [`action-selftest.yml`](../.github/workflows/action-selftest.yml), runs it on
 the test fixtures for every change: a healthy project, a faulty one, an
 invalid input, and a live project.
-
-## Optional: an AI diagnosis when validation fails
-
-The action never calls an AI model. If you want StackDoctor's agent to explain
-the failure, add a separate job that runs only when validation failed and
-only where your API key is available. This example uses Gemini; the
-[providers](providers.md) page lists the others.
-
-```yaml
-  diagnose:
-    needs: validate
-    # Only when validation failed, and not for pull requests from forks
-    # (they get no secrets).
-    if: failure() && github.event.pull_request.head.repo.fork != true
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-      - name: Diagnose with StackDoctor's agent
-        env:
-          STACKDOCTOR_GEMINI_API_KEY: ${{ secrets.STACKDOCTOR_GEMINI_API_KEY }}
-        run: |
-          uvx --from "stackdoctor-cli[gemini]==1.1.0" \
-            stackdoctor diagnose deploy --provider gemini --max-cost 0.05
-```
-
-- **The key** is a repository secret, read only from
-  `STACKDOCTOR_GEMINI_API_KEY`. GitHub masks it in logs, and StackDoctor
-  never prints it or passes it to its tool server.
-- **Data**: redacted configuration is sent to the provider you choose. On
-  the Gemini API free tier, Google may use what it receives to improve its
-  products.
-- **Cost** is capped per run (`--max-cost`, in USD, from the model's
-  published price). Every run is also bounded by tool calls, time and tokens.
-- **Never use `pull_request_target`** for this: it runs with secrets on code
-  from a fork.
-- The diagnosis is a supported explanation, not proof. Its claims cite the
-  collected evidence, and StackDoctor checks every citation.

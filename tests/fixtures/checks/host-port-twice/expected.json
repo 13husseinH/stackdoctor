@@ -1,0 +1,23 @@
+{
+  "findings": [
+    {
+      "rule_id": "SD109",
+      "severity": "warning",
+      "service": "stock",
+      "evidence": [
+        [
+          "services",
+          "orders",
+          "ports",
+          0
+        ],
+        [
+          "services",
+          "stock",
+          "ports",
+          0
+        ]
+      ]
+    }
+  ]
+}

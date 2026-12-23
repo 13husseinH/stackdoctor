@@ -22,14 +22,10 @@ uv tool install stackdoctor-cli    # later: uv tool upgrade stackdoctor-cli
 If your shell cannot find `stackdoctor` afterwards, run `uv tool update-shell` and
 open a new terminal.
 
-For [AI diagnosis](usage.md#diagnosing-with-ai), install the extra for your
-[provider](providers.md) too. Several can be combined, as in
-`"stackdoctor-cli[gemini,openai]"`.
-
 From GitHub:
 
 ```bash
-uv tool install "stackdoctor-cli @ git+https://github.com/13husseinH/stackdoctor@v1.1.0"
+uv tool install "stackdoctor-cli @ git+https://github.com/13husseinH/stackdoctor@v2.0.0"
 ```
 
 Next: [using StackDoctor](usage.md).

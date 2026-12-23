@@ -15,14 +15,12 @@ from stackdoctor import cli
 
 ROOT = Path(__file__).parents[1]
 PROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-SENTENCE = (
-    "Finds broken connections between the services of a Docker Compose project. No AI needed."
-)
+SENTENCE = "Careful, offline checks for Docker Compose projects. No AI, no API key."
 USER_DOCS = [ROOT / "README.md", ROOT / "SECURITY.md", *sorted((ROOT / "docs").glob("*.md"))]
-# `stackdoctor@v1.2.3`, `# v1.2.3` after a StackDoctor commit, `stackdoctor-cli[x]==1.2.3`
+# `stackdoctor@v1.2.3`, `# v1.2.3` after a StackDoctor commit, `stackdoctor-cli==1.2.3`
 VERSIONS = re.compile(
     r"13husseinH/stackdoctor@(?:<commit-sha> # )?v(\d[\w.]*\w)"
-    r"|stackdoctor-cli(?:\[[\w,]+\])?==(\d[\w.]*\w)"
+    r"|stackdoctor-cli==(\d[\w.]*\w)"
 )
 
 
@@ -59,10 +57,8 @@ def test_dependencies_stop_before_the_next_major_version(name: str) -> None:
     assert ",<" in requirement or re.search(r"<\d+,", requirement)
 
 
-def test_extras_stop_before_the_next_major_version() -> None:
-    for extra in PROJECT["optional-dependencies"].values():
-        for requirement in extra:
-            assert "<" in requirement, requirement
+def test_there_is_nothing_else_to_install() -> None:
+    assert "optional-dependencies" not in PROJECT
 
 
 def test_the_help_says_what_live_reads() -> None:

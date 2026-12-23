@@ -1,0 +1,42 @@
+{
+  "findings": [
+    {
+      "rule_id": "SD110",
+      "severity": "warning",
+      "service": "exporter",
+      "evidence": [
+        [
+          "services",
+          "exporter",
+          "environment",
+          "DATA_SOURCE_NAME"
+        ],
+        [
+          "services",
+          "exporter",
+          "quoted_variables",
+          0
+        ]
+      ]
+    },
+    {
+      "rule_id": "SD110",
+      "severity": "warning",
+      "service": "exporter",
+      "evidence": [
+        [
+          "services",
+          "exporter",
+          "environment",
+          "PORT"
+        ],
+        [
+          "services",
+          "exporter",
+          "quoted_variables",
+          1
+        ]
+      ]
+    }
+  ]
+}

@@ -32,7 +32,7 @@ from typing import Literal
 
 from stackdoctor.evidence import format_ref
 from stackdoctor.models import Finding, Severity, UncheckedConnection, ValidationReport
-from stackdoctor.scope import format_checked, format_live, has_gaps
+from stackdoctor.scope import GAP_NOTICES, format_checked, format_live, has_gaps
 from stackdoctor.validation import count_connections, format_connection, result_line
 
 # Compose's own lookup order for the default file in a project directory.
@@ -99,9 +99,7 @@ def annotations(report: ValidationReport, file: str | None) -> list[str]:
     if has_gaps(report):
         # Not a finding, so it never fails the run, but it must not look like a pass.
         reasons = [str(format_live(report))]
-        reasons += [
-            n.message for n in report.notices if n.kind in ("probe_failed", "log_unreadable")
-        ]
+        reasons += [notice.message for notice in report.notices if notice.kind in GAP_NOTICES]
         properties = [*location, "title=StackDoctor"]
         message = "\n".join(reasons)[:MAX_MESSAGE]
         lines.append(f"::warning {','.join(properties)}::{escape_data(message)}")
@@ -164,7 +162,11 @@ def summary(report: ValidationReport) -> str:
     if report.unchecked:
         lines += _unchecked_table(report)
     if report.findings or report.unchecked:
-        lines += ["The evidence is from the configuration, with secrets redacted.", ""]
+        lines += [
+            "The evidence is from the configuration and, with live checks, from Docker and "
+            "container logs. Secrets are redacted.",
+            "",
+        ]
     return "\n".join(lines).rstrip("\n") + "\n"
 
 

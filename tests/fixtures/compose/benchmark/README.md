@@ -1,10 +1,9 @@
-# Benchmark scenario fixtures (M6)
+# Harder test projects
 
-The benchmark's own scenarios: healthy decoys, faults no rule detects, and
-projects with two faults. The catalog and the scoring are in
-[`docs/benchmark.md`](../../../../docs/benchmark.md). The benchmark also uses
-the eight fault scenarios in [`../faults`](../faults) and the healthy
-[`../basic`](../basic) project.
+Projects that look wrong but work, faults no rule detects, and projects with two
+faults. They were made for the benchmark of the
+[removed AI diagnosis](../../../../docs/benchmark.md), and still test what `validate`
+reports, and that it stays quiet when it should.
 
 Each directory holds, like the fault fixtures:
 
@@ -17,7 +16,6 @@ Each directory holds, like the fault fixtures:
 - `expected.json`: the exact findings `stackdoctor validate` reports. For a
   scenario no rule covers that is an empty list. `self-localhost` also lists
   the connection `validate` couldn't check.
-- `answer.json`: the answer key the benchmark scores against.
 
 To recapture after editing a `compose.yaml`, run this in its directory:
 

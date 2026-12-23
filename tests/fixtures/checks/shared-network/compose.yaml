@@ -1,0 +1,19 @@
+# SD112: cache has no name of its own, and jobs cannot publish a port.
+name: stackdoctor-check-shared-network
+
+services:
+  vpn:
+    image: example/vpn:1.0
+  cache:
+    image: redis:7
+    network_mode: service:vpn
+  jobs:
+    image: example/jobs:1.0
+    network_mode: service:vpn
+    ports: ["8080:8080"]
+    environment:
+      REDIS_URL: redis://localhost:6379
+  web:
+    image: example/web:1.0
+    environment:
+      CACHE_URL: redis://:SD_FAKE_SENTINEL_CHECK_1121@cache:6379

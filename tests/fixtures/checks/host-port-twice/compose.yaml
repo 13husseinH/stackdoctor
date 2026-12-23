@@ -1,0 +1,15 @@
+# SD109: both databases publish 3306. The other ports do not clash.
+name: stackdoctor-check-host-port-twice
+
+services:
+  orders:
+    image: mysql:8.4
+    environment: {MYSQL_ROOT_PASSWORD: SD_FAKE_SENTINEL_CHECK_1091}
+    ports: ["3306:3306", "8000-8001:8000-8001", "53:53/udp"]
+  stock:
+    image: mysql:8.4
+    ports: ["127.0.0.1:3306:3306", "8002:8000", "53:53/tcp"]
+  debug:
+    image: mysql:8.4
+    profiles: [debug]
+    ports: ["8000:8000"]

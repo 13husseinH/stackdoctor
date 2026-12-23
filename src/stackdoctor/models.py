@@ -25,11 +25,12 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue,
+    PrivateAttr,
     field_validator,
     model_validator,
 )
 
-from stackdoctor.redaction import redact_environment, redact_json
+from stackdoctor.redaction import KnownSecrets, redact_environment, redact_json
 
 # Version of the `ValidationReport` JSON shape (docs/schema/). Bump it when a
 # field is removed or changes meaning; adding an optional field does not.
@@ -73,6 +74,9 @@ class Healthcheck(_Model):
     interval: str | None = None
     timeout: str | None = None
     retries: int | None = None
+    # Variables of the service that the test receives as text (`$NAME`), because it
+    # runs without a shell. See `stackdoctor.literals`.
+    unexpanded: tuple[str, ...] = ()
 
 
 class Service(_Model):
@@ -102,6 +106,8 @@ class Service(_Model):
     # `extra_hosts` (never the addresses) and `external_links` (the alias, if any).
     extra_hosts: tuple[str, ...] = ()
     external_links: tuple[str, ...] = ()
+    # Whether it has `dns` or `dns_search`, so names can come from another DNS server.
+    custom_dns: bool = False
     # Equality labels for secret values, per environment variable: equal values
     # share a label within one project ("secret-1", "secret-2", ...). Only the
     # labels are kept, never the values or hashes of them, so they reveal which
@@ -115,6 +121,10 @@ class Service(_Model):
     has_init_scripts: bool = False
     runs_other_program: bool = False
     command_port: int | None = None
+    # How many containers the project asks for. None if it does not say.
+    scale: int | None = None
+    # Variables whose value has quotes around it that are part of the value.
+    quoted_variables: tuple[str, ...] = ()
 
     @field_validator("environment")
     @classmethod
@@ -181,6 +191,8 @@ UncheckedReason = Literal[
     "hidden_address",
     "empty_host",
     "customized_postgres",
+    "shared_variable",
+    "custom_dns",
 ]
 
 
@@ -214,6 +226,16 @@ class ComposeProject(_Model):
     # Containers StackDoctor does not read.
     jobs: int = 0
     pre_start_steps: int = 0
+    # To hide the project's secrets in text from its containers. Private: it is in no
+    # output, and does not show what it holds.
+    _known_secrets: KnownSecrets = PrivateAttr(default_factory=KnownSecrets)
+
+    @property
+    def known_secrets(self) -> KnownSecrets:
+        return self._known_secrets
+
+    def remember_secrets(self, secrets: KnownSecrets) -> None:
+        self._known_secrets = secrets
 
 
 class Severity(StrEnum):
@@ -226,7 +248,9 @@ EvidenceSource = Literal[
     "container_inspect",  # allowlisted fields of `docker inspect` / `docker compose ps`
     "host_probe",  # a check run from the host, such as a TCP connect to a published port
     "network_probe",  # a check run from a probe container inside a project network
-    "container_log",  # normalized events matched in container logs, never raw lines
+    # normalized events matched in container logs, or one redacted error line of a
+    # container that stopped (`stackdoctor.errorlog`)
+    "container_log",
 ]
 
 
@@ -295,7 +319,7 @@ class UncheckedConnection(_Model):
     variable: str
     host: str | None  # None if redaction hides it, empty if the address has none
     port: int | None = None
-    rule_id: Literal["SD101", "SD104", "SD106", "SD108"]
+    rule_id: Literal["SD101", "SD102", "SD104", "SD106", "SD108"]
     reason: UncheckedReason
     message: str
     hint: str | None = None
@@ -331,6 +355,7 @@ class Notice(_Model):
         "replicas",
         "log_unreadable",
         "probe_failed",
+        "remote_docker",
     ]
     message: str
     names: tuple[str, ...] = ()

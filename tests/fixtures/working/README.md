@@ -4,8 +4,8 @@ Compose projects that work, but contain host names or localhost addresses that
 look like mistakes. `validate` must pass on all of them, even with
 `--fail-on warning`, and must say what it couldn't check.
 
-They are not in `tests/fixtures/compose/`, because every capture there is also
-a benchmark scenario.
+They are kept apart from the test projects in `tests/fixtures/compose/`, most of
+which have a fault.
 
 Each folder has `compose.yaml`, the captured output of
 `docker compose config --format json` (`config.json`), and `expected.json` with
