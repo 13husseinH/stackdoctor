@@ -335,7 +335,7 @@ The first release: StackDoctor's core, milestones M0 to M7.
 
 ### Known issues
 
-See [docs/known-issues.md](docs/known-issues.md): false alarms on healthy
+See the [known issues of 1.1](https://github.com/13husseinH/stackdoctor/blob/v1.1.0/docs/known-issues.md): false alarms on healthy
 projects, and gpt-oss on Groq often failing to submit a no-problem answer,
 are left for after v1.0.
 

@@ -13,8 +13,8 @@ The code, its documentation and the full write-ups are still in the
 ## Why it was removed
 
 StackDoctor now has one job: careful, offline checks for Docker Compose. A small tool
-is easier to trust, explain and maintain. `diagnose` needed an API key, sent the redacted
-configuration to a provider, could answer differently each time, and meant keeping up
+is easier to trust, explain and maintain. `diagnose` usually needed an API key and
+sent the redacted configuration to a provider, could answer differently each time, and meant keeping up
 with several providers, their models and their prices.
 
 It was not removed because it found nothing: it found faults that no rule covers. If you
@@ -50,4 +50,5 @@ wrong answer as right. The instructions changed again in 1.1 and were not measur
 
 Every recorded run is in
 [`benchmarks/results/`](https://github.com/13husseinH/stackdoctor/tree/main/benchmarks/results),
-unchanged.
+unchanged. How they were scored is on the
+[benchmark page of 1.1](https://github.com/13husseinH/stackdoctor/blob/v1.1.0/docs/benchmark.md).

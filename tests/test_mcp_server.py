@@ -3,12 +3,15 @@
 import asyncio
 import json
 import os
+import shutil
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
-from mcp import Client
+from mcp import Client, StdioServerParameters
+from mcp.client.stdio import stdio_client
 from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent
 from typer.testing import CliRunner
@@ -592,3 +595,38 @@ def test_compose_errors_do_not_name_the_root(
     assert str(root.resolve().parent) not in text
     assert "<root>" in text
     assert "missing.env not found" in text
+
+
+async def _tools_of_the_real_server(root: Path, *options: str) -> list[str]:
+    """Start the installed command in ``root``, as an AI app does, and ask for its tools."""
+    command = shutil.which("stackdoctor", path=str(Path(sys.executable).parent))
+    assert command is not None
+    arguments = ["mcp", "--root", str(root), *options]
+    server = StdioServerParameters(command=command, args=arguments, cwd=root)
+    async with asyncio.timeout(60), Client(stdio_client(server)) as client:
+        return [tool.name for tool in (await client.list_tools()).tools]
+
+
+@pytest.mark.parametrize(
+    ("options", "tools"),
+    [
+        ([], [TOOL, VALIDATE_TOOL, RUNTIME_TOOL]),
+        (["--no-live-tools"], [TOOL, VALIDATE_TOOL]),
+    ],
+)
+def test_the_real_server_answers_over_stdio(
+    options: list[str], tools: list[str], tmp_path: Path
+) -> None:
+    assert asyncio.run(_tools_of_the_real_server(tmp_path, *options)) == tools
+
+
+@pytest.mark.parametrize("planted", ["stackdoctor/__init__.py", "secrets.py", "mcp.py"])
+def test_python_files_of_the_project_are_never_run(planted: str, tmp_path: Path) -> None:
+    # An app may start the server inside the project, which is untrusted.
+    module = tmp_path / planted
+    module.parent.mkdir(exist_ok=True)
+    marker = tmp_path / "was-run"
+    module.write_text(f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8")
+
+    assert asyncio.run(_tools_of_the_real_server(tmp_path))
+    assert not marker.exists()
