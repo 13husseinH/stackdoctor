@@ -12,7 +12,8 @@ this repository.
 StackDoctor is now one thing: careful, offline checks for Docker Compose, with no AI and
 no API key. `diagnose` is gone. `scan`, `validate`, `--live`, the JSON output, the GitHub
 Action and the MCP server stay.
-[How well it works](docs/accuracy.md) is now measured on real problems, misses included.
+[How well it works](docs/accuracy.md) was measured on real problems, misses included, with
+1.1.0 and a version just before 2.0.
 
 ### Upgrading from 1.x
 
@@ -22,14 +23,20 @@ Action and the MCP server stay.
 - **You install an extra** (`stackdoctor-cli[gemini]`, `[openai]`, `[anthropic]`): install
   `stackdoctor-cli`. The extras no longer exist, and no API key is
   read any more, such as `STACKDOCTOR_GEMINI_API_KEY`. Delete keys that you made only for this.
-- **You fail CI on findings:** the new checks, and addresses that are now read, can give
-  an error in a project that passed (SD101, SD102, SD103, SD106 and SD112; with `--live`
-  also SD201 and SD211). A stopped container is now a warning, so it only fails with
-  `--fail-on warning`.
-- **You read the JSON:** `schema_version` stays 1 and no field was removed, but there are
-  new values: in `unchecked`, the reasons `shared_variable` and `custom_dns` and the rule
-  SD102; in `notices`, the kind `remote_docker`. Update a copy of the JSON Schema.
-- **You use the GitHub Action:** nothing to change but the version.
+- **You fail CI on findings:** a project that passed can now fail.
+  - New errors: SD101, SD102, SD103, SD106 and SD112; with `--live` also SD201 and SD211;
+    with `--probe` also SD205 to SD207.
+  - New warnings, which only fail with `--fail-on warning`: SD104, SD109, SD110 and SD111.
+  - Fewer errors: an address from a shared `.env` file may now be listed as couldn't be
+    checked, and a stopped container is a warning.
+- **You use the GitHub Action:** its inputs and outputs are the same, but it can report
+  the new findings above. With `live: true` it also shows the last error line of a stopped
+  container in the log, the annotations and the job summary. Recognized secrets are
+  hidden, but not every secret is recognized: think of that in a public repository.
+- **You read the JSON:** `schema_version` stays 1 and no field was removed. New are the
+  rule IDs SD109 to SD112 and SD211; in `unchecked`, the reasons `shared_variable` and
+  `custom_dns` and the rule SD102; in `notices`, the kind `remote_docker`; and fields in
+  the services of `scan --json` and in the live evidence. Update a copy of the JSON Schema.
 
 ### Removed
 
