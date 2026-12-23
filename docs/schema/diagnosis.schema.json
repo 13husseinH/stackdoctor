@@ -720,7 +720,8 @@
             "browser_or_container",
             "hidden_address",
             "empty_host",
-            "customized_postgres"
+            "customized_postgres",
+            "shared_variable"
           ],
           "title": "Reason",
           "type": "string"
@@ -728,6 +729,7 @@
         "rule_id": {
           "enum": [
             "SD101",
+            "SD102",
             "SD104",
             "SD106",
             "SD108"

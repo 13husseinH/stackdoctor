@@ -189,6 +189,7 @@ UncheckedReason = Literal[
     "hidden_address",
     "empty_host",
     "customized_postgres",
+    "shared_variable",
 ]
 
 
@@ -315,7 +316,7 @@ class UncheckedConnection(_Model):
     variable: str
     host: str | None  # None if redaction hides it, empty if the address has none
     port: int | None = None
-    rule_id: Literal["SD101", "SD104", "SD106", "SD108"]
+    rule_id: Literal["SD101", "SD102", "SD104", "SD106", "SD108"]
     reason: UncheckedReason
     message: str
     hint: str | None = None

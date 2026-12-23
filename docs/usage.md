@@ -120,6 +120,7 @@ They are not problems: they never change the exit code, even with
 | `empty_host` | The address has a login and a port, but no host, often because a variable is not set. |
 | `customized_postgres` | The user, password or database does not match the PostgreSQL service, but that service has init scripts, its own command or build, or an image other than the official one, and may be set up differently. |
 | `hidden_address` | The address is hidden because its variable is named like a secret (`AUTH_URL`, `*_DSN`), or because a part of it may be a password. |
+| `shared_variable` | Several services have the same variable with the same value, as with a shared `.env` file, and nothing shows that this one uses it. |
 | `browser_or_container` | A web address on `localhost` is right for a browser on your machine, and wrong for another container. |
 
 A host listed in the service's `extra_hosts` or `external_links` is known, and
@@ -144,8 +145,9 @@ no unknown fields, so a copy from version 1.0.1 or earlier rejects `unchecked`,
 
 ### What it checks, and what it doesn't
 
-`validate` reads connection URLs and `*_HOST`, `*_ADDR` or `*_ADDRESS` variables,
-and checks hosts, networks, ports, health check conditions and PostgreSQL logins.
+`validate` reads connection URLs, connection strings (`Host=db;Port=5432;...`),
+lists of Kafka brokers, and `*_HOST`, `*_ADDR` or `*_ADDRESS` variables. It reads
+`*_SERVER`, `*_BROKER` and `*_HOSTNAME` only with a matching login or port. It checks hosts, networks, ports, health check conditions and PostgreSQL logins.
 It also checks host ports that are used twice, quotes in values, `$$NAME` in health
 checks, and shared networks. "No problems found" covers only these. It does not see:
 
@@ -159,7 +161,7 @@ that fails at runtime.
 
 | Rule | Finds | Severity |
 |---|---|---|
-| SD101 | A connection URL or `*_HOST` naming a host no service answers to (with a hint) | error |
+| SD101 | A connection URL, connection string or `*_HOST` naming a host no service answers to (with a hint) | error |
 | SD102 | A service referring to another one it shares no network with | error |
 | SD103 | A published host port used between containers (or PostgreSQL on an undeclared port) | error (warning) |
 | SD104 | `localhost` used to reach another service, such as a database | warning |

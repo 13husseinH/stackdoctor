@@ -87,7 +87,9 @@ before any rule runs. Each reference to an unknown or loopback host gets a
 verdict: a problem, fine, or unchecked with a reason. SD101, SD104, the
 report's `unchecked` list and the choice of hosts to probe all use it. An
 unchecked connection is not a finding with a lower severity, because everything
-that reads findings would treat it as a problem. A false error costs more trust
+that reads findings would treat it as a problem. A variable that several
+services share, usually from one `env_file`, says little about which of them uses
+it, so without another sign it is unchecked too. A false error costs more trust
 than a missed problem, and a gap is always stated.
 
 **Scope.** A report also says how many services and connections were checked, and

@@ -510,3 +510,21 @@ def test_probe_requires_live() -> None:
 
     assert result.exit_code == 2
     assert "--probe requires --live" in result.output
+
+
+def test_an_address_that_a_service_may_not_use_is_not_probed() -> None:
+    shared = {"CACHE_URL": "redis://db:6379"}
+    compose = parse_compose_config(
+        {
+            "name": "shop",
+            "services": {
+                "api": {"environment": shared, "networks": {"backend": None, "frontend": None}},
+                "web": {"environment": shared, "networks": {"frontend": None}},
+                "db": {"image": "redis:8", "networks": {"backend": None}},
+            },
+            "networks": {name: {"name": f"shop_{name}"} for name in ("backend", "frontend")},
+        }
+    )
+    docker = Docker(running("api"), running("web"), running("db"))
+
+    assert [source for source, _ in probe(docker, compose).probes] == ["api"]

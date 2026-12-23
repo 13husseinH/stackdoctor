@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from stackdoctor.dependencies import (
     HostReference,
     find_host_references,
+    listens_on,
     network_owner,
 )
 from stackdoctor.evidence import make_evidence
@@ -44,6 +45,7 @@ from stackdoctor.references import (
     likely_service,
     networking,
     similar_name_hint,
+    unchecked_references,
 )
 
 Rule = Callable[[ComposeProject], Iterable[Finding]]
@@ -110,7 +112,10 @@ def no_shared_network(project: ComposeProject) -> Iterable[Finding]:
     """SD102: a service refers to another one it shares no network with."""
     services = {service.name: service for service in project.services}
     by_pair: dict[tuple[str, str], list[HostReference]] = {}
+    unchecked = unchecked_references(project)
     for ref in find_host_references(project.services):
+        if ref in unchecked:
+            continue
         if ref.target and ref.target != ref.source and not ref.mapped:
             by_pair.setdefault((ref.source, ref.target), []).append(ref)
 
@@ -195,7 +200,7 @@ def host_port_used_internally(project: ComposeProject) -> Iterable[Finding]:
             continue  # its own public address, or a port on the host
         target = services[ref.target]
         known_ports = container_ports(target)
-        if ref.port in known_ports:
+        if ref.port in known_ports or listens_on(target, ref.port):
             continue
         published = [
             index
@@ -221,18 +226,18 @@ def host_port_used_internally(project: ComposeProject) -> Iterable[Finding]:
                 ),
             )
         elif is_postgres(target) and not customization(target):
-            listens_on = target.command_port or POSTGRES_DEFAULT_PORT
+            default_port = target.command_port or POSTGRES_DEFAULT_PORT
             yield Finding(
                 rule_id="SD103",
                 severity=Severity.WARNING,
                 title=f"{ref.target} probably does not listen on {ref.port}",
                 message=(
                     f"{ref.variable} connects to {ref.target}:{ref.port}, but {ref.target} runs "
-                    f"PostgreSQL, which listens on {listens_on} unless configured "
+                    f"PostgreSQL, which listens on {default_port} unless configured "
                     "otherwise, and the Compose file declares no other port for it."
                 ),
                 service=ref.source,
-                hint=f"Use {ref.target}:{listens_on}, or declare the port it uses.",
+                hint=f"Use {ref.target}:{default_port}, or declare the port it uses.",
                 evidence=(
                     _env_evidence(project, ref),
                     make_evidence(project, "services", ref.target, "image"),
