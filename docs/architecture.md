@@ -72,7 +72,8 @@ that was fully redacted (for example under a `*_DSN` key) is not analyzed.
 - *Declared* dependencies come from `depends_on`, `links` and
   `network_mode: service:<name>`.
 - *Inferred* dependencies come from environment variables: URLs anywhere in a
-  value, and `*_HOST` / `*_ADDR` variables with an optional matching `*_PORT`.
+  value, connection strings, lists of Kafka brokers, and `*_HOST` / `*_ADDR`
+  variables with an optional matching `*_PORT`.
   Bind and listen variables, and a bare `HOST`, are ignored, because they name
   the server's own address.
 - A host matches a service by service name, network alias, container name, or
@@ -87,7 +88,9 @@ before any rule runs. Each reference to an unknown or loopback host gets a
 verdict: a problem, fine, or unchecked with a reason. SD101, SD104, the
 report's `unchecked` list and the choice of hosts to probe all use it. An
 unchecked connection is not a finding with a lower severity, because everything
-that reads findings would treat it as a problem. A false error costs more trust
+that reads findings would treat it as a problem. A variable that several
+services share, usually from one `env_file`, says little about which of them uses
+it, so without another sign it is unchecked too. A false error costs more trust
 than a missed problem, and a gap is always stated.
 
 **Scope.** A report also says how many services and connections were checked, and

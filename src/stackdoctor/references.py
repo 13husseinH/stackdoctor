@@ -12,7 +12,7 @@ The order of the checks matters: the first one that applies wins.
 
 import difflib
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -22,6 +22,8 @@ from stackdoctor.dependencies import (
     declared_ports,
     find_host_references,
     is_listen_variable,
+    link_names,
+    listens_on,
     names_only_outside_hosts,
     network_owner,
 )
@@ -112,7 +114,8 @@ Outcome = Literal["problem", "unchecked", "fine"]
 
 @dataclass(frozen=True)
 class Assessment:
-    """The verdict on one reference to an unknown, loopback or empty host."""
+    """The verdict on one reference to an unknown, loopback or empty host, or to a
+    service that is out of reach."""
 
     reference: HostReference
     outcome: Outcome
@@ -121,16 +124,25 @@ class Assessment:
 
 
 def assess_references(project: ComposeProject) -> tuple[Assessment, ...]:
-    """Judge every reference that matches no service, in reference order."""
+    """Judge every reference that matches no service, in reference order.
+
+    One to a service is only in the result if it cannot be judged.
+    """
     services = {service.name: service for service in project.services}
+    references = find_host_references(project.services)
     assessments = []
-    for ref in find_host_references(project.services):
+    for ref in references:
+        verdict: tuple[Outcome, UncheckedReason | None]
         if ref.category == "unknown":
             verdict = _unknown_host(project, services, ref)
+            if verdict[0] == "problem" and not _is_used(project, references, ref):
+                verdict = "unchecked", "shared_variable"
         elif ref.category == "loopback":
             verdict = _loopback_host(services, ref)
         elif ref.category == "empty":
             verdict = "unchecked", "empty_host"
+        elif out_of_reach(services, ref) and not _is_used(project, references, ref):
+            verdict = "unchecked", "shared_variable"
         else:
             continue
         outcome, reason = verdict
@@ -138,11 +150,13 @@ def assess_references(project: ComposeProject) -> tuple[Assessment, ...]:
     return tuple(assessments)
 
 
+def unchecked_references(project: ComposeProject) -> set[HostReference]:
+    return {item.reference for item in assess_references(project) if item.outcome == "unchecked"}
+
+
 def checked_connections(project: ComposeProject) -> int:
     """The number of different connections in the project that were judged."""
-    unchecked = {
-        item.reference for item in assess_references(project) if item.outcome == "unchecked"
-    }
+    unchecked = unchecked_references(project)
     return len(
         {
             (ref.source, ref.variable, ref.host, ref.port)
@@ -334,6 +348,54 @@ def _unknown_host(
     return "problem", None
 
 
+def out_of_reach(services: Mapping[str, Service], ref: HostReference) -> bool:
+    """Whether ``ref`` names another service, but the name does not work from its source."""
+    if ref.target is None or ref.target == ref.source or ref.mapped:
+        return False
+    source, target = networking(services, ref.source), networking(services, ref.target)
+    if source is None or target is None:
+        return False  # a network mode StackDoctor does not model
+    return "compose" not in (source[0], target[0]) or source[1].isdisjoint(target[1])
+
+
+def _sharing(project: ComposeProject, ref: HostReference) -> list[str]:
+    """The services that have the same variable with the same value."""
+    values = {service.name: service.environment.get(ref.variable) for service in project.services}
+    return [name for name, value in values.items() if value == values[ref.source]]
+
+
+def _is_used(
+    project: ComposeProject, references: Sequence[HostReference], ref: HostReference
+) -> bool:
+    """Whether the service probably uses an address, and does not only have it.
+
+    Compose copies all variables of an `env_file` into each service that has it. Then
+    only a service that needs the one that is meant counts as using the address.
+    """
+    sharing = _sharing(project, ref)
+    if len(sharing) == 1:
+        return True
+    if ref.target is None and any(
+        other.host == ref.host and (other.target or other.mapped)
+        for other in references
+        if other.variable == ref.variable and other.source in sharing
+    ):
+        return False  # the name is right for another service
+    source = next(service for service in project.services if service.name == ref.source)
+    needed = {dependency.service for dependency in source.depends_on}
+    needed.update(link_names(source).values())
+    return (ref.target or _meant_service(project, ref)) in needed
+
+
+def _meant_service(project: ComposeProject, ref: HostReference) -> str | None:
+    close = close_name(project, ref.host)
+    for service in project.services:
+        aliases = (alias for names in service.network_aliases.values() for alias in names)
+        if close and close in (service.name, service.container_name, service.hostname, *aliases):
+            return service.name
+    return likely_service(project, ref)
+
+
 def _is_default_container_name(project: ComposeProject, service: str, host: str) -> bool:
     """Whether ``host`` is a name Compose gives this service's containers.
 
@@ -358,8 +420,13 @@ def _loopback_host(
     if not _is_clear(ref):
         return "unchecked", "unclear_connection"
     listening = [name for name, service in services.items() if ref.port in declared_ports(service)]
-    if listening == [ref.source]:
+    if listening == [ref.source] or listens_on(services[ref.source], ref.port):
         return "fine", None  # the service itself, and no other one is meant
+    if ref.form == "brokers":  # a broker's own tools also use such a variable
+        if ref.port in declared_ports(services[ref.source]):
+            return "fine", None
+        if ref.source in listening or len(listening) != 1:
+            return "unchecked", "unclear_connection"
     return "problem", None
 
 
@@ -368,6 +435,9 @@ def _describe(
 ) -> UncheckedConnection:
     """Put one unjudged reference into words, with its evidence."""
     message, hint, cause = _explain(project, ref, reason)
+    rule_id: Literal["SD101", "SD102", "SD104"] = "SD101"
+    if ref.category in ("loopback", "service"):
+        rule_id = "SD104" if ref.category == "loopback" else "SD102"
     evidence = [make_evidence(project, "services", ref.source, "environment", ref.variable)]
     if cause:
         evidence.append(make_evidence(project, *cause))
@@ -376,7 +446,7 @@ def _describe(
         variable=ref.variable,
         host=ref.host,
         port=ref.port,
-        rule_id="SD104" if ref.category == "loopback" else "SD101",
+        rule_id=rule_id,
         reason=reason,
         message=message,
         hint=hint,
@@ -416,6 +486,19 @@ def _explain(
         return (
             f"The address in {ref.variable} has a login and a port, but no host.",
             "If the host comes from a variable, check that the variable is set.",
+            (),
+        )
+    if reason == "shared_variable":
+        having = _sharing(project, ref)
+        problem = (
+            f"{ref.source} shares no network with {ref.target}."
+            if ref.target
+            else f'no service here answers to "{ref.host}".'
+        )
+        return (
+            f"{ref.variable} has the same value in {', '.join(having[:-1])} and {having[-1]}, so "
+            f"it may come from a shared file. If {ref.source} uses it: {problem}",
+            None if ref.target else similar_name_hint(project, ref.host),
             (),
         )
     meant = likely_service(project, ref) if ref.category == "loopback" else None
@@ -483,7 +566,9 @@ def _explain(
     return (
         f"{ref.variable} may not be a connection: "
         + (
-            "it has no matching user or password setting."
+            "it can also mean something else."
+            if ref.form != "plain"
+            else "it has no matching user or password setting."
             if ref.scheme is None
             else f'"{ref.scheme}" is not a connection type StackDoctor knows.'
         ),
@@ -500,6 +585,8 @@ def _is_clear(ref: HostReference) -> bool:
     type, a port or a login is not enough either: `docker://node:16` is an image,
     and `discord://token@123` is a chat.
     """
+    if ref.form != "plain":
+        return ref.form != "guess"
     if ref.scheme is None:
         return ref.has_login
     if _scheme(ref) in STORAGE_SCHEMES:

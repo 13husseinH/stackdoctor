@@ -19,8 +19,22 @@ this repository.
   the service it waits for (SD201), and one that lost the network it shares with a
   restarted or replaced container (SD211).
 
+- `validate` reads addresses in more places: connection strings
+  (`Host=db;Port=5432;...`), lists of Kafka brokers, and `*_SERVER`, `*_BROKER` and
+  `*_HOSTNAME` variables with a matching login.
+
+### Fixed
+
+- An address in a variable that several services share, for example from one `.env`
+  file, is no longer an error for services that may not use it (SD101, SD102 and
+  live probes). It is listed as couldn't be checked, with the new reason
+  `shared_variable`.
+- A very long value of a variable no longer slows `validate` down.
+
 ### Security
 
+- A password with spaces in a connection string (`Password=two words;`) is now hidden
+  completely.
 - MySQL logins for Go without a protocol, `user:password@(db:3306)`, are now
   redacted.
 

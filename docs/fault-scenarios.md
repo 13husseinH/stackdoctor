@@ -44,7 +44,8 @@ below (see [Runtime confirmation](#runtime-confirmation)).
 - **Why Compose accepts it.** Environment values are opaque strings to
   Compose.
 - **Detection.** The rule fires for a host in a connection URL or a
-  `*_HOST` / `*_ADDR` variable that is a single label (no dot), is not
+  `*_HOST` / `*_ADDR` variable (or another [setting it
+  reads](usage.md#what-it-checks-and-what-it-doesnt)) that is a single label (no dot), is not
   loopback or an IP address, and matches no service name, network alias,
   container name, `hostname` or `links` alias. In a URL with several hosts, each
   one is checked.
@@ -54,12 +55,17 @@ below (see [Runtime confirmation](#runtime-confirmation)).
   project.
 - **Not an error.** The connection is listed as
   ["couldn't check"](usage.md#connections-it-couldnt-check) when the host may
-  exist anyway (an inactive profile, an `external` network, `network_mode`), or
+  exist anyway (an inactive profile, an `external` network, `network_mode`),
+  when several services have the same variable with the same value, or
   when the setting is not clearly a connection. A URL is clear if it has a known
   type (`docker://node:16` is an image, not a connection); a bare `*_HOST` is
   clear if the service also has a matching user or password variable. Names from `extra_hosts` and
   `external_links`, default container names such as `shop-db-1`, and buckets in
   URLs such as `s3://`, are not reported.
+- **Shared variables.** Compose copies all variables of an `env_file` into each
+  service that has it, so having an address does not mean using it. Then only a
+  service that needs the one that is probably meant (`depends_on` or `links`) gets
+  the error. None does if the name works for another service that has the variable.
 - **Evidence.** The environment variable.
 - **Limits.** Hosts with a dot are treated as external and ignored. A name that
   only a container of another project provides, which that project
@@ -82,7 +88,8 @@ below (see [Runtime confirmation](#runtime-confirmation)).
   `none` (no service name). Unmodeled modes (`container:<id>`, loops) are
   skipped, and so is a name that the caller maps itself in `extra_hosts` or
   `external_links`. If several services answer to a name, the one on a common
-  network counts.
+  network counts. A variable that several services share is only reported for one
+  that has `depends_on` or `links` to the target, as for SD101.
 - **Hint.** A shared network, or what fits the `network_mode`, because Compose
   refuses `networks` next to it: a published port, `host.docker.internal`, or
   removing `none`.

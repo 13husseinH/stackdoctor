@@ -75,7 +75,7 @@ from stackdoctor.probes import (
     run_probe,
 )
 from stackdoctor.redaction import KnownSecrets
-from stackdoctor.references import assess_references
+from stackdoctor.references import assess_references, unchecked_references
 
 DEFAULT_BUDGET_SECONDS = 60.0
 TCP_TIMEOUT_SECONDS = 3.0
@@ -618,10 +618,12 @@ def _run_probes(
         if item.reference.category == "unknown"
         and (item.outcome == "problem" or (item.reason == "external_network" and item.clear))
     }
+    unsure = unchecked_references(project)
     for ref in find_host_references(project.services):
         # A probe does not have the names the service maps itself.
         host = _probed_host(services[ref.source], ref)
-        if (ref.category == "service" or ref in judged) and not ref.mapped and can_probe(host):
+        known = ref in judged or (ref.category == "service" and ref not in unsure)
+        if known and not ref.mapped and can_probe(host):
             by_source.setdefault(ref.source, []).append(ref)
 
     def budget_left() -> bool:

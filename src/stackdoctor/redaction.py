@@ -113,9 +113,25 @@ _VALUE = re.compile(
     r"""\[REDACTED\](?=[}\])])|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'(?:\\''[^']*')*|"[^"]*"|'[^']*'|["'][^\n]*
         |\\+["'](?:[^"'\\]|\\(?!["'\\]))*+|\{[^{}\n]*\}
         |(?:[^\s,;&"'\\]|\\[ ]?|["'](?=[^\s"',;:&\])}<>])
-            |[,;&]++(?![\s"']|$|[A-Za-z_][A-Za-z0-9_.\-]*\s*[=:]))+""",
+            |[,;&]++(?![\s"']|$|[A-Za-z_][A-Za-z0-9_.\-]*\s*[=:]
+                |(?i:data\ source|initial\ catalog|user\ id)=))+""",
     re.VERBOSE | re.DOTALL,
 )
+# One setting of a connection string: `Password=two words;`. Its value is in quotes or
+# braces (written twice inside it), or ends where the next setting starts, not at a
+# space. The settings of Redis for .NET have `,` between them.
+_SETTING_KEY = r"\s{0,40}[A-Za-z_][\w.\-\s]{0,60}="
+_QUOTED_SETTING = (
+    r"""\s{0,40}(?:"(?:[^"]|"")*+"|'(?:[^']|'')*+'|\{(?:[^}]|\}\})*+\})(?=\s{0,40}(?:;|$))"""
+)
+_SETTING = re.compile(
+    rf"""(?:^\s{{0,40}}["']?|;)(?P<key>{_SETTING_KEY})"""
+    rf"(?P<value>{_QUOTED_SETTING}|(?:[^;]|;(?!\s*$|{_SETTING_KEY}))*)"
+)
+_COMMA_SETTING = re.compile(
+    rf",(?P<key>{_SETTING_KEY})(?P<value>(?:[^,;]|[,;](?!\s*$|{_SETTING_KEY}))*)"
+)
+_INNER_KEY = re.compile(_SETTING_KEY)
 _OPENING_QUOTE = re.compile(r"""\\*["']""")
 # Between `--password` and its value: a space, or the next item of a JSON list.
 _OPTION_GAP = re.compile(r"""[ \t]+(?=[^\s\-])|["']\s*,\s*(?=["'][^\-])""")
@@ -423,6 +439,23 @@ def _key_values(text: str, urls: Iterable[_Url]) -> Iterator[_Span]:
         position = value.end()
 
 
+def _settings(text: str) -> Iterator[_Span]:
+    """The values of sensitive settings in a connection string."""
+    patterns = [
+        pattern for sign, pattern in ((";", _SETTING), (",", _COMMA_SETTING)) if sign in text
+    ]
+    for pattern in patterns:
+        for setting in pattern.finditer(text):
+            key, (start, end) = setting["key"], setting.span("value")
+            # `ConnectionString=Password=x`: the setting is in the value of another one.
+            while not is_sensitive_key(key) and (inner := _INNER_KEY.match(text, start, end)):
+                key, start = inner[0], inner.end()
+            if is_sensitive_key(key):
+                while start < end and text[start].isspace():
+                    start += 1
+                yield start, end
+
+
 def _occurrences(text: str, known_values: Iterable[str]) -> Iterator[_Span]:
     for value in {v for v in known_values if len(v) >= _MIN_KNOWN_VALUE_LENGTH}:
         start = text.find(value)
@@ -474,6 +507,8 @@ def _secrets_in(text: str, *, one_value: bool) -> Iterator[_Span]:
     yield from _other_logins(text)
     yield from _recognizable(text)
     yield from _key_values(text, urls)
+    if one_value and "=" in text:
+        yield from _settings(text)
 
 
 # Colors, cursor movements, window titles and the like.
