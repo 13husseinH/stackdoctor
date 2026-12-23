@@ -1,11 +1,13 @@
 """SD109 to SD112: host ports, quotes, `$$VAR` and shared networks."""
 
+import time
 from typing import Any
 
 import pytest
 
 from stackdoctor.discovery import parse_compose_config
 from stackdoctor.evidence import check_report
+from stackdoctor.literals import quoted_variables
 from stackdoctor.models import Finding, Severity
 from stackdoctor.validation import validate_project
 
@@ -13,7 +15,9 @@ SECRET = "SD_FAKE_SENTINEL_MISTAKES_1501"
 
 
 def findings(rule_id: str, **services: dict[str, Any]) -> list[Finding]:
-    report = validate_project(parse_compose_config({"name": "demo", "services": services}))
+    networks = {"default": None, "outside": {"external": True, "name": "outside"}}
+    config = {"name": "demo", "services": services, "networks": networks}
+    report = validate_project(parse_compose_config(config))
     check_report(report)
     assert SECRET not in report.model_dump_json()
     return [f for f in report.findings if f.rule_id == rule_id]
@@ -77,6 +81,7 @@ def test_addresses_that_overlap(first: dict[str, Any], second: dict[str, Any]) -
         (port("0"), port("0")),
         (port("8000-8010"), port("8000")),
         (port("8000-8010"), port("8000-8010")),
+        (port("\u00b2"), port("\u00b2")),
     ],
 )
 def test_ports_that_do_not_clash(first: dict[str, Any], second: dict[str, Any]) -> None:
@@ -160,6 +165,13 @@ def test_other_quotes_are_left_alone(variable: str, value: str) -> None:
     assert findings("SD110", app=env(**{variable: value})) == []
 
 
+def test_a_long_value_is_not_searched() -> None:
+    started = time.monotonic()
+
+    assert quoted_variables({"LONG": '"' + "a" * 200_000 + '"'}) == ()
+    assert time.monotonic() - started < 1
+
+
 # --- SD111: $$VAR where no shell expands it --------------------------------------------------
 
 
@@ -207,6 +219,12 @@ def test_a_variable_in_a_health_check_without_a_shell(argument: str) -> None:
         ("CMD", "check", "$$DB_PASSWORD_FILE"),
         ("CMD", "check", "$$$$DB_PASSWORD"),
         ("CMD", "check", "DB_PASSWORD"),
+        # Programs that run their argument in a shell, or have such variables.
+        ("CMD", "su", "app", "-c", "check -p $$DB_PASSWORD"),
+        ("CMD", "su", "app", "-c", "$$DB_PASSWORD"),
+        ("CMD", "other-su", "-c", "check -p $$DB_PASSWORD"),
+        ("CMD", "jq", "--arg", "DB_PASSWORD", "x", "$$DB_PASSWORD"),
+        ("CMD", "check", "--eval", "x.aggregate([{$$DB_PASSWORD:1}])"),
         ("NONE",),
     ],
 )
@@ -278,6 +296,12 @@ def test_the_name_is_unknown_inside_the_shared_network_too() -> None:
         },
         # Its own name, for example as its public address.
         {"vpn": web(), "cache": sharer(environment={"PUBLIC_HOST": "cache"})},
+        # Someone else on that network can have the name.
+        {
+            "vpn": web(networks={"outside": None}),
+            "cache": sharer(),
+            "app": {**env(REDIS_HOST="cache"), "networks": {"outside": None}},
+        },
         {"vpn": web(), "cache": sharer(scale=0, ports=[port("1")])},
     ],
 )

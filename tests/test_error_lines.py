@@ -95,6 +95,53 @@ def test_secrets_are_hidden(line: str) -> None:
         assert secret not in shown
 
 
+@pytest.mark.parametrize(
+    ("secret", "written"),
+    [
+        ("fake\t1602", "fake\t1602"),
+        ("fake\u00a01602", "fake\u00a01602"),
+        ("fa\u200bke 1602", "fa\u200bke 1602"),
+        ("fake  1602", "fake  1602"),
+        ("fake\t1602", "fake\\t1602"),
+        ("fa'ke 1602", "fa\\'ke 1602"),
+        ("fake/1602 x", "fake/1602%20x"),
+        ("fake/1602 x", "fake%2F1602%20x"),
+        # Compose prints every $ twice.
+        ("fake$$1602", "fake$1602"),
+    ],
+)
+def test_other_ways_to_write_a_secret(secret: str, written: str) -> None:
+    for show in (lambda t, k: last_error(stamped(t), "", k), clean_text):
+        shown = show(f"Error: login with {written} refused", KnownSecrets.of([secret]))
+        assert shown == f"Error: login with {REDACTED} refused"
+
+
+def test_a_secret_that_is_not_utf8_does_not_crash() -> None:
+    known = KnownSecrets.of(["p\udce4ssword1", "p\ud800ssword1"])
+
+    assert known.hide("x p\udce4ssword1") == f"x {REDACTED}"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "GET /missing.png 404",
+        '1.2.3.4 - - "GET /not-found HTTP/1.1" 404',
+        "INFO Unknown browser, using default",
+        'level=info msg="file not found, using default"',
+        "Error handler registered",
+        "Loaded config: on_error=ignore",
+        "[REDACTED]",
+    ],
+)
+def test_ordinary_lines_are_not_errors(line: str) -> None:
+    assert last_error(stamped(line), "", NONE) is None
+
+
+def test_a_hidden_value_does_not_make_a_line_an_error() -> None:
+    assert last_error(stamped("using failed 1603"), "", KnownSecrets.of(["failed 1603"])) is None
+
+
 def test_a_secret_of_several_lines_is_hidden() -> None:
     name = "PRIVATE KEY"
     lines = [f"-----BEGIN {name}-----", "error", "MIIfailed", f"-----END {name}-----"]
@@ -146,16 +193,29 @@ def test_discovery_remembers_secrets_only_to_hide_them() -> None:
                         "DB_PASSWORD_FILE": "/run/secrets/db",
                     },
                     "command": ["redis-server", "--requirepass", secrets["command"]],
+                    "entrypoint": ["mysql", "-pFake1601short", "-p3306"],
+                    "healthcheck": {"test": ["CMD", "x", "--password", "Fake1601test"]},
+                    "build": {"context": ".", "args": {"NPM_TOKEN": "Fake 1601 build"}},
+                    "labels": {"app.password": "Fake 1601 label"},
+                    "logging": {"options": {"splunk-token": "Fake 1601 logging"}},
+                    "post_start": [{"environment": {"API_KEY": "Fake 1601 hook"}}],
                 }
             },
             "configs": {"app": {"content": f"password: {secrets['content']}"}},
+            "secrets": {"key": {"content": "Fake 1601 file"}},
+            "volumes": {"nas": {"driver_opts": {"o": "username=x,password=Fake1601volume"}}},
+            "x-common": {"api_token": "Fake 1601 extension"},
         },
         known_secrets=["Fake 1601 caller"],
     )
 
-    text = " | ".join([*secrets.values(), "Fake 1601 caller", "Fake%2F1601%40url"])
+    words = ("caller", "file", "extension", "build", "label", "logging", "hook")
+    more = [f"Fake 1601 {word}" for word in words]
+    more += ["Fake1601volume", "Fake1601short", "Fake1601test", "Fake%2F1601%40url"]
+    text = " | ".join([*secrets.values(), *more])
     hidden = project.known_secrets.hide(text)
     assert "1601" not in hidden
+    assert project.known_secrets.hide("port 3306") == "port 3306"
     assert "/run/secrets/db" in project.known_secrets.hide("read /run/secrets/db")
     for shown in (repr(project), str(project.known_secrets), project.model_dump_json()):
         assert "1601" not in shown

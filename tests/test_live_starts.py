@@ -1,5 +1,6 @@
 """Live checks of containers that stopped, never started, or lost a shared network."""
 
+import subprocess
 from typing import Any
 
 import pytest
@@ -90,12 +91,30 @@ def test_a_log_that_cannot_be_read_is_a_note() -> None:
     assert notes(report, "log_unreadable") == ["The log of app could not be read: no such driver."]
 
 
+def test_a_log_that_takes_too_long_makes_the_check_incomplete() -> None:
+    docker = Docker(
+        running("app", status="dead"), logs=subprocess.TimeoutExpired(["docker", "logs"], 1)
+    )
+    report = check(compose(app={}), docker, error_lines=True)
+
+    assert notes(report, "log_unreadable")
+    assert report.live is not None and not report.live.complete
+
+
+def test_a_postgres_log_that_failed_is_not_read_again() -> None:
+    docker = Docker(running("db", status="dead"), logs=RunResult(1, "", "no such driver"))
+    check(compose(db={"image": "postgres:17"}), docker, error_lines=True)
+
+    assert len([args for args, _ in docker.calls if args[1] == "logs"]) == 1
+
+
 # --- Containers that never started -------------------------------------------------------------
 
 
-def test_a_start_that_docker_refused() -> None:
+@pytest.mark.parametrize("error_lines", [False, True])
+def test_a_start_that_docker_refused(error_lines: bool) -> None:
     docker = Docker(running("db"), created("web", exit_code=128, start_error=PORT_TAKEN))
-    report = check(compose(db={}, web={}), docker)
+    report = check(compose(db={}, web={}), docker, error_lines=error_lines)
 
     finding = only(report)
     assert (finding.rule_id, finding.severity.value, finding.service) == ("SD201", "error", "web")
@@ -108,11 +127,46 @@ def test_a_start_that_docker_refused() -> None:
 def test_dockers_reason_is_redacted_and_plain() -> None:
     project = compose(web={"environment": {"API_TOKEN": SECRET}})
     error = f'exec: "{SECRET}": \x1b[31mnot found'
-    report = check(project, Docker(created("web", exit_code=127, start_error=error)))
+    docker = Docker(created("web", exit_code=127, start_error=error))
+    report = check(project, docker, error_lines=True)
 
     assert 'exec: "[REDACTED]": not found' in only(report).message
     assert SECRET not in report.model_dump_json()
     assert "\\u001b" not in report.model_dump_json()
+
+
+COMMAND = r'exec: "mysqladmin -uroot -pFakeleak1702 \"x\" ping": executable file not found in $PATH'
+
+
+def test_the_command_in_dockers_reason_is_cut() -> None:
+    docker = Docker(created("web", exit_code=127, start_error=COMMAND))
+
+    message = only(check(compose(web={}), docker, error_lines=True)).message
+    assert 'exec: "mysqladmin …": executable file not found in $PATH' in message
+    assert "1702" not in message
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (COMMAND, '"executable file not found in $PATH"'),
+        ("mounting /home/someone/private failed", '"another reason"'),
+        ("listen tcp4 0.0.0.0:80: bind: address already in use", "0.0.0.0:80: bind: address"),
+    ],
+)
+def test_an_agent_gets_only_the_kind_of_reason(error: str, reason: str) -> None:
+    docker = Docker(created("web", exit_code=127, start_error=error))
+    report = check(compose(web={}), docker)
+
+    assert reason in only(report).message
+    assert "1702" not in report.model_dump_json()
+    assert "someone" not in report.model_dump_json()
+
+
+def test_a_start_that_failed_without_a_reason() -> None:
+    report = check(compose(web={}), Docker(created("web", exit_code=128)))
+
+    assert only(report).message == "Docker could not start the container of web (exit code 128)."
 
 
 def test_a_start_that_failed_after_an_earlier_run_shows_that_reason() -> None:
@@ -163,6 +217,15 @@ def test_a_service_that_waits_for_one_that_failed(condition: str, state: dict[st
         (compose(db={}, web={}), [created("db"), created("web")]),
         (compose(db={}, web={}), [running("db"), created("web")]),
         (compose(db={}, web={}), [running("db")]),
+        # It starts without an optional one.
+        (
+            compose(
+                db={"healthcheck": {"test": ["CMD", "x"]}},
+                web={"depends_on": {"db": {"condition": "service_healthy", "required": False}}},
+                other={},
+            ),
+            [created("db"), created("web"), running("other")],
+        ),
         # A job that finished.
         (
             compose(db={}, web=waits("service_completed_successfully")),
@@ -234,6 +297,34 @@ def test_the_owner_of_a_shared_network_was_restarted(
 )
 def test_a_shared_network_that_works(owner: dict[str, Any], cache: dict[str, Any]) -> None:
     assert "SD211" not in {rule for rule, _, _ in sd2(sharing(owner, cache))}
+
+
+@pytest.mark.parametrize("mode", ["host", "none"])
+def test_the_network_of_the_host_does_not_go_away(mode: str) -> None:
+    owner = {"network_mode": mode, "networks": None}
+    project = compose(vpn=owner, cache={"network_mode": "service:vpn", "networks": None})
+    docker = Docker(
+        running("vpn", id=OWNER, started_at=LATE, networks=[mode]),
+        running("cache", network_mode="container:x", started_at=EARLY, networks=[]),
+    )
+
+    assert sd2(check(project, docker)) == []
+
+
+def test_a_chain_of_shared_networks_is_not_judged() -> None:
+    share = {"networks": None}
+    project = compose(
+        vpn={},
+        cache={"network_mode": "service:vpn", **share},
+        web={"network_mode": "service:cache", **share},
+    )
+    docker = Docker(
+        running("vpn", id=OWNER, started_at=EARLY),
+        running("cache", id="c", network_mode=f"container:{OWNER}", started_at=LATE, networks=[]),
+        running("web", network_mode="container:c", started_at=LATE, networks=[]),
+    )
+
+    assert sd2(check(project, docker)) == []
 
 
 def test_with_several_owners_the_network_is_not_judged() -> None:

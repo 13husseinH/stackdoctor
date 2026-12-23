@@ -12,6 +12,7 @@ sure, they report a warning or nothing, rather than guess. Whether an unknown or
 localhost address can be judged at all is decided in `stackdoctor.references`.
 """
 
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from stackdoctor.dependencies import (
@@ -39,6 +40,7 @@ from stackdoctor.references import (
     SHORT_NAME,
     address,
     assess_references,
+    external_network,
     likely_service,
     networking,
     similar_name_hint,
@@ -309,6 +311,7 @@ def healthy_without_healthcheck(project: ComposeProject) -> Iterable[Finding]:
 
 # --- SD109 -------------------------------------------------------------------------
 
+_PORT = re.compile(r"[1-9][0-9]{0,4}")
 # A port on the host: service, index in its `ports`, and the mapping.
 _HostPort = tuple[str, int, PortMapping]
 
@@ -322,7 +325,7 @@ def host_port_used_twice(project: ComposeProject) -> Iterable[Finding]:
             continue
         for index, mapping in enumerate(service.ports):
             # From a range such as "8000-8010", Docker chooses a free port.
-            if mapping.published and mapping.published.isdigit() and int(mapping.published):
+            if mapping.published and _PORT.fullmatch(mapping.published):
                 key = (int(mapping.published), mapping.protocol)
                 by_port.setdefault(key, []).append((service.name, index, mapping))
     for (port, protocol), users in sorted(by_port.items()):
@@ -392,13 +395,15 @@ def quotes_in_value(project: ComposeProject) -> Iterable[Finding]:
                 severity=Severity.WARNING,
                 title=f"{variable} has quotes in its value",
                 message=(
-                    f"{service.name} receives {variable} with quotes around it. In a list, "
-                    "Compose keeps quotes that come after the =, so they become part of the "
-                    "address, number or boolean."
+                    f"{service.name} receives {variable} with quotes around it, as part of the "
+                    "address, number or boolean. In a list, Compose keeps the quotes that come "
+                    f'after the = (- {variable}="value").'
                 ),
                 service=service.name,
-                hint=f"Leave them out: - {variable}=value. Or quote all of it: "
-                f'- "{variable}=value".',
+                hint=(
+                    f"If they are not meant, leave them out: - {variable}=value in a list, or "
+                    f"{variable}: value."
+                ),
                 evidence=(
                     make_evidence(project, "services", service.name, "environment", variable),
                     make_evidence(project, "services", service.name, "quoted_variables", index),
@@ -469,6 +474,8 @@ def shared_network(project: ComposeProject) -> Iterable[Finding]:
             continue
         if source_net[0] != "compose" or source_net[1].isdisjoint(target_net[1]):
             continue  # SD102 reports that
+        if external_network(project, ref.source):
+            continue  # a container outside the project can have the name
         same = network_owner(services, ref.source) == owner
         yield Finding(
             rule_id="SD112",

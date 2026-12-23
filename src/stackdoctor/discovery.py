@@ -55,8 +55,7 @@ from stackdoctor.redaction import (
     distinctive_secrets,
     is_sensitive_key,
     redact_text,
-    secrets_in_environment,
-    secrets_in_text,
+    secrets_in_config,
     sensitive_environment_values,
     url_passwords,
 )
@@ -287,7 +286,7 @@ def parse_compose_config(
 
     specs = {name: _mapping(spec, f"services.{name}") for name, spec in sorted(services.items())}
     labels = _secret_labels(specs)
-    secrets = _known_secrets(root, specs, known_secrets)
+    secrets = _known_secrets(root, known_secrets)
     # Only now: the labels compare the original values.
     hidden = distinctive_secrets(known_secrets, specs)
     root, specs, networks, labels = (
@@ -325,26 +324,15 @@ def parse_compose_config(
     return project
 
 
-def _known_secrets(
-    root: Mapping[str, Any], specs: Mapping[str, Mapping[str, Any]], more: Iterable[str]
-) -> KnownSecrets:
+def _known_secrets(root: Mapping[str, Any], more: Iterable[str]) -> KnownSecrets:
     """The secrets in the original configuration, to hide them in logs later."""
-    found = [*more]
-    for spec in specs.values():
-        environment = spec.get("environment")
-        found += secrets_in_environment(environment if isinstance(environment, dict) else {})
-        healthcheck = spec.get("healthcheck")
-        test = healthcheck.get("test") if isinstance(healthcheck, dict) else None
-        for command in (spec.get("command"), spec.get("entrypoint"), test):
-            words = command if isinstance(command, list) else [command or ""]
-            found += secrets_in_text(" ".join(str(word) for word in words))
-    for kind in ("configs", "secrets"):
-        files = root.get(kind)
-        for file in files.values() if isinstance(files, dict) else ():
-            content = file.get("content") if isinstance(file, dict) else None
-            if isinstance(content, str):
-                found += [content] if kind == "secrets" else secrets_in_text(content)
-    return KnownSecrets.of(found)
+    files = root.get("secrets")
+    contents = [
+        file["content"]
+        for file in (files.values() if isinstance(files, dict) else ())
+        if isinstance(file, dict) and isinstance(file.get("content"), str)
+    ]
+    return KnownSecrets.of([*more, *contents, *secrets_in_config(root)])
 
 
 def _length(value: object) -> int:

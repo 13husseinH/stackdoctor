@@ -241,14 +241,21 @@ def collect(
     Also reads the newest log lines of PostgreSQL containers for known errors.
     With ``probe``, runs short-lived probe containers on the project's networks
     (`stackdoctor.probes`). With ``error_lines``, keeps the last error line of each
-    container that stopped (`stackdoctor.errorlog`): text from a log, so not for an
-    AI provider. All steps share one time budget.
+    container that stopped (`stackdoctor.errorlog`), and Docker's full reason if one
+    did not start: untrusted text, so not for an AI provider. All steps share one time budget.
 
     Raises:
         LiveUnavailableError: if Docker cannot be reached or answers unexpectedly.
     """
     deadline = time.monotonic() + budget
-    snapshot = _inspect(project, runner=runner, clock=clock, timeout=timeout, deadline=deadline)
+    snapshot = _inspect(
+        project,
+        runner=runner,
+        clock=clock,
+        timeout=timeout,
+        deadline=deadline,
+        error_lines=error_lines,
+    )
     if not snapshot.containers:
         return snapshot
     _check_host_ports(snapshot, connect=connect, clock=clock, deadline=deadline)
@@ -295,6 +302,7 @@ def _inspect(
     clock: Clock,
     timeout: float,
     deadline: float,
+    error_lines: bool = False,
 ) -> Snapshot:
     snapshot = Snapshot(project.name)
     cwd = Path.cwd()
@@ -347,7 +355,9 @@ def _inspect(
             collected_at=now,
             data={
                 **_container_data(container),
-                "start_error": _start_error(container.start_error, project.known_secrets),
+                "start_error": _start_error(
+                    container.start_error, project.known_secrets, in_full=error_lines
+                ),
                 "shared_network": _shared_network(project, snapshot, container),
             },
         )
@@ -363,8 +373,26 @@ _START_ERROR_PREFIX = re.compile(
 )
 
 
-def _start_error(error: str, secrets: KnownSecrets) -> str | None:
-    return clean_text(_START_ERROR_PREFIX.sub("", error), secrets) or None
+# A program with its arguments, when the list syntax was used for a whole command.
+_COMMAND = re.compile(r'"([^\s"\\]+)\s(?:\\.|[^"\\])*"')
+# The reasons that say nothing about the project but a port.
+_COMMON_REASON = re.compile(
+    r"Bind for [\d.:a-f\[\]]+ failed: port is already allocated"
+    r"|(?:[\d.]+|\[[\da-f:.]+\]):\d+: bind: address already in use|address already in use"
+    r"|executable file not found in \$PATH|permission denied|no such file or directory"
+)
+
+
+def _start_error(error: str, secrets: KnownSecrets, *, in_full: bool) -> str | None:
+    """Docker's reason. Unless ``in_full``, only a common one: it can quote a command."""
+    if not error:
+        return None
+    if not in_full:
+        common = _COMMON_REASON.search(error)
+        return common[0] if common else "another reason"
+    # Hidden first: half a secret would not be recognized.
+    error = _COMMAND.sub(r'"\1 …"', secrets.hide(_START_ERROR_PREFIX.sub("", error)))
+    return clean_text(error, secrets) or None
 
 
 def _shared_network(
@@ -380,6 +408,7 @@ def _shared_network(
     if (
         owner_name == container.service
         or services[container.service].network_mode != f"service:{owner_name}"
+        or services[owner_name].network_mode  # that of the host does not go away
         or owner is None
         or not container.network_container
         or snapshot.replicas[owner_name] != 1
