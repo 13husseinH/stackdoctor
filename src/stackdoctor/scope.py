@@ -38,7 +38,7 @@ def has_gaps(report: ValidationReport) -> bool:
         live.status != "checked"
         or not live.complete
         or bool(live.probe_errors)
-        or any(notice.kind == "log_unreadable" for notice in report.notices)
+        or any(notice.kind in ("log_unreadable", "remote_docker") for notice in report.notices)
     )
 
 

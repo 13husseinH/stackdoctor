@@ -106,6 +106,8 @@ class Service(_Model):
     # `extra_hosts` (never the addresses) and `external_links` (the alias, if any).
     extra_hosts: tuple[str, ...] = ()
     external_links: tuple[str, ...] = ()
+    # Whether it has `dns` or `dns_search`, so names can come from another DNS server.
+    custom_dns: bool = False
     # Equality labels for secret values, per environment variable: equal values
     # share a label within one project ("secret-1", "secret-2", ...). Only the
     # labels are kept, never the values or hashes of them, so they reveal which
@@ -190,6 +192,7 @@ UncheckedReason = Literal[
     "empty_host",
     "customized_postgres",
     "shared_variable",
+    "custom_dns",
 ]
 
 
@@ -352,6 +355,7 @@ class Notice(_Model):
         "replicas",
         "log_unreadable",
         "probe_failed",
+        "remote_docker",
     ]
     message: str
     names: tuple[str, ...] = ()

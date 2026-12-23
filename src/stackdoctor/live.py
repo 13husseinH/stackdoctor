@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from stackdoctor.dependencies import (
     HostReference,
@@ -82,6 +83,8 @@ TCP_TIMEOUT_SECONDS = 3.0
 PEER_WAIT_SECONDS = 1.0
 MAX_HOST_CHECKS = 50
 MAX_REASON_CHARS = 200
+# 128 + SIGKILL and SIGTERM, which is how `docker compose stop` ends a container.
+STOPPED_CODES = (137, 143)
 NOT_IN_TIME = "it did not finish in time"
 # Usually UDP: TFTP, NTP, SNMP, syslog, Jaeger agents, StatsD and GELF.
 UDP_PORTS = frozenset({69, 123, 161, 162, 514, 6831, 6832, 8125, 12201})
@@ -162,6 +165,7 @@ class Snapshot:
     # Why something was not checked, per service.
     replicas: dict[str, int] = field(default_factory=dict)
     unread_logs: dict[str, str] = field(default_factory=dict)
+    remote_ports: tuple[str, ...] = ()  # published, but by a Docker on another machine
     failed_probes: dict[str, str] = field(default_factory=dict)
     complete: bool = True
 
@@ -258,7 +262,11 @@ def collect(
     )
     if not snapshot.containers:
         return snapshot
-    _check_host_ports(snapshot, connect=connect, clock=clock, deadline=deadline)
+    snapshot.remote_ports = _remote_ports(
+        snapshot, runner=runner, timeout=timeout, deadline=deadline
+    )
+    if not snapshot.remote_ports:
+        _check_host_ports(snapshot, connect=connect, clock=clock, deadline=deadline)
     _read_postgres_logs(
         project, snapshot, runner=runner, clock=clock, timeout=timeout, deadline=deadline
     )
@@ -404,6 +412,16 @@ def _failed(container: Container) -> bool:
     )
 
 
+def _was_stopped(container: Container) -> bool:
+    """Whether it was probably stopped from outside, and did not crash."""
+    return (
+        container.status == "exited"
+        and container.exit_code in STOPPED_CODES
+        and not container.oom_killed
+        and not container.start_error
+    )
+
+
 def _read_errors(
     project: ComposeProject,
     snapshot: Snapshot,
@@ -444,6 +462,39 @@ def _read_errors(
                 collected_at=clock(),
                 data={"line": line},
             )
+
+
+def _remote_ports(
+    snapshot: Snapshot, *, runner: ComposeRunner, timeout: float, deadline: float
+) -> tuple[str, ...]:
+    """The services whose published ports are on another machine, because Docker is."""
+    services = tuple(
+        name
+        for name, container in sorted(snapshot.containers.items())
+        if container.status == "running" and container.published
+    )
+    if not services:
+        return ()
+    args = ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]
+    try:
+        result = runner(args, cwd=Path.cwd(), timeout=_time_left(deadline, timeout))
+    except subprocess.TimeoutExpired:
+        return ()
+    return services if result.returncode == 0 and _is_remote(result.stdout.strip()) else ()
+
+
+def _is_remote(endpoint: str) -> bool:
+    """Whether a Docker endpoint, also one from `DOCKER_HOST`, is on another machine."""
+    try:
+        url = urlsplit(endpoint)
+        return url.scheme in ("ssh", "tcp", "http", "https") and url.hostname not in (
+            None,
+            "localhost",
+            "127.0.0.1",
+            "::1",
+        )
+    except ValueError:
+        return False
 
 
 def _check_host_ports(
@@ -639,6 +690,10 @@ def _run_probes(
             if outcome is None or outcome.returncode != 0:
                 snapshot.probe_failed(source, _failure(outcome))
             else:
+                results = parse_dns_tcp(outcome.stdout, targets)
+                slow = [f'"{check["host"]}"' for check in results if check["dns"] == "timeout"]
+                if slow:
+                    snapshot.probe_failed(source, f"looking up {', '.join(slow)} took too long")
                 snapshot.probes.append(
                     (
                         source,
@@ -651,7 +706,7 @@ def _run_probes(
                                 f"networks ({', '.join(networks)})"
                             ),
                             collected_at=clock(),
-                            data=_probe_data(networks, parse_dns_tcp(outcome.stdout, targets)),
+                            data=_probe_data(networks, results),
                         ),
                     )
                 )
@@ -782,8 +837,18 @@ def container_not_running(project: ComposeProject, snapshot: Snapshot) -> Iterab
             problem = "is dead"
         else:
             continue
+        stopped = _was_stopped(container)
         message = f"The container of {service} {problem}."
         hint = f"Check its logs: docker compose logs {service}"
+        if stopped:
+            message = (
+                f"The container of {service} was stopped (exit code {container.exit_code}), "
+                "usually by someone, for example with `docker compose stop`."
+            )
+            hint = (
+                f"Start it: docker compose up -d {service}. If nobody stopped it, check its "
+                f"logs: docker compose logs {service}"
+            )
         evidence = [make_item_evidence(item, k) for k in ("status", "exit_code", "restart_count")]
         error = snapshot.errors.get(service)
         if item.data["start_error"]:
@@ -795,7 +860,7 @@ def container_not_running(project: ComposeProject, snapshot: Snapshot) -> Iterab
             evidence.append(make_item_evidence(error, "line"))
         yield Finding(
             rule_id="SD201",
-            severity=Severity.ERROR,
+            severity=Severity.WARNING if stopped else Severity.ERROR,
             title=f"{service} is not running",
             message=message,
             service=service,
@@ -1004,6 +1069,12 @@ def live_notices(project: ComposeProject, snapshot: Snapshot) -> Iterable[Notice
             kind="replicas",
             message=f"Only one container of each service was checked. There are more of: {listed}.",
             names=tuple(copies),
+        )
+    if snapshot.remote_ports:
+        yield Notice(
+            kind="remote_docker",
+            message="Published ports were not checked, because Docker runs on another machine.",
+            names=snapshot.remote_ports,
         )
     for name, reason in sorted(snapshot.unread_logs.items()):
         yield Notice(

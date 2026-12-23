@@ -95,6 +95,8 @@ class FakeDocker:
             if self.ps is not None:
                 return self.ps
             return RunResult(0, "".join(f"{c['id']}\n" for c in self.containers), "")
+        if args[1] == "context":
+            return RunResult(0, "unix:///var/run/docker.sock\n", "")
         assert args[1] == "inspect"
         return RunResult(0, "".join(json.dumps(c) + "\n" for c in self.containers), "")
 

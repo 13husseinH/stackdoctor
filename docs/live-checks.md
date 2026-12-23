@@ -29,7 +29,7 @@ a client cannot turn them on.
 | Evidence item | Source | Collected with | Data |
 |---|---|---|---|
 | `inspect:<service>` | `container_inspect` | `docker ps` (IDs only) and `docker inspect --format <template>` | status, exit code, OOM-killed flag, restart count, health status, whether it is still starting, why Docker could not start it, whether a shared network is still there, network names, published ports |
-| `host:<service>:<port>` | `host_probe` | a TCP connection from the host | address, port, container port, result, time taken |
+| `host:<service>:<port>` | `host_probe` | a TCP connection from the host (`docker context inspect` first says where Docker runs) | address, port, container port, result, time taken |
 | `log:<service>` | `container_log` | `docker logs --timestamps --tail 500` of PostgreSQL containers | lines read; per known error: kind, the user/role/database name, count, last time, whether that is recent and whether a service is configured to use the name |
 | `error:<service>` | `container_log` | `docker logs --timestamps --tail 100` of containers that stopped with an error | the last line that says what went wrong, redacted |
 | `probe:<service>` | `network_probe` | a busybox probe on the service's networks (`--probe`) | networks; per host: DNS result, TCP result |
@@ -110,7 +110,8 @@ is an SD205 error.
   `nslookup <host>.` (the absolute name; the plain `<host>` through the DNS
   search list as a fallback) and, if a port is known, `nc -z <host> <port>`.
   The absolute name comes first because busybox `nslookup` fails when any
-  search-domain variant fails, even after the name itself resolved.
+  search-domain variant fails, even after the name itself resolved. A lookup that takes
+  more than 5 seconds says nothing about the name: it is a note, not a finding.
 - **PostgreSQL readiness:** the database service's own image (`--pull never`)
   runs `pg_isready -h <host> -p <port>`, with the configured user and database
   name so that the server does not log an unknown one. It only asks whether the server
@@ -138,9 +139,16 @@ later. UDP ports are not tested; only the name is looked up.
 
 ## Remote Docker
 
-With a remote `DOCKER_HOST` or context, don't rely on the published-port checks:
-they connect to your own machine, not to the remote host. The other checks go
-through Docker and are not affected.
+With a remote `DOCKER_HOST` or context, published ports are not checked, and a note says
+so: they are on the other machine. The other checks go through Docker and are not
+affected. If StackDoctor itself runs in a container that uses the host's Docker socket, it
+cannot tell: ignore SD204 there.
+
+## Projects with the same name
+
+Docker finds the containers by the project's name, which is the folder's name unless you
+set another. Two folders called `app` share it, so StackDoctor can report the containers of
+the wrong one. Give each project its own `name:`.
 
 ## Bounds
 
@@ -157,7 +165,7 @@ through Docker and are not affected.
 
 | Rule | Finds | Severity | Evidence |
 |---|---|---|---|
-| SD201 | A container exited with a non-zero code (or was OOM-killed), is restarting, or is dead, with the last error in its log; or Docker could not start it, with the reason. Also, as a warning: a container never started because one it waits for failed, or a running service connects to one that has no container, is paused, was never started, or exited with 0. | error (warning) | `inspect:<service>` status, exit code, restart count, start error; `error:<service>` line |
+| SD201 | A container exited with a non-zero code (or was OOM-killed), is restarting, or is dead, with the last error in its log; or Docker could not start it, with the reason. Also, as a warning: a container was stopped (exit code 137 or 143), as by `docker compose stop`; a container never started because one it waits for failed, or a running service connects to one that has no container, is paused, was never started, or exited with 0. | error (warning) | `inspect:<service>` status, exit code, restart count, start error; `error:<service>` line |
 | SD202 | A running container's health check reports `unhealthy` | error | `inspect:<service>` health |
 | SD203 | A running container is not attached to a network its configuration lists, so it was probably created from an older configuration | error | the configured networks and the container's networks |
 | SD204 | A published port does not accept connections from the host, or closes them at once | warning | `host:<service>:<port>` result |

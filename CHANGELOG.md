@@ -36,6 +36,12 @@ this repository.
   file, is no longer an error for services that may not use it (SD101, SD102 and
   live probes). It is listed as couldn't be checked, with the new reason
   `shared_variable`.
+- `validate` and `--live` no longer report these as problems: an unknown host of a
+  service with its own `dns` or `dns_search` (couldn't be checked, with the new reason
+  `custom_dns`), published ports of a Docker on another machine (a note), and a host name
+  whose lookup took too long (a note).
+- A container that was stopped, for example with `docker compose stop`, is now a warning
+  instead of an error (SD201, exit codes 137 and 143).
 - A very long value of a variable no longer slows `validate` down.
 
 ### Security

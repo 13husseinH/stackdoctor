@@ -65,21 +65,26 @@ HARDENING = (
 # if the name itself resolved (hosts with a DNS search domain, such as cloud
 # VMs, copy it into containers). So the absolute name ("db.") is tried first,
 # and the plain name, which goes through the search list, only as a fallback.
+# Without an answer in 5 seconds, nothing is known about the name: either nslookup
+# says "timed out", or `timeout` stops it first and ends with 143 (busybox) or 124.
 DNS_TCP_SCRIPT = (
     'while [ "$#" -ge 2 ]; do h="$1"; p="$2"; shift 2; '
-    'if timeout 5 nslookup "$h." >/dev/null 2>&1 || timeout 5 nslookup "$h" >/dev/null 2>&1; '
-    'then echo "dns $h ok"; '
+    'o="$(timeout 5 nslookup "$h." 2>&1)"; a="$?"; b=0; '
+    'if [ "$a" != 0 ]; then o="$o$(timeout 5 nslookup "$h" 2>&1)"; b="$?"; fi; '
+    'if [ "$a" -ge 124 ] || [ "$b" -ge 124 ]; then o="timed out"; fi; '
+    'case "$b:$o" in 0:*) echo "dns $h ok"; '
     'if [ "$p" != "-" ]; then '
     'if nc -z -w 3 "$h" "$p" >/dev/null 2>&1; then echo "tcp $h $p open"; '
-    'else echo "tcp $h $p fail"; fi; fi; '
-    'else echo "dns $h fail"; fi; done'
+    'else echo "tcp $h $p fail"; fi; fi;; '
+    '*"timed out"*) echo "dns $h timeout";; '
+    '*) echo "dns $h fail";; esac; done'
 )
 
 _PROBE_HOST = re.compile(r"^[a-z0-9_](?:[a-z0-9_.\-]{0,251}[a-z0-9_])?$")
 _PLAIN_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]{0,62}")
 _NETWORK = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]*")
 _IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-/:@]*")
-_DNS_LINE = re.compile(r"^dns (?P<host>\S+) (?P<result>ok|fail)$")
+_DNS_LINE = re.compile(r"^dns (?P<host>\S+) (?P<result>ok|fail|timeout)$")
 _TCP_LINE = re.compile(r"^tcp (?P<host>\S+) (?P<port>\d{1,5}) (?P<result>open|fail)$")
 
 PgResult = Literal["accepting", "rejecting", "no_response", "no_attempt", "unknown", "timeout"]
