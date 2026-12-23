@@ -147,8 +147,8 @@ no unknown fields, so a copy from version 1.0.1 or earlier rejects `unchecked`,
 
 `validate` reads connection URLs, connection strings (`Host=db;Port=5432;...`),
 lists of Kafka brokers, and `*_HOST`, `*_ADDR` or `*_ADDRESS` variables. It reads
-`*_SERVER`, `*_BROKER` and `*_HOSTNAME` only with a matching login, and reports an
-unknown name in them only if it is nearly the name of a service. It checks hosts, networks, ports, health check conditions and PostgreSQL logins.
+`*_SERVER`, `*_BROKER` and `*_HOSTNAME` only with a matching login, and judges only
+those whose name says that it is a database, a mail server or a broker (`DB_SERVER`). It checks hosts, networks, ports, health check conditions and PostgreSQL logins.
 It also checks host ports that are used twice, quotes in values, `$$NAME` in health
 checks, and shared networks. "No problems found" covers only these. It does not see:
 

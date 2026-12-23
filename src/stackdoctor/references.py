@@ -341,7 +341,7 @@ def _unknown_host(
     networked = networking(services, ref.source)
     if networked is None or networked[0] == "host":
         return "unchecked", "network_mode"
-    if not _is_clear(ref) and not _is_typo(project, ref):
+    if not _is_clear(ref):
         return "unchecked", "unclear_connection"
     if project.profile_lookup == "unreadable":
         return "unchecked", "profiles_unreadable"
@@ -394,15 +394,6 @@ def _meant_service(project: ComposeProject, ref: HostReference) -> str | None:
         if close and close in (service.name, service.container_name, service.hostname, *aliases):
             return service.name
     return likely_service(project, ref)
-
-
-def _is_typo(project: ComposeProject, ref: HostReference) -> bool:
-    """Whether a name that is often no host is nearly that of another service."""
-    return (
-        ref.form == "guess"
-        and close_name(project, ref.host) is not None
-        and _meant_service(project, ref) not in (None, ref.source)
-    )
 
 
 def _is_default_container_name(project: ComposeProject, service: str, host: str) -> bool:

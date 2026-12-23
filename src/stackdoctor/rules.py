@@ -115,7 +115,7 @@ def no_shared_network(project: ComposeProject) -> Iterable[Finding]:
     by_pair: dict[tuple[str, str], list[HostReference]] = {}
     unchecked = unchecked_references(project)
     for ref in find_host_references(project.services):
-        if ref in unchecked:
+        if ref in unchecked or ref.form == "guess":
             continue
         if ref.target and ref.target != ref.source and not ref.mapped:
             by_pair.setdefault((ref.source, ref.target), []).append(ref)
@@ -197,8 +197,8 @@ def host_port_used_internally(project: ComposeProject) -> Iterable[Finding]:
     for ref in find_host_references(project.services):
         if ref.target is None or ref.port is None:
             continue
-        if ref.target == ref.source or ref.mapped:
-            continue  # its own public address, or a port on the host
+        if ref.target == ref.source or ref.mapped or ref.form == "guess":
+            continue  # its own public address, a port on the host, or no connection
         target = services[ref.target]
         known_ports = container_ports(target)
         if ref.port in known_ports or listens_on(target, ref.port):

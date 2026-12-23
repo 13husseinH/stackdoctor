@@ -8,6 +8,7 @@ import pytest
 from stackdoctor.dependencies import find_host_references
 from stackdoctor.discovery import parse_compose_config
 from stackdoctor.models import ComposeProject
+from stackdoctor.redaction import redact_text
 from stackdoctor.validation import validate_project
 
 NET = {"networks": {"default": None}}
@@ -117,8 +118,11 @@ def test_a_wrong_name_is_an_error(environment: dict[str, str]) -> None:
     [
         {"APP_SERVER": "gunicorn", "APP_USER": "app"},
         {"WEB_SERVER": "apache", "WEB_USER": "www-data"},
+        {"FEEDBACK_SERVER": "mailer", "FEEDBACK_USER": "u"},
         {"APP_HOSTNAME": "shop", "APP_USER": "app"},
-        {"DB_SERVER": "localhost", "DB_USER": "app"},
+        {"APP_HOSTNAME": "db-main", "APP_USER": "app"},  # shares a prefix with a container
+        {"DB_HOSTNAME": "dbs", "DB_USER": "app"},
+        {"DB": "Data Source=dbs;User Id=system;Password=fake"},
         {"C": "Data Source=ORCL;User Id=system;Password=fake"},  # a name in tnsnames.ora
         {"C": "Data Source=shop;Password=fake"},  # a file of SQLite
     ],
@@ -133,16 +137,71 @@ def test_a_name_that_may_not_be_a_connection(environment: dict[str, str]) -> Non
     assert "can also mean something else" in item.message
 
 
-def test_the_public_name_of_the_service_itself_is_no_typo() -> None:
-    app = {"environment": {"APP_HOSTNAME": "my-shop", "APP_USER": "app"}}
-    report = validate_project(project({}, myshop=app))
+@pytest.mark.parametrize(
+    ("variable", "value"), [("WEB_SERVER", "nginx"), ("APP_HOSTNAME", "nginx")]
+)
+def test_other_rules_do_not_judge_such_a_name(variable: str, value: str) -> None:
+    prefix = variable.partition("_")[0]
+    env = {variable: value, f"{prefix}_USER": "u", f"{prefix}_PORT": "8080"}
+    nginx = {"ports": [{"target": 80, "published": "8080"}]}
 
-    assert not report.findings
+    assert not validate_project(project(env, nginx=nginx)).findings
+    apart = parse_compose_config(
+        {
+            "name": "demo",
+            "services": {
+                "app": {"environment": env, "networks": {"a": None}},
+                "nginx": {"networks": {"b": None}},
+            },
+            "networks": {"a": None, "b": None},
+        }
+    )
+    assert not validate_project(apart).findings
+
+
+def test_the_server_of_a_database_is_judged_like_its_host() -> None:
+    env = {"SMTP_SERVER": "mail", "SMTP_USER": "u", "SMTP_PORT": "587"}
+    mail = {"ports": [{"target": 25, "published": "587"}]}
+    assert [f.rule_id for f in validate_project(project(env, mail=mail)).findings] == ["SD103"]
+
+    env = {"DB_SERVER": "localhost", "DB_USER": "u"}
+    assert [f.rule_id for f in validate_project(project(env, db={})).findings] == ["SD104"]
 
 
 def test_a_sql_server_connection_string_is_certain() -> None:
     env = {"C": "Data Source=sqlserver;Initial Catalog=x;Password=fake"}
     assert [f.rule_id for f in validate_project(project(env, db={})).findings] == ["SD101"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        'Host=postgress;Password="fake"";Sekret=Horse9";Database=x',
+        "Host=postgress;Password='fake'';Sekret=Horse9 a';Database=x",
+        "Host=postgress;Password={fake}};Sekret=Horse9};Database=x",
+        '"Password=fake Sekret Horse9;Host=postgress;Database=x"',
+        "Host=postgress;Pwd\t=fake Sekret Horse9;Database=x",
+        "ConnectionString=Password=fake Sekret Horse9;Server=postgress;Database=x",
+        "Host=postgress;Password=fake=Sekret Horse9;Database=x",
+        "postgress:6379,password=fake Sekret Horse9,ssl=true",
+        "Server=postgress,Password=fake Sekret Horse9;Database=x",
+    ],
+)
+def test_unusual_passwords_are_hidden_completely(value: str) -> None:
+    app = project({"C": value}, postgres={})
+    outputs = [app.model_dump_json(), validate_project(app).model_dump_json()]
+
+    assert "postgress" in outputs[0]
+    for part in ("fake", "Sekret", "Horse9"):
+        assert part not in "".join(outputs)
+
+
+def test_a_setting_after_the_password_is_kept() -> None:
+    value = "Password=fake;Data Source=dbb,1433;Initial Catalog=x"
+    hidden = "Password=[REDACTED];Data Source=dbb,1433;Initial Catalog=x"
+
+    assert redact_text(value, one_value=True) == hidden
+    assert redact_text(hidden, one_value=True) == redact_text(hidden) == hidden
 
 
 def test_a_password_with_spaces_is_hidden_completely() -> None:

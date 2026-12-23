@@ -59,9 +59,12 @@ _PORT_SPEC = re.compile(r"^(?P<start>\d{1,5})(?:-(?P<end>\d{1,5}))?(?:/\w+)?$")
 # bind or listen address, describe where a server listens, not what it calls.
 # `MARIADB_ROOT_HOST` says from where root may log in.
 _HOST_KEY = re.compile(r"^(?P<prefix>.+)(?<!_ROOT)_(?:HOST|ADDR|ADDRESS)$")
-# Names that can be a host only with a login next to it. Also then they can mean
-# something else: `APP_SERVER=gunicorn` is a program, and a `*_HOSTNAME` is often the
-# service's own name.
+# Names that can be a host only with a login next to it, and that are surely one only
+# for a database, a mail server or a broker: `APP_SERVER=gunicorn` is a program, and a
+# `*_HOSTNAME` is often the service's own name.
+_KNOWN_SERVER = re.compile(
+    r"DB(?![A-Z])|DATABASE|SQL|MARIA|POSTGRES|MONGO|REDIS|SMTP|MAIL|LDAP|MQTT|AMQP|RABBIT"
+)
 _SERVER_KEY = re.compile(r"^(?P<prefix>.+)_(?P<kind>SERVER|BROKER|HOSTNAME)$")
 # Addresses to start from, always with a port, as in `kafka-1:9092,kafka-2:9092`.
 _BROKERS_KEY = re.compile(
@@ -104,7 +107,8 @@ _LOOPBACK_NAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhos
 
 
 # How a host was written. "plain": a URL or a `*_HOST`. "string": a connection string.
-# "brokers": a list of brokers. "guess": something that is often no host at all.
+# "brokers": a list of brokers. "guess": something that is often no host at all, so no
+# rule reports it.
 HostForm = Literal["plain", "string", "brokers", "guess"]
 
 
@@ -380,7 +384,8 @@ def _hosts_in(variable: str, value: str, environment: Mapping[str, str | None]) 
     host = _clean_host(bare["host"])
     if server and not has_login:
         return
-    yield _Host(host, port, has_login=has_login, form="guess" if server else "plain")
+    is_sure = server is None or (has_admin and _KNOWN_SERVER.search(key["prefix"]))
+    yield _Host(host, port, has_login=has_login, form="plain" if is_sure else "guess")
 
 
 def _brokers(variable: str, value: str) -> Iterable[_Host]:
