@@ -1,19 +1,20 @@
 # Using StackDoctor
 
-The commands in detail: what each one does, the rules `validate` checks, the
-AI diagnosis, the MCP server and the exit codes. First [install it](installation.md).
+The commands in detail: what each one does, the rules `validate` checks,
+the MCP server and the exit codes. First [install it](installation.md).
 
 | Command | What it does | Needs |
 |---|---|---|
 | `stackdoctor scan` | Discovers services, ports, networks, dependencies and environment | Docker CLI |
 | `stackdoctor validate` | Checks the configuration for integration problems; `--live` also checks the running containers | Docker CLI (and a running project for `--live`) |
-| `stackdoctor diagnose` | Investigates with an AI agent and explains the root cause | Docker CLI, a provider's extra and its API key (or a local Ollama server) |
 | `stackdoctor mcp` | Serves the same tools to MCP clients such as Claude or HolmesGPT | Docker CLI |
 | [GitHub Action](github-action.md) | Runs `validate` in a workflow, with annotations and a job summary | A Linux runner |
 
-All of them are read-only and have `--help`. `scan`, `validate` and
-`diagnose` take the project directory as an optional argument (default: the
-current directory); `mcp` takes the allowed roots instead.
+All of them are read-only and have `--help`. `scan` and `validate` take the project
+directory as an optional argument (default: the current directory); `mcp` takes the
+allowed roots instead.
+
+`stackdoctor diagnose` was [removed in 2.0](benchmark.md).
 
 ## Scanning a project
 
@@ -48,8 +49,8 @@ inline credentials.
 **Not every secret is hidden.** One is recognized by its variable's name
 (`DB_PASSWORD`, `API_KEY`) or by its form (a password in a URL, a known kind of
 token). In an ordinary variable without a known form it is shown, for example
-`GREETING=hunter2`. Look at what `scan` prints before you share a report or use
-`diagnose`. The gaps are listed in
+`GREETING=hunter2`. Look at what `scan` prints before you share a report or connect
+an AI app. The gaps are listed in
 [known issues](known-issues.md#secrets-that-redaction-cannot-recognize).
 
 ## Validating a project
@@ -200,87 +201,6 @@ service's networks, with short-lived, hardened probe containers that receive
 no credentials. See [live-checks.md](live-checks.md) for what is collected
 and the limits.
 
-## Diagnosing with AI
-
-`stackdoctor diagnose` runs StackDoctor's own investigation agent: a small,
-hand-written loop that uses the same read-only MCP tools external agents get.
-The model decides which tools to call, then submits a root cause, findings and
-a suggested fix, each citing the evidence the tools returned.
-
-```bash
-stackdoctor diagnose path/to/project      # gemini-3.5-flash-lite, low thinking level
-stackdoctor diagnose --live               # also inspect the running containers
-stackdoctor diagnose --json               # the diagnosis as JSON
-stackdoctor diagnose -f compose.prod.yaml # Compose files, as for scan and validate
-stackdoctor diagnose --provider groq
-stackdoctor diagnose --provider ollama --model MODEL
-stackdoctor diagnose --provider groq \
-  --fallback groq:qwen/qwen3.8-27b --fallback gemini:gemini-3.5-flash-lite
-```
-
-StackDoctor checks every citation against the evidence it actually collected
-in that run, and records the cited value. Claims whose citations do not
-resolve are reported separately as unsupported. A resolvable citation shows
-that the cited data exists; it does not prove the diagnosis, so check it. The
-suggested fix is only text: nothing is changed.
-
-What StackDoctor's own rules found, and what they couldn't check, is always
-shown next to the AI's answer (`checks` in the JSON), also when the run stops
-early. If the AI finds no problem but the rules do, the result says so.
-
-Before it starts, `diagnose` says what is sent to whom and the run's limits, and
-then prints each step. Both go to stderr, so `--json` output stays clean.
-
-Installing a provider's extra, its key and the `.env` file are covered in
-[providers.md](providers.md), with each provider's details. In short:
-
-- **Groq's free tier is slow**: 8,000 tokens per minute, so a run waits for
-  the limit to reset several times. The `groq` preset allows 600 seconds and
-  shortens large tool results to fit; no extra flags are needed.
-- **Claude**: the default `claude-haiku-5-5` fits the $0.10 cost cap;
-  `claude-opus-5-5` needs a higher `--max-cost`.
-- **OpenAI** has no preset yet. Use it through `--provider openai-compatible
-  --base-url https://api.openai.com/v1 --api-key-env OPENAI_API_KEY`, with a
-  model that supports function calling in Chat Completions, and its price.
-- **`--fallback PROVIDER:MODEL`** (repeatable) tries the next model only for
-  overload, server errors, rate limits after retries, exhausted quotas or a
-  request too large, never for invalid output. Limits cover the whole run,
-  and the report names the model that answered and every model tried.
-
-Data is redacted before it leaves StackDoctor (twice: in the engine, and
-again before the provider), and API keys are never logged, stored or passed
-to the MCP server. The redacted data is still sent to the provider you
-choose (Google, Groq, Anthropic, or the server at `--base-url`); with Ollama
-it stays on your machine. On the Gemini API free tier, Google may use what
-it receives to improve its products.
-
-### Limits, models and output
-
-Every run is bounded, and every bound is an option:
-
-| Limit | Default | Option |
-|---|---|---|
-| Tool calls | 10 | `--max-tool-calls` |
-| Wall-clock time | 120 seconds (600 for `groq` and `ollama`) | `--max-time` |
-| Tokens | 150,000 | `--max-tokens` |
-| Retries on rate limits and server errors | 3 | `--max-retries` |
-| Estimated cost, from the model's published price | $0.10 | `--max-cost` (`--no-cost-cap` turns it off) |
-| Request size, for small providers | 6,000 tokens for `groq`, none otherwise | `--max-request-tokens` |
-| Tokens in one reply | the provider's own | `--max-output-tokens` |
-
-With fallback models, every limit covers the whole run, not each model.
-
-The model is set with `--model` or `STACKDOCTOR_MODEL`, and the thinking
-level with `--thinking-level` (`low`, `medium` or `high`). The run summary
-reports tool calls, input, output and thinking tokens separately, the
-estimated cost, and why the run stopped.
-
-The runtime inspection tool is offered to the model only with `--live`,
-matching `validate --live`; `--probe` also allows probe containers. Tool
-output is passed to the model as untrusted data, never as instructions.
-
-`--json` output follows the [Diagnosis JSON Schema](schema/diagnosis.schema.json).
-
 ## MCP server
 
 `stackdoctor mcp` runs an [MCP](https://modelcontextprotocol.io) server over
@@ -343,16 +263,14 @@ to the server entry; Docker uses that variable to find
 
 ## Exit codes
 
-| Code | `scan` | `validate` | `diagnose` |
-|---|---|---|---|
-| 0 | Success | No findings at or above `--fail-on` (default: `error`) | A diagnosis, or no problem found |
-| 1 | | Findings at or above `--fail-on` | |
-| 2 | Invalid usage | Invalid usage, or the `--json-file` could not be written | Invalid usage |
-| 3 | Project could not be discovered | Project could not be discovered | Project could not be discovered |
-| 4 | | `--live` checks could not run (for example, Docker is not running) | `--live` checks could not run |
-| 5 | | | No supported diagnosis (a limit was reached, or the answer was invalid or unsupported) |
-| 6 | | | The provider is not installed or configured, or it failed |
-| 70 | Internal error, a bug in StackDoctor | Internal error | Internal error |
+| Code | `scan` | `validate` |
+|---|---|---|
+| 0 | Success | No findings at or above `--fail-on` (default: `error`) |
+| 1 | | Findings at or above `--fail-on` |
+| 2 | Invalid usage | Invalid usage, or the `--json-file` could not be written |
+| 3 | Project could not be discovered | Project could not be discovered |
+| 4 | | `--live` checks could not run (for example, Docker is not running) |
+| 70 | Internal error, a bug in StackDoctor | Internal error |
 
 Errors go to stderr. With `--github` they are annotations on stdout.
 

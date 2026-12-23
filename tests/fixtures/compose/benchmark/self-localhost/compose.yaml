@@ -1,4 +1,4 @@
-# Benchmark scenario (M6). Test fixture only; never started outside an isolated
+# Test fixture only; never started outside an isolated
 # test environment. Credentials are fake SD_FAKE_SENTINEL_ values.
 # Healthy decoy: api uses localhost only to reach itself (its own health
 # endpoint), which is correct inside its own container.

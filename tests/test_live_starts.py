@@ -67,7 +67,7 @@ def test_the_name_of_a_missing_variable_stays_readable() -> None:
 
 
 def test_error_lines_are_only_read_when_asked_for() -> None:
-    # MCP and `diagnose` don't ask: the text would go to an AI provider.
+    # MCP doesn't ask: the text would go to an AI app.
     docker = Docker(running("app", status="exited", exit_code=1), logs=log("Error: x"))
     report = check(compose(app={}), docker)
 

@@ -1,4 +1,4 @@
-# Benchmark scenario (M6). Test fixture only; never started outside an isolated
+# Test fixture only; never started outside an isolated
 # test environment. Credentials are fake SD_FAKE_SENTINEL_ values.
 # Healthy decoy: db publishes 5433 on the host, and api correctly uses the
 # container port 5432 inside the network.
