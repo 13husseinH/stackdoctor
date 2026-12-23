@@ -34,8 +34,8 @@ The output ends with a dependency map. Declared dependencies come from
 `depends_on`, `links` and `network_mode: service:<name>`. Inferred ones come
 from environment variables that name another service: connection URLs such as
 `DATABASE_URL=postgres://…@db:5432/app`, connection strings, lists of Kafka brokers,
-and `*_HOST` / `*_ADDR` variables with an optional matching `*_PORT`. A host is matched against service names,
-network aliases, container names and hostnames.
+and `*_HOST` / `*_ADDR` variables with an optional matching `*_PORT`. A host is
+matched against service names, network aliases, container names and hostnames.
 
 If a host matches nothing, StackDoctor also asks Compose about services behind
 inactive profiles, with one or two more `docker compose config` commands. Only
@@ -116,7 +116,7 @@ They are not problems: they never change the exit code, even with
 | `inactive_profile` | The host is a service that only runs with a profile that is not active. |
 | `external_network` | The service is on an `external` network, so the host may run in another project. |
 | `network_mode` | The service's `network_mode` (such as `host`) looks names up outside this project. |
-| `unclear_connection` | The setting may not be a connection. A bare `*_HOST` with no matching `*_USER` or `*_PASSWORD` can mean something else, as `VIRTUAL_HOST` does. So can a URL type StackDoctor does not know. |
+| `unclear_connection` | The setting may not be a connection. A bare `*_HOST` with no matching `*_USER` or `*_PASSWORD` can mean something else, as `VIRTUAL_HOST` does. So can `APP_SERVER`, or a `Data Source` that may be a file. So can a URL type StackDoctor does not know. |
 | `profiles_unreadable` | The project uses profiles, but Compose could not list the services behind them. |
 | `empty_host` | The address has a login and a port, but no host, often because a variable is not set. |
 | `customized_postgres` | The user, password or database does not match the PostgreSQL service, but that service has init scripts, its own command or build, or an image other than the official one, and may be set up differently. |
@@ -150,7 +150,9 @@ no unknown fields, so a copy from version 1.0.1 or earlier rejects `unchecked`,
 `validate` reads connection URLs, connection strings (`Host=db;Port=5432;...`),
 lists of Kafka brokers, and `*_HOST`, `*_ADDR` or `*_ADDRESS` variables. It reads
 `*_SERVER`, `*_BROKER` and `*_HOSTNAME` only with a matching login, and judges only
-those whose name says that it is a database, a mail server or a broker (`DB_SERVER`). It checks hosts, networks, ports, health check conditions and PostgreSQL logins.
+those whose name says that it is a database, a mail server or a broker (`DB_SERVER`).
+
+It checks hosts, networks, ports, health check conditions and PostgreSQL logins.
 It also checks host ports that are used twice, quotes in values, `$$NAME` in health
 checks, and shared networks. "No problems found" covers only these. It does not see:
 
