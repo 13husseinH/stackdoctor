@@ -7,6 +7,30 @@ this repository.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-22
+
+StackDoctor is now one thing: careful, offline checks for Docker Compose, with no AI and
+no API key. `diagnose` is gone. `scan`, `validate`, `--live`, the JSON output, the GitHub
+Action and the MCP server stay.
+[How well it works](docs/accuracy.md) is now measured on real problems, misses included.
+
+### Upgrading from 1.x
+
+- **You use `diagnose`:** use `validate`, or connect your own AI app to the
+  [MCP server](docs/usage.md#mcp-server). To keep `diagnose`, stay on
+  `stackdoctor-cli==1.1.0`; it gets no further updates.
+- **You install an extra** (`stackdoctor-cli[gemini]`, `[openai]`, `[anthropic]`): install
+  `stackdoctor-cli`. The extras no longer exist, and no API key is
+  read any more, such as `STACKDOCTOR_GEMINI_API_KEY`. Delete keys that you made only for this.
+- **You fail CI on findings:** the new checks, and addresses that are now read, can give
+  an error in a project that passed (SD101, SD102, SD103, SD106 and SD112; with `--live`
+  also SD201 and SD211). A stopped container is now a warning, so it only fails with
+  `--fail-on warning`.
+- **You read the JSON:** `schema_version` stays 1 and no field was removed, but there are
+  new values: in `unchecked`, the reasons `shared_variable` and `custom_dns` and the rule
+  SD102; in `notices`, the kind `remote_docker`. Update a copy of the JSON Schema.
+- **You use the GitHub Action:** nothing to change but the version.
+
 ### Removed
 
 - `stackdoctor diagnose` and everything that belongs to it: the AI providers, their
@@ -346,7 +370,8 @@ See the [known issues of 1.1](https://github.com/13husseinH/stackdoctor/blob/v1.
 projects, and gpt-oss on Groq often failing to submit a no-problem answer,
 are left for after v1.0.
 
-[Unreleased]: https://github.com/13husseinH/stackdoctor/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/13husseinH/stackdoctor/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v2.0.0
 [1.1.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v1.1.0
 [1.0.1]: https://github.com/13husseinH/stackdoctor/releases/tag/v1.0.1
 [1.0.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v1.0.0
