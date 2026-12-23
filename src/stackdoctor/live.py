@@ -17,6 +17,7 @@ retries; a check that does not answer within its timeout is reported as such.
 """
 
 import json
+import re
 import socket
 import subprocess
 import time
@@ -26,7 +27,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from stackdoctor.dependencies import HostReference, find_host_references, link_names
+from stackdoctor.dependencies import (
+    HostReference,
+    find_host_references,
+    link_names,
+    network_owner,
+)
 from stackdoctor.discovery import (
     DEFAULT_TIMEOUT_SECONDS,
     ComposeRunner,
@@ -34,6 +40,7 @@ from stackdoctor.discovery import (
     safe_stderr,
     subprocess_runner,
 )
+from stackdoctor.errorlog import ERROR_TAIL_LINES, clean_text, last_error
 from stackdoctor.evidence import config_item, make_item_evidence
 from stackdoctor.models import (
     ComposeProject,
@@ -42,6 +49,7 @@ from stackdoctor.models import (
     LiveSummary,
     Notice,
     Service,
+    ServiceDependency,
     Severity,
 )
 from stackdoctor.pglog import LOG_TAIL_LINES, parse_events
@@ -66,6 +74,7 @@ from stackdoctor.probes import (
     probe_name,
     run_probe,
 )
+from stackdoctor.redaction import KnownSecrets
 from stackdoctor.references import assess_references
 
 DEFAULT_BUDGET_SECONDS = 60.0
@@ -94,6 +103,8 @@ INSPECT_TEMPLATE = (
     '"oom_killed":{{.State.OOMKilled}},'
     '"restart_count":{{.RestartCount}},'
     '"started_at":{{json .State.StartedAt}},'
+    '"start_error":{{json .State.Error}},'
+    '"network_mode":{{json .HostConfig.NetworkMode}},'
     '"health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}},'
     '"networks":[{{range $name, $_ := .NetworkSettings.Networks}}{{json $name}},{{end}}null],'
     '"ports":{{json .NetworkSettings.Ports}}'
@@ -124,6 +135,11 @@ class Container:
     restart_count: int
     health: str | None
     starting: bool
+    started_at: str
+    # Why Docker could not start it, as Docker says it. Untrusted, not redacted yet.
+    start_error: str
+    # The container whose network it uses (`network_mode: service:...`).
+    network_container: str | None
     networks: tuple[str, ...]
     published: tuple[
         tuple[int, str, str, str], ...
@@ -139,6 +155,7 @@ class Snapshot:
     items: dict[str, EvidenceItem] = field(default_factory=dict)
     host_checks: list[tuple[str, EvidenceItem]] = field(default_factory=list)  # (service, item)
     logs: dict[str, EvidenceItem] = field(default_factory=dict)  # PostgreSQL services
+    errors: dict[str, EvidenceItem] = field(default_factory=dict)  # stopped containers
     probes: list[tuple[str, EvidenceItem]] = field(default_factory=list)  # (source, item)
     pg_checks: list[tuple[str, str, EvidenceItem]] = field(default_factory=list)  # (source, target)
     probe_errors: int = 0
@@ -168,6 +185,7 @@ class Snapshot:
             *self.items.values(),
             *(item for _, item in self.host_checks),
             *self.logs.values(),
+            *self.errors.values(),
             *(item for _, item in self.probes),
             *(item for _, _, item in self.pg_checks),
         )
@@ -216,12 +234,15 @@ def collect(
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     budget: float = DEFAULT_BUDGET_SECONDS,
     probe: bool = False,
+    error_lines: bool = False,
 ) -> Snapshot:
     """Inspect the running containers of ``project`` and check published ports.
 
     Also reads the newest log lines of PostgreSQL containers for known errors.
     With ``probe``, runs short-lived probe containers on the project's networks
-    (`stackdoctor.probes`). All steps share one time budget.
+    (`stackdoctor.probes`). With ``error_lines``, keeps the last error line of each
+    container that stopped (`stackdoctor.errorlog`): text from a log, so not for an
+    AI provider. All steps share one time budget.
 
     Raises:
         LiveUnavailableError: if Docker cannot be reached or answers unexpectedly.
@@ -234,6 +255,10 @@ def collect(
     _read_postgres_logs(
         project, snapshot, runner=runner, clock=clock, timeout=timeout, deadline=deadline
     )
+    if error_lines:
+        _read_errors(
+            project, snapshot, runner=runner, clock=clock, timeout=timeout, deadline=deadline
+        )
     if probe:
         _run_probes(project, snapshot, runner=runner, clock=clock, deadline=deadline)
     return snapshot
@@ -313,15 +338,107 @@ def _inspect(
         if container.service in snapshot.containers:
             continue  # one more copy of a scaled service
         snapshot.containers[container.service] = container
-        snapshot.items[container.service] = EvidenceItem(
-            id=f"inspect:{container.service}",
+    for name, container in snapshot.containers.items():
+        snapshot.items[name] = EvidenceItem(
+            id=f"inspect:{name}",
             source="container_inspect",
-            subject=container.service,
-            description=f"docker inspect {container.service} (allowlisted state fields)",
+            subject=name,
+            description=f"docker inspect {name} (allowlisted state fields)",
             collected_at=now,
-            data=_container_data(container),
+            data={
+                **_container_data(container),
+                "start_error": _start_error(container.start_error, project.known_secrets),
+                "shared_network": _shared_network(project, snapshot, container),
+            },
         )
     return snapshot
+
+
+# What Docker's reason starts with, whatever happened.
+_START_ERROR_PREFIX = re.compile(
+    r"^(?:failed to (?:create task for container|create shim task|set up container networking): "
+    r"|OCI runtime create failed: |runc create failed: |unable to start container process: "
+    r"|error during container init: |driver failed programming external connectivity "
+    r"|on endpoint \S+ \([0-9a-f]+\): )+"
+)
+
+
+def _start_error(error: str, secrets: KnownSecrets) -> str | None:
+    return clean_text(_START_ERROR_PREFIX.sub("", error), secrets) or None
+
+
+def _shared_network(
+    project: ComposeProject, snapshot: Snapshot, container: Container
+) -> str | None:
+    """Whether the network a running container shares is still there. None if unknown.
+
+    It is that of another container, as it was when this one started.
+    """
+    services = {service.name: service for service in project.services}
+    owner_name = network_owner(services, container.service)
+    owner = snapshot.containers.get(owner_name)
+    if (
+        owner_name == container.service
+        or services[container.service].network_mode != f"service:{owner_name}"
+        or owner is None
+        or not container.network_container
+        or snapshot.replicas[owner_name] != 1
+        or {container.status, owner.status} != {"running"}
+    ):
+        return None
+    if container.network_container != owner.id:
+        return "replaced"
+    if not container.started_at or not owner.started_at:
+        return None
+    return "restarted" if owner.started_at > container.started_at else "current"
+
+
+def _failed(container: Container) -> bool:
+    return container.status in ("restarting", "dead") or (
+        container.status == "exited" and (container.exit_code != 0 or container.oom_killed)
+    )
+
+
+def _read_errors(
+    project: ComposeProject,
+    snapshot: Snapshot,
+    *,
+    runner: ComposeRunner,
+    clock: Clock,
+    timeout: float,
+    deadline: float,
+) -> None:
+    """Keep the last useful error line of each container that stopped with an error."""
+    for service, container in sorted(snapshot.containers.items()):
+        # If Docker could not start it, the log is from an earlier run.
+        if not _failed(container) or container.start_error or service in snapshot.unread_logs:
+            continue
+        if time.monotonic() > deadline:
+            snapshot.complete = False
+            return
+        args = ["docker", "logs", "--timestamps", "--tail", str(ERROR_TAIL_LINES), container.id]
+        try:
+            result = runner(args, cwd=Path.cwd(), timeout=_time_left(deadline, timeout))
+        except subprocess.TimeoutExpired:
+            snapshot.complete = False
+            snapshot.unread_logs[service] = NOT_IN_TIME
+            continue
+        if result.returncode != 0:
+            snapshot.unread_logs[service] = _failure(result)
+            continue
+        line = last_error(result.stdout, result.stderr, project.known_secrets)
+        if line:
+            snapshot.errors[service] = EvidenceItem(
+                id=f"error:{service}",
+                source="container_log",
+                subject=service,
+                description=(
+                    f"docker logs --tail {ERROR_TAIL_LINES} {service} "
+                    "(last error line only; untrusted text, redacted)"
+                ),
+                collected_at=clock(),
+                data={"line": line},
+            )
 
 
 def _check_host_ports(
@@ -649,7 +766,7 @@ def container_not_running(project: ComposeProject, snapshot: Snapshot) -> Iterab
         item = snapshot.items[service]
         if container.status == "restarting":
             problem = f"is restarting (restarted {container.restart_count} times)"
-        elif container.status == "exited" and (container.exit_code != 0 or container.oom_killed):
+        elif container.status == "exited" and _failed(container):
             reason = "was killed for running out of memory" if container.oom_killed else ""
             problem = f"exited with code {container.exit_code}" + (
                 f" and {reason}" if reason else ""
@@ -658,17 +775,130 @@ def container_not_running(project: ComposeProject, snapshot: Snapshot) -> Iterab
             problem = "is dead"
         else:
             continue
+        message = f"The container of {service} {problem}."
+        hint = f"Check its logs: docker compose logs {service}"
+        evidence = [make_item_evidence(item, k) for k in ("status", "exit_code", "restart_count")]
+        error = snapshot.errors.get(service)
+        if item.data["start_error"]:
+            message += f' Docker could not start it again: "{item.data["start_error"]}"'
+            hint = _start_hint(service, str(item.data["start_error"]))
+            evidence.append(make_item_evidence(item, "start_error"))
+        elif error:
+            message += f' Its log says: "{error.data["line"]}"'
+            evidence.append(make_item_evidence(error, "line"))
         yield Finding(
             rule_id="SD201",
             severity=Severity.ERROR,
             title=f"{service} is not running",
-            message=f"The container of {service} {problem}.",
+            message=message,
             service=service,
-            hint=f"Check its logs: docker compose logs {service}",
+            hint=hint,
+            evidence=tuple(evidence),
+        )
+
+
+_PORT_TAKEN = re.compile(r":(\d{1,5})\b.*(?:already allocated|already in use)")
+
+
+def _start_hint(service: str, error: str) -> str:
+    port = _PORT_TAKEN.search(error)
+    if port:
+        return (
+            f"Another container or program uses host port {port[1]}. Find the container: "
+            f"docker ps --filter publish={port[1]}. Stop it, or publish another port."
+        )
+    return f"Fix that, then start it again: docker compose up -d {service}"
+
+
+def never_started(project: ComposeProject, snapshot: Snapshot) -> Iterable[Finding]:
+    """SD201: a container was created, but Docker or a dependency kept it from starting.
+
+    Without such a cause it may still be coming up, or nobody asked for it: then
+    there is only a note.
+    """
+    for service in project.services:
+        container = snapshot.containers.get(service.name)
+        if container is None or container.status != "created":
+            continue
+        item = snapshot.items[service.name]
+        if _refused(container):
+            reason = item.data["start_error"]
+            says = f': "{reason}"' if reason else f" (exit code {container.exit_code})."
+            yield Finding(
+                rule_id="SD201",
+                severity=Severity.ERROR,
+                title=f"{service.name} never started",
+                message=f"Docker could not start the container of {service.name}{says}",
+                service=service.name,
+                hint=_start_hint(service.name, str(reason or "")),
+                evidence=(
+                    make_item_evidence(item, "status"),
+                    make_item_evidence(item, "exit_code"),
+                    make_item_evidence(item, "start_error"),
+                ),
+            )
+            continue
+        for dependency in service.depends_on:
+            problem = _blocks(dependency, snapshot)
+            if problem is None:
+                continue
+            yield Finding(
+                rule_id="SD201",
+                severity=Severity.WARNING,
+                title=f"{service.name} never started",
+                message=f"{service.name} waits for {dependency.service}, which {problem}.",
+                service=service.name,
+                hint=(
+                    f"Fix {dependency.service} first, then run: docker compose up -d {service.name}"
+                ),
+                evidence=(
+                    make_item_evidence(item, "status"),
+                    make_item_evidence(snapshot.items[dependency.service], "status"),
+                ),
+            )
+            break
+
+
+def _refused(container: Container) -> bool:
+    return container.status == "created" and bool(container.start_error or container.exit_code)
+
+
+def _blocks(dependency: ServiceDependency, snapshot: Snapshot) -> str | None:
+    """Why a dependency keeps a service from starting, or None if it does not."""
+    target = snapshot.containers.get(dependency.service)
+    if target is None or not dependency.required:
+        return None
+    if _refused(target):
+        return "never started"
+    if dependency.condition == "service_healthy" and target.health == "unhealthy":
+        return "is unhealthy"
+    if dependency.condition != "service_started" and _failed(target):
+        return "is not running" if dependency.condition == "service_healthy" else "failed"
+    return None
+
+
+def shared_network_lost(project: ComposeProject, snapshot: Snapshot) -> Iterable[Finding]:
+    """SD211: a container still uses the old network of one that was restarted or replaced."""
+    for service in project.services:
+        item = snapshot.items.get(service.name)
+        state = item.data["shared_network"] if item else None
+        if item is None or state not in ("restarted", "replaced"):
+            continue
+        owner = (service.network_mode or "").removeprefix("service:")
+        yield Finding(
+            rule_id="SD211",
+            severity=Severity.ERROR,
+            title=f"{service.name} lost its network",
+            message=(
+                f"{service.name} uses the network of {owner}, but {owner} was {state} after "
+                f"{service.name} started. {service.name} is still in the old network, so nothing "
+                "can reach it and it can reach nothing."
+            ),
+            service=service.name,
+            hint=f"Recreate it: docker compose up -d --force-recreate {service.name}",
             evidence=(
-                make_item_evidence(item, "status"),
-                make_item_evidence(item, "exit_code"),
-                make_item_evidence(item, "restart_count"),
+                make_item_evidence(config_item(project), "services", service.name, "network_mode"),
+                make_item_evidence(item, "shared_network"),
             ),
         )
 
@@ -684,9 +914,10 @@ def needed_service_not_running(project: ComposeProject, snapshot: Snapshot) -> I
             and _running(snapshot, ref.source)
         ):
             needed.setdefault(ref.target, []).append(ref)
+    reported = {finding.service for finding in never_started(project, snapshot)}
     for service, state in sorted(_not_running(project, snapshot).items()):
         refs = needed.get(service)
-        if not refs:
+        if not refs or service in reported:
             continue
         variables = ", ".join(
             sorted({ref.variable for ref in refs if ref.source == refs[0].source})
@@ -1031,9 +1262,11 @@ def _unused_name_hint(service: Service, rule_id: str) -> str:
 
 LIVE_RULES: tuple[Callable[[ComposeProject, Snapshot], Iterable[Finding]], ...] = (
     container_not_running,
+    never_started,
     needed_service_not_running,
     container_unhealthy,
     stale_networks,
+    shared_network_lost,
     host_port_unreachable,
     name_does_not_resolve,
     port_unreachable,
@@ -1107,6 +1340,10 @@ def _parse_container(line: str, now: datetime) -> Container:
                 data["health"] == "starting"
                 or (data["health"] is None and _is_new(data.get("started_at"), now))
             ),
+            started_at=_exact_time(data.get("started_at")),
+            start_error=str(data.get("start_error") or ""),
+            network_container=str(data.get("network_mode") or "").partition("container:")[2]
+            or None,
             networks=tuple(sorted(name for name in data["networks"] if name)),
             published=published,
         )
@@ -1115,6 +1352,12 @@ def _parse_container(line: str, now: datetime) -> Container:
         raise LiveUnavailableError(
             "docker inspect returned output StackDoctor cannot read."
         ) from None
+
+
+def _exact_time(started_at: object) -> str:
+    """Docker's time, so that it sorts as text: Docker leaves out zeros at the end."""
+    time = re.fullmatch(r"([1-9]\d{3}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?Z", str(started_at))
+    return f"{time[1]}.{time[2] or '':0<9}" if time else ""
 
 
 def _is_new(started_at: object, now: datetime) -> bool:

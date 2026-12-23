@@ -1,0 +1,67 @@
+{
+  "name": "stackdoctor-check-shared-network",
+  "networks": {
+    "default": {
+      "name": "stackdoctor-check-shared-network_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "cache": {
+      "command": null,
+      "entrypoint": null,
+      "image": "redis:7",
+      "network_mode": "service:vpn",
+      "depends_on": {
+        "vpn": {
+          "condition": "service_started",
+          "restart": true,
+          "required": true
+        }
+      }
+    },
+    "jobs": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "REDIS_URL": "redis://localhost:6379"
+      },
+      "image": "example/jobs:1.0",
+      "network_mode": "service:vpn",
+      "depends_on": {
+        "vpn": {
+          "condition": "service_started",
+          "restart": true,
+          "required": true
+        }
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 8080,
+          "published": "8080",
+          "protocol": "tcp"
+        }
+      ]
+    },
+    "vpn": {
+      "command": null,
+      "entrypoint": null,
+      "image": "example/vpn:1.0",
+      "networks": {
+        "default": null
+      }
+    },
+    "web": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "CACHE_URL": "redis://:SD_FAKE_SENTINEL_CHECK_1121@cache:6379"
+      },
+      "image": "example/web:1.0",
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}

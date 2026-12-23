@@ -17,11 +17,14 @@ Design choices:
   redact defensively without corrupting each other's output.
 """
 
+import json
 import os
 import re
 import string
 from collections.abc import Collection, Iterable, Iterator, Mapping
-from typing import Any, NamedTuple
+from dataclasses import dataclass
+from typing import Any, NamedTuple, Self
+from urllib.parse import quote, unquote
 
 REDACTED = "[REDACTED]"
 
@@ -79,9 +82,9 @@ _NOT_A_PORT = re.compile(r":(?!\d{0,5}(?:[,;\"'`.!)\]}>]|$))")
 # A host with a domain or a port, and not a version such as `v1.2`.
 _FULL_HOST = re.compile(r"[\w\-]+(?:(?:\.[\w\-]+)*\.[A-Za-z]{2,}\b|:\d)")
 _LOOPBACK = frozenset({"localhost", "127.0.0.1"})
-# Logins outside URLs: `user:password@tcp(host)` (MySQL in Go) and
+# Logins outside URLs: `user:password@tcp(host)` (MySQL in Go, also without `tcp`) and
 # `jdbc:oracle:thin:user/password@host`.
-_GO_ADDRESS = re.compile(r"@(?:tcp|udp|unix)\d?\(")
+_GO_ADDRESS = re.compile(r"@(?:(?:tcp|udp|unix)\d?)?\(")
 _ORACLE_LOGIN = re.compile(r"jdbc:oracle:\w{1,16}:")
 # How far to look back for the start of a login, to bound the work.
 _MAX_LOGIN_LENGTH = 1024
@@ -459,17 +462,66 @@ def redact_text(text: str, known_values: Iterable[str] = (), *, one_value: bool 
     Pattern matching cannot catch every secret (for example a password passed
     as ``-pSECRET``), so prefer not to collect such text at all.
     """
-    urls = _urls(text, one_value=one_value)
     return _replace(
-        text,
-        [
-            *_url_secrets(text, urls),
-            *_other_logins(text),
-            *_recognizable(text),
-            *_key_values(text, urls),
-            *_occurrences(text, known_values),
-        ],
+        text, [*_secrets_in(text, one_value=one_value), *_occurrences(text, known_values)]
     )
+
+
+def _secrets_in(text: str, *, one_value: bool) -> Iterator[_Span]:
+    urls = _urls(text, one_value=one_value)
+    yield from _url_secrets(text, urls)
+    yield from _other_logins(text)
+    yield from _recognizable(text)
+    yield from _key_values(text, urls)
+
+
+@dataclass(frozen=True, repr=False)
+class KnownSecrets:
+    """Secret values that can be hidden in a text, and are not meant to be read.
+
+    Printing this object shows none of them.
+    """
+
+    _values: frozenset[str] = frozenset()
+
+    @classmethod
+    def of(cls, values: Iterable[str]) -> Self:
+        """From ``values``, also in the other ways a program may write them."""
+        found: set[str] = set()
+        for value in values:
+            bare = value.strip().strip("\"'")
+            found |= {value, bare, unquote(bare), quote(bare), quote(bare, safe="")}
+            found.add(json.dumps(bare)[1:-1])
+            found |= {
+                line.strip()
+                for line in value.splitlines()
+                if len(line.strip()) >= _MIN_DISTINCTIVE_LENGTH
+            }
+        return cls(frozenset(v for v in found if len(v) >= _MIN_KNOWN_VALUE_LENGTH))
+
+    def hide(self, text: str) -> str:
+        """Redact ``text``, and every one of these values in it."""
+        return redact_text(text, self._values)
+
+    def __repr__(self) -> str:
+        return f"KnownSecrets({len(self._values)} values)"
+
+
+def secrets_in_environment(environment: Mapping[str, object]) -> list[str]:
+    """Every secret value in a service's original environment variables."""
+    found = []
+    for key, value in environment.items():
+        if not isinstance(value, str) or key.upper().endswith("_FILE"):
+            continue
+        found += secrets_in_text(value, one_value=True)
+        if is_sensitive_key(key):
+            found.append(value)
+    return found
+
+
+def secrets_in_text(text: str, *, one_value: bool = False) -> list[str]:
+    """What :func:`redact_text` would hide in ``text``."""
+    return [text[start:end] for start, end in _secrets_in(text, one_value=one_value)]
 
 
 def redact_json(value: Any, known_values: Iterable[str] = ()) -> Any:

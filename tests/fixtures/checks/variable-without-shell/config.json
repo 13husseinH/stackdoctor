@@ -1,0 +1,53 @@
+{
+  "name": "stackdoctor-check-variable-without-shell",
+  "networks": {
+    "default": {
+      "name": "stackdoctor-check-variable-without-shell_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "cache": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "REDIS_PASSWORD": "SD_FAKE_SENTINEL_CHECK_1112"
+      },
+      "image": "redis:7",
+      "networks": {
+        "default": null
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "sh",
+          "-c",
+          "redis-cli -a $$REDIS_PASSWORD ping"
+        ]
+      }
+    },
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "SA_PASSWORD": "SD_FAKE_SENTINEL_CHECK_1111"
+      },
+      "image": "mcr.microsoft.com/mssql/server:2022-latest",
+      "networks": {
+        "default": null
+      },
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "sqlcmd",
+          "-U",
+          "sa",
+          "-P",
+          "$$SA_PASSWORD",
+          "-Q",
+          "SELECT 1"
+        ]
+      }
+    }
+  }
+}

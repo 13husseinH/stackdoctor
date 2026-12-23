@@ -67,6 +67,8 @@ def test_the_mcp_tool_probes_only_with_permission(
     assert "recorded" in error_text(result)
     [arguments] = recorder.calls
     assert arguments["probe"] is allowed
+    # Text from a log never goes to an agent, and so to an AI provider.
+    assert not arguments.get("error_lines")
     assert (arguments["timeout"], arguments["budget"]) == (7.0, 21.0)
 
 
@@ -83,7 +85,7 @@ def test_the_command_probes_only_with_permission(
 
     CliRunner().invoke(cli.app, ["validate", *options])
 
-    assert recorder.calls == [{"timeout": 7.0, "budget": 21.0, "probe": probe}]
+    assert recorder.calls == [{"timeout": 7.0, "budget": 21.0, "probe": probe, "error_lines": True}]
 
 
 def test_every_probe_has_its_own_time_limits() -> None:

@@ -49,6 +49,10 @@ secrets, with equality labels instead of values.
   (`postgres:17@sha256:...`). The MySQL form `user:password@tcp(host)` is hidden.
 - A password that starts with a port-like number and a space
   (`postgres://u:1234 rest@db`).
+- In the error line that `validate --live` shows of a stopped container: a secret
+  that the Compose configuration does not have (from a file, or a secret store), has
+  fewer than four characters, or is written in another form, if it looks like
+  ordinary text.
 
 - **Why it is left:** hiding these would also hide many ordinary values.
 - **Avoiding it:** percent-encode special characters in URL passwords, as the

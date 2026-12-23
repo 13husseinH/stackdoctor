@@ -146,7 +146,8 @@ no unknown fields, so a copy from version 1.0.1 or earlier rejects `unchecked`,
 
 `validate` reads connection URLs and `*_HOST`, `*_ADDR` or `*_ADDRESS` variables,
 and checks hosts, networks, ports, health check conditions and PostgreSQL logins.
-"No problems found" covers only these. It does not see:
+It also checks host ports that are used twice, quotes in values, `$$NAME` in health
+checks, and shared networks. "No problems found" covers only these. It does not see:
 
 - addresses in other settings (`PGHOST`), commands or configuration files,
 - wrong logins for other databases, such as MySQL.
@@ -166,10 +167,14 @@ that fails at runtime.
 | SD106 | A PostgreSQL client whose password (compared without revealing it) or user differs from the server's | error (warning) |
 | SD107 | The `postgres` image without a superuser password (for example from an unset variable) | warning |
 | SD108 | A PostgreSQL client asking for a database the server does not create | warning |
+| SD109 | Two services that publish the same port on the host | warning |
+| SD110 | An address, number or boolean with quotes that became part of the value (`- PORT="80"`) | warning |
+| SD111 | `$$NAME` in a health check that runs without a shell (`["CMD", ...]`) | warning |
+| SD112 | A service in another one's network (`network_mode: service:...`) that has `ports` of its own, or that others call by its own name | error |
 
 Each one is documented with its runtime symptom and the limits of its
-detection in [fault-scenarios.md](fault-scenarios.md), and each has been
-confirmed at runtime in an isolated environment. The rules were also run
+detection in [fault-scenarios.md](fault-scenarios.md). All but SD110 and SD111
+have been confirmed at runtime in an isolated environment. The rules were also run
 against a [corpus of 39 real-world Compose projects](corpus-review.md).
 
 ### Checking the running project
@@ -179,8 +184,9 @@ stackdoctor validate --live
 stackdoctor validate --live --probe --fail-on warning
 ```
 
-`--live` also inspects the project's running containers, with ten more rules
-(SD201-SD210): whether they exited, restart or are unhealthy, whether they
+`--live` also inspects the project's running containers, with eleven more
+rules (SD201-SD211): whether they exited, never started, restart or are unhealthy
+(with the last error in the log of one that stopped), whether they
 are on the networks the configuration lists, whether published ports answer
 on the host, and which known errors PostgreSQL logged, such as
 `password authentication failed`. It never starts or changes the project's

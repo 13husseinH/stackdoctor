@@ -1,0 +1,77 @@
+{
+  "name": "stackdoctor-check-host-port-twice",
+  "networks": {
+    "default": {
+      "name": "stackdoctor-check-host-port-twice_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "orders": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_ROOT_PASSWORD": "SD_FAKE_SENTINEL_CHECK_1091"
+      },
+      "image": "mysql:8.4",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "target": 3306,
+          "published": "3306",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 8000,
+          "published": "8000",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 8001,
+          "published": "8001",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 53,
+          "published": "53",
+          "protocol": "udp"
+        }
+      ]
+    },
+    "stock": {
+      "command": null,
+      "entrypoint": null,
+      "image": "mysql:8.4",
+      "networks": {
+        "default": null
+      },
+      "ports": [
+        {
+          "mode": "ingress",
+          "host_ip": "127.0.0.1",
+          "target": 3306,
+          "published": "3306",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 8000,
+          "published": "8002",
+          "protocol": "tcp"
+        },
+        {
+          "mode": "ingress",
+          "target": 53,
+          "published": "53",
+          "protocol": "tcp"
+        }
+      ]
+    }
+  }
+}

@@ -3,7 +3,7 @@
 `stackdoctor validate --live` checks a **running** Compose project, in addition
 to its configuration. It is opt-in and **read-only**: StackDoctor lists and
 inspects the project's containers, reads the newest log lines of PostgreSQL
-containers for known errors, and opens TCP connections to the ports they
+containers for known errors and of stopped containers for their last error, and opens TCP connections to the ports they
 publish on the host. It never starts, stops, changes or executes anything in
 the project's containers, and it never reads a container's environment.
 
@@ -28,20 +28,31 @@ a client cannot turn them on.
 
 | Evidence item | Source | Collected with | Data |
 |---|---|---|---|
-| `inspect:<service>` | `container_inspect` | `docker ps` (IDs only) and `docker inspect --format <template>` | status, exit code, OOM-killed flag, restart count, health status, whether it is still starting, network names, published ports |
+| `inspect:<service>` | `container_inspect` | `docker ps` (IDs only) and `docker inspect --format <template>` | status, exit code, OOM-killed flag, restart count, health status, whether it is still starting, why Docker could not start it, whether a shared network is still there, network names, published ports |
 | `host:<service>:<port>` | `host_probe` | a TCP connection from the host | address, port, container port, result, time taken |
 | `log:<service>` | `container_log` | `docker logs --timestamps --tail 500` of PostgreSQL containers | lines read; per known error: kind, the user/role/database name, count, last time, whether that is recent and whether a service is configured to use the name |
+| `error:<service>` | `container_log` | `docker logs --timestamps --tail 100` of containers that stopped with an error | the last line that says what went wrong, redacted |
 | `probe:<service>` | `network_probe` | a busybox probe on the service's networks (`--probe`) | networks; per host: DNS result, TCP result |
 | `pg:<service>:<db>:<port>` | `network_probe` | `pg_isready` on the service's networks (`--probe`) | host, port, result |
 
-**Logs** are untrusted data. Only three fixed PostgreSQL messages are
+**The last error of a stopped container** is one line of its log, chosen by fixed
+words such as `error`, `fatal` or `not found`. It is untrusted text, shown as a
+quote and never interpreted. Secrets in it are hidden: every secret value in the
+Compose configuration, everything with the form of a secret, text in quotes after a
+word such as `password`, and long random text. Terminal codes are removed and the
+line is cut at 300 characters. Of a secret that is not in the configuration and
+looks like ordinary text, StackDoctor cannot know that it is one. Only the
+`validate --live` command and the GitHub Action, which runs it, show this line. The
+MCP tool and `diagnose` do not, because their results go to an AI provider.
+
+**PostgreSQL logs** are untrusted data too. Only three fixed PostgreSQL messages are
 recognized (`password authentication failed for user "..."`,
 `database "..." does not exist`, `role "..." does not exist`). Of each, only the
 kind, the quoted name, a count and the time are kept. A client chooses the name
 it logs in with, so a name that does not look like one is shown as
 `[name hidden]`, and so is every unknown name if a service's URL has a hidden
 user. The message must be the line itself: text in a logged SQL statement does
-not count. Raw log lines are never stored, shown or passed on.
+not count. No other part of these lines is stored, shown or passed on.
 
 These messages are an **error** only if they are less than 15 minutes old and
 about a name that a service is configured to use. Otherwise they are a warning:
@@ -61,7 +72,10 @@ and one-off containers (`docker compose run`) are skipped. Containers of
 services that are not in the configuration (orphans) are ignored. When a
 service has several replicas, one is checked and a note says so. Another note
 names the services that are not running, except a finished job that another
-service waits for (`service_completed_successfully`).
+service waits for (`service_completed_successfully`). A container that was created
+but never started is a finding only if there is a cause: Docker refused to start it,
+or a service it waits for failed. Otherwise it may still be coming up, or nobody
+asked for it.
 
 **Host checks.** For each running container, every TCP port it publishes is
 checked from the host: StackDoctor connects, waits up to one second without
@@ -132,7 +146,7 @@ through Docker and are not affected.
   seconds). Each Docker command gets the time that is left, and at most
   `--timeout` (default 30 seconds) or, for a probe, 60 seconds. Removing a probe
   that did not finish may take 10 seconds more. At most 50 host checks and 20 probe containers run, and 500 log
-  lines are read per PostgreSQL container. When a limit is reached, collection
+  lines are read per PostgreSQL container and 100 per stopped container. When a limit is reached, collection
   stops and the report says so (`live.complete: false`).
 - Each TCP connection has a 3 second timeout, plus 1 second of waiting.
 - There are no retries.
@@ -141,7 +155,7 @@ through Docker and are not affected.
 
 | Rule | Finds | Severity | Evidence |
 |---|---|---|---|
-| SD201 | A container exited with a non-zero code (or was OOM-killed), is restarting, or is dead. Also, as a warning: a running service connects to one that has no container, is paused, was never started, or exited with 0. | error (warning) | `inspect:<service>` status, exit code, restart count |
+| SD201 | A container exited with a non-zero code (or was OOM-killed), is restarting, or is dead, with the last error in its log; or Docker could not start it, with the reason. Also, as a warning: a container never started because one it waits for failed, or a running service connects to one that has no container, is paused, was never started, or exited with 0. | error (warning) | `inspect:<service>` status, exit code, restart count, start error; `error:<service>` line |
 | SD202 | A running container's health check reports `unhealthy` | error | `inspect:<service>` health |
 | SD203 | A running container is not attached to a network its configuration lists, so it was probably created from an older configuration | error | the configured networks and the container's networks |
 | SD204 | A published port does not accept connections from the host, or closes them at once | warning | `host:<service>:<port>` result |
@@ -151,6 +165,7 @@ through Docker and are not affected.
 | SD208 | PostgreSQL logged `password authentication failed`. If the configured passwords match (no SD106), the data volume was probably initialized with an older password | error (warning if old or not configured) | `log:<service>` event |
 | SD209 | PostgreSQL logged `database "..." does not exist` | as for SD208 | `log:<service>` event |
 | SD210 | PostgreSQL logged `role "..." does not exist` | as for SD208 | `log:<service>` event |
+| SD211 | A container uses the network of another service (`network_mode: service:...`) that was restarted or replaced after it started, so it has no network any more | error | the network mode and `inspect:<service>` shared network |
 
 ### Agreement with the configuration rules
 

@@ -1,0 +1,18 @@
+{
+  "findings": [
+    {
+      "rule_id": "SD111",
+      "severity": "warning",
+      "service": "db",
+      "evidence": [
+        [
+          "services",
+          "db",
+          "healthcheck",
+          "unexpanded",
+          0
+        ]
+      ]
+    }
+  ]
+}

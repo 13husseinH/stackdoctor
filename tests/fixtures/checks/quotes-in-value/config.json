@@ -1,0 +1,33 @@
+{
+  "name": "stackdoctor-check-quotes-in-value",
+  "networks": {
+    "default": {
+      "name": "stackdoctor-check-quotes-in-value_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "exporter": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "DATA_SOURCE_NAME": "\"root:SD_FAKE_SENTINEL_CHECK_1101@(mysql:3306)/\"",
+        "LEVEL": "1",
+        "PORT": "\"9104\"",
+        "TITLE": "\"My shop\""
+      },
+      "image": "prom/mysqld-exporter",
+      "networks": {
+        "default": null
+      }
+    },
+    "mysql": {
+      "command": null,
+      "entrypoint": null,
+      "image": "mysql:8.4",
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}

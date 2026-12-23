@@ -20,7 +20,14 @@ from stackdoctor.dependencies import (
     network_owner,
 )
 from stackdoctor.evidence import make_evidence
-from stackdoctor.models import ComposeProject, EvidenceRef, Finding, Service, Severity
+from stackdoctor.models import (
+    ComposeProject,
+    EvidenceRef,
+    Finding,
+    PortMapping,
+    Service,
+    Severity,
+)
 from stackdoctor.postgres import (
     POSTGRES_DEFAULT_PORT,
     container_ports,
@@ -300,6 +307,186 @@ def healthy_without_healthcheck(project: ComposeProject) -> Iterable[Finding]:
             )
 
 
+# --- SD109 -------------------------------------------------------------------------
+
+# A port on the host: service, index in its `ports`, and the mapping.
+_HostPort = tuple[str, int, PortMapping]
+
+
+def host_port_used_twice(project: ComposeProject) -> Iterable[Finding]:
+    """SD109: two containers that run together publish the same port on the host."""
+    jobs = finished_jobs(project)
+    by_port: dict[tuple[int, str], list[_HostPort]] = {}
+    for service in project.services:
+        if service.network_mode or service.scale == 0 or service.name in jobs:
+            continue
+        for index, mapping in enumerate(service.ports):
+            # From a range such as "8000-8010", Docker chooses a free port.
+            if mapping.published and mapping.published.isdigit() and int(mapping.published):
+                key = (int(mapping.published), mapping.protocol)
+                by_port.setdefault(key, []).append((service.name, index, mapping))
+    for (port, protocol), users in sorted(by_port.items()):
+        clashing = [
+            user for user in users if any(_clash(user, other) for other in users if other != user)
+        ]
+        if not clashing:
+            continue
+        names = list(dict.fromkeys(name for name, _, _ in clashing))
+        label = f"{port}/{protocol}" if protocol != "tcp" else str(port)
+        who = f"{names[0]} publishes" if len(names) == 1 else f"{_and(names)} publish"
+        yield Finding(
+            rule_id="SD109",
+            severity=Severity.WARNING,
+            title=f"Host port {label} is used twice",
+            message=(
+                f"{who} port {label} on the host more than once. Only one container can have "
+                "it, so another one does not start (port is already allocated)."
+                if len(names) == 1
+                else f"{who} the same port on the host, {label}. Only one container can have "
+                "it, so another one does not start (port is already allocated)."
+            ),
+            service=names[-1],
+            hint=(
+                "Give each a different host port, the number before the colon. Other "
+                "containers don't need it: they use the container port."
+            ),
+            evidence=tuple(
+                make_evidence(project, "services", name, "ports", index)
+                for name, index, _ in clashing
+            ),
+        )
+
+
+def _clash(one: _HostPort, other: _HostPort) -> bool:
+    if one[0] == other[0] and one[2].target == other[2].target:
+        return False  # one port, listed twice
+    first, second = one[2].host_ip or "", other[2].host_ip or ""
+    # No address means all of them, IPv4 and IPv6. An IPv6 address next to that is
+    # fine with some versions of Docker, and is left out.
+    if not first or not second:
+        return ":" not in first + second or "::" in (first, second)
+    if (":" in first) != (":" in second):
+        return False
+    return first == second or not {"0.0.0.0", "::"}.isdisjoint((first, second))
+
+
+def finished_jobs(project: ComposeProject) -> set[str]:
+    """Services that another one waits for to finish."""
+    return {
+        dependency.service
+        for service in project.services
+        for dependency in service.depends_on
+        if dependency.condition == "service_completed_successfully"
+    }
+
+
+# --- SD110 -------------------------------------------------------------------------
+
+
+def quotes_in_value(project: ComposeProject) -> Iterable[Finding]:
+    """SD110: an address, number or boolean with quotes that are part of the value."""
+    for service in project.services:
+        for index, variable in enumerate(service.quoted_variables):
+            yield Finding(
+                rule_id="SD110",
+                severity=Severity.WARNING,
+                title=f"{variable} has quotes in its value",
+                message=(
+                    f"{service.name} receives {variable} with quotes around it. In a list, "
+                    "Compose keeps quotes that come after the =, so they become part of the "
+                    "address, number or boolean."
+                ),
+                service=service.name,
+                hint=f"Leave them out: - {variable}=value. Or quote all of it: "
+                f'- "{variable}=value".',
+                evidence=(
+                    make_evidence(project, "services", service.name, "environment", variable),
+                    make_evidence(project, "services", service.name, "quoted_variables", index),
+                ),
+            )
+
+
+# --- SD111 -------------------------------------------------------------------------
+
+
+def variable_without_shell(project: ComposeProject) -> Iterable[Finding]:
+    """SD111: a health check without a shell receives `$NAME` instead of its value."""
+    for service in project.services:
+        for index, name in enumerate(service.healthcheck.unexpanded if service.healthcheck else ()):
+            yield Finding(
+                rule_id="SD111",
+                severity=Severity.WARNING,
+                title=f"The health check of {service.name} does not read {name}",
+                message=(
+                    f"The health check of {service.name} is a CMD list, which runs without a "
+                    f"shell. Its program receives the text ${name}, not the value of the variable."
+                ),
+                service=service.name,
+                hint=(
+                    'Run it in a shell: test: ["CMD-SHELL", "..."], with the whole command as '
+                    f"one text and $${name} in it."
+                ),
+                evidence=(
+                    make_evidence(
+                        project, "services", service.name, "healthcheck", "unexpanded", index
+                    ),
+                ),
+            )
+
+
+# --- SD112 -------------------------------------------------------------------------
+
+
+def shared_network(project: ComposeProject) -> Iterable[Finding]:
+    """SD112: a service in another one's network has ports of its own, or is called by name."""
+    services = {service.name: service for service in project.services}
+    for service in project.services:
+        owner = network_owner(services, service.name)
+        if owner == service.name or not service.ports or service.scale == 0:
+            continue
+        yield Finding(
+            rule_id="SD112",
+            severity=Severity.ERROR,
+            title=f"{service.name} cannot publish ports",
+            message=(
+                f"{service.name} uses the network of {owner} (network_mode) and has ports of "
+                "its own. Docker does not create such a container."
+            ),
+            service=service.name,
+            hint=f"Move the ports of {service.name} to {owner}.",
+            evidence=(
+                make_evidence(project, "services", service.name, "network_mode"),
+                make_evidence(project, "services", service.name, "ports"),
+            ),
+        )
+    for ref in find_host_references(project.services):
+        if not ref.target or ref.target == ref.source or ref.mapped:
+            continue
+        owner = network_owner(services, ref.target)
+        source_net = networking(services, ref.source)
+        target_net = networking(services, ref.target)
+        if owner == ref.target or source_net is None or target_net is None:
+            continue
+        if source_net[0] != "compose" or source_net[1].isdisjoint(target_net[1]):
+            continue  # SD102 reports that
+        same = network_owner(services, ref.source) == owner
+        yield Finding(
+            rule_id="SD112",
+            severity=Severity.ERROR,
+            title=f'"{ref.host}" has no name on the network',
+            message=(
+                f'{ref.variable} points at "{ref.host}", but {ref.target} uses the network of '
+                f"{owner} (network_mode). Only {owner} has a name there, so the lookup fails."
+            ),
+            service=ref.source,
+            hint=f"Use {address('localhost' if same else owner, ref.port)}.",
+            evidence=(
+                _env_evidence(project, ref),
+                make_evidence(project, "services", ref.target, "network_mode"),
+            ),
+        )
+
+
 ALL_RULES: tuple[Rule, ...] = (
     unknown_host,
     no_shared_network,
@@ -307,10 +494,18 @@ ALL_RULES: tuple[Rule, ...] = (
     localhost_reference,
     healthy_without_healthcheck,
     *POSTGRES_RULES,
+    host_port_used_twice,
+    quotes_in_value,
+    variable_without_shell,
+    shared_network,
 )
 
 
 # --- Helpers -----------------------------------------------------------------------
+
+
+def _and(names: Sequence[str]) -> str:
+    return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def _env_evidence(project: ComposeProject, ref: HostReference) -> EvidenceRef:

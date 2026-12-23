@@ -169,6 +169,11 @@ def names_only_outside_hosts(variable: str, value: str) -> bool | None:
     return categories <= {"external", "ip"} if categories else None
 
 
+def names_a_host(variable: str, value: str) -> bool:
+    """Whether a value has a host in it that `find_host_references` would read."""
+    return any(True for _ in _hosts_in(variable, value, {}))
+
+
 def is_listen_variable(variable: str) -> bool:
     """Whether a variable says where the service itself listens, not what it calls."""
     upper = variable.upper()

@@ -6,14 +6,15 @@ its own while the integration between them fails. `stackdoctor validate`
 detects each one statically, from the discovered configuration, and every
 finding cites the configuration it is based on.
 
-Each scenario has a fixture under `tests/fixtures/compose/faults/<name>/`:
+Each scenario has a fixture under `tests/fixtures/compose/faults/<name>/` (SD109
+to SD112: `tests/fixtures/checks/<name>/`):
 
 - `compose.yaml`: the broken project, with fake `SD_FAKE_SENTINEL_` credentials;
 - `config.json`: its `docker compose config --format json` output, captured
   with Docker Compose v5.6.1;
 - `expected.json`: exactly the findings StackDoctor must report.
 
-Unit tests only parse the fixtures. **Every scenario is also confirmed at
+Unit tests only parse the fixtures. **SD101 to SD108 are also confirmed at
 runtime**: `tests/test_fault_runtime.py` starts each fixture in an isolated,
 disposable environment and checks that it fails with the symptom documented
 below (see [Runtime confirmation](#runtime-confirmation)).
@@ -28,6 +29,10 @@ below (see [Runtime confirmation](#runtime-confirmation)).
 | SD106 | PostgreSQL credential mismatch | `credential-mismatch` | error (warning for an unknown user) |
 | SD107 | PostgreSQL without a superuser password | `postgres-no-password` | warning |
 | SD108 | PostgreSQL database name mismatch | `database-mismatch` | warning |
+| SD109 | The same host port twice | `host-port-twice` | warning |
+| SD110 | Quotes in a value | `quotes-in-value` | warning |
+| SD111 | `$$NAME` in a health check without a shell | `variable-without-shell` | warning |
+| SD112 | A service in another one's network | `shared-network` | error |
 
 ## SD101: Unknown host
 
@@ -224,6 +229,57 @@ nothing else. Empty values and `*_FILE` paths get no label.
 - **Severity.** Warning: an earlier setup may have created more databases.
 - **Evidence.** The client's database setting, and the server's `POSTGRES_DB`
   (or its environment, when the default applies).
+
+## SD109: The same host port twice
+
+- **Configuration.** Two services publish the same port on the host, for example
+  `3306:3306` and `127.0.0.1:3306:3306`.
+- **Runtime symptom.** The second container is created but does not start:
+  `Bind for 0.0.0.0:3306 failed: port is already allocated`.
+- **Detection.** The same port, protocol and an address that overlaps: no address
+  means all of them. Not reported: TCP next to UDP, two different addresses, an
+  IPv6 address next to none, a range Docker chooses from (`8000-8010:80`),
+  services with `scale: 0`, behind an inactive profile or on another network
+  mode, and jobs that another service waits for to finish.
+- **Severity.** Warning: you may start only one of the two.
+- **Evidence.** The port of each service.
+
+## SD110: Quotes in a value
+
+- **Configuration.** A list entry such as `- PORT="8080"`. Compose keeps the quotes.
+- **Runtime symptom.** The program receives `"8080"` with the quotes, and cannot
+  read the number or connect to the address.
+- **Detection.** The whole value is in quotes, and is an address, a number or a
+  boolean. Other text is not reported, because the quotes can be meant, can be the
+  same on both sides (a password) or are removed by a start script (`JAVA_OPTS`).
+- **Severity.** Warning, because a program may remove them.
+- **Evidence.** The variable.
+
+## SD111: `$$NAME` in a health check without a shell
+
+- **Configuration.** `test: ["CMD", "sqlcmd", "-P", "$$SA_PASSWORD"]`.
+- **Runtime symptom.** Nothing replaces `$SA_PASSWORD`, so the check logs in with
+  that text as the password, and the service stays unhealthy.
+- **Detection.** The test is a `CMD` list without a shell or another interpreter
+  in it, and the name is a variable of the service. Only such names are kept from
+  the test.
+- **Severity.** Warning, because some checks succeed anyway (`pg_isready`).
+- **Evidence.** The name of the variable.
+
+## SD112: A service in another one's network
+
+- **Configuration.** `cache` has `network_mode: service:vpn`, and has `ports`, or
+  another service uses `redis://cache:6379`.
+- **Runtime symptom.** With `ports`, Docker does not create the container
+  (`conflicting options: port publishing and the container type network mode`). The
+  name `cache` does not resolve, also not inside the shared network.
+- **Detection.** As above, unless `vpn` has the name as an alias, or the client maps
+  it with `extra_hosts`.
+- **Severity.** Error.
+- **Evidence.** The network mode, and the ports or the variable.
+
+The fixtures of SD109 to SD112 are in `tests/fixtures/checks/`.
+`tests/test_starts_runtime.py` confirms SD109 and SD112 on a real Docker.
 
 ## Runtime confirmation
 
