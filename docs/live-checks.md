@@ -165,7 +165,7 @@ the wrong one. Give each project its own `name:`.
 
 | Rule | Finds | Severity | Evidence |
 |---|---|---|---|
-| SD201 | A container exited with a non-zero code (or was OOM-killed), is restarting, or is dead, with the last error in its log; or Docker could not start it, with the reason. Also, as a warning: a container was stopped (exit code 137 or 143), as by `docker compose stop`; a container never started because one it waits for failed, or a running service connects to one that has no container, is paused, was never started, or exited with 0. | error (warning) | `inspect:<service>` status, exit code, restart count, start error; `error:<service>` line |
+| SD201 | A container exited with a non-zero code (or was OOM-killed), is restarting, or is dead, with the last error in its log; or Docker could not start it, with the reason. Also, as a warning: a container was stopped (exit code 130, 137 or 143), as by `docker compose stop`; a container never started because one it waits for failed, or a running service connects to one that has no container, is paused, was never started, or exited with 0. | error (warning) | `inspect:<service>` status, exit code, restart count, start error; `error:<service>` line |
 | SD202 | A running container's health check reports `unhealthy` | error | `inspect:<service>` health |
 | SD203 | A running container is not attached to a network its configuration lists, so it was probably created from an older configuration | error | the configured networks and the container's networks |
 | SD204 | A published port does not accept connections from the host, or closes them at once | warning | `host:<service>:<port>` result |

@@ -341,7 +341,7 @@ def _unknown_host(
     networked = networking(services, ref.source)
     if networked is None or networked[0] == "host":
         return "unchecked", "network_mode"
-    if services[network_owner(services, ref.source)].custom_dns:
+    if networked[0] == "compose" and services[network_owner(services, ref.source)].custom_dns:
         return "unchecked", "custom_dns"
     if not _is_clear(ref):
         return "unchecked", "unclear_connection"

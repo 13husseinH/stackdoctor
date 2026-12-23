@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from stackdoctor.discovery import RunResult, parse_compose_config
+from stackdoctor.github import annotations
 from stackdoctor.models import ComposeProject, ValidationReport
 from stackdoctor.probes import DNS_TCP_SCRIPT, Target, parse_dns_tcp
 from stackdoctor.validation import result_line, validate_project
@@ -45,7 +46,14 @@ def check_ports(context: object) -> tuple[ValidationReport, Docker]:
 
 @pytest.mark.parametrize(
     "endpoint",
-    ["ssh://build@remote.example", "tcp://docker:2375", "tcp://10.0.0.5:2376", "tcp://[fd00::5]:1"],
+    [
+        "ssh://build@remote.example",
+        "tcp://docker:2375",
+        "tcp://10.0.0.5:2376",
+        "tcp://[fd00::5]:1",
+        "ssh://vm@127.0.0.1:2222",
+        "https://docker.example",
+    ],
 )
 def test_ports_of_a_remote_docker_are_not_checked_here(endpoint: str) -> None:
     report, _ = check_ports(RunResult(0, endpoint + "\n", ""))
@@ -66,6 +74,10 @@ def test_ports_of_a_remote_docker_are_not_checked_here(endpoint: str) -> None:
         RunResult(0, "tcp://localhost:2375\n", ""),
         RunResult(0, "tcp://127.0.0.1:2375\n", ""),
         RunResult(0, "tcp://[::1]:2375\n", ""),
+        RunResult(0, "tcp://0.0.0.0:2375\n", ""),
+        RunResult(0, "tcp://127.0.1.1:2375\n", ""),
+        RunResult(0, "http://[::ffff:127.0.0.1]:2375\n", ""),
+        RunResult(1, "ssh://remote\n", ""),
         RunResult(0, "\n", ""),
         RunResult(0, "tcp://[broken\n", ""),
         RunResult(1, "", "unknown command"),
@@ -87,6 +99,21 @@ def test_docker_is_only_asked_where_it_runs_if_a_port_is_published() -> None:
     assert notes(report, "remote_docker") == []
 
 
+def test_only_tcp_ports_of_running_containers_count() -> None:
+    ssh = RunResult(0, "ssh://remote\n", "")
+    udp = {"53/udp": [{"HostIp": "0.0.0.0", "HostPort": "53"}]}
+    for state in ({"ports": udp}, {"ports": published(80, "8080"), "status": "exited"}):
+        report = check(compose(web={}), Docker(running("web", **state), context=ssh))
+        assert notes(report, "remote_docker") == []
+
+
+def test_the_github_warning_says_why_ports_were_not_checked() -> None:
+    report, _ = check_ports(RunResult(0, "ssh://remote\n", ""))
+
+    [warning] = annotations(report, None)
+    assert "Docker runs on another machine" in warning
+
+
 # --- A lookup that takes too long ----------------------------------------------------------
 
 
@@ -96,7 +123,16 @@ def test_a_slow_lookup_is_not_a_missing_name() -> None:
 
     assert "SD205" not in {finding.rule_id for finding in report.findings}
     [note] = notes(report, "probe_failed")
-    assert 'looking up "cachee" took too long' in note
+    assert note == 'The probe for api got no answer in time when looking up "cachee".'
+
+
+def test_a_slow_lookup_does_not_count_as_an_answer() -> None:
+    docker = Docker(running("api"), run=RunResult(0, "dns cachee timeout\n", ""))
+    report = check(compose(api=API), docker, probe=True)
+
+    assert report.live is not None
+    assert (report.live.probes, report.live.probe_errors) == (1, 0)
+    assert result_line(report) != "No problems found."
 
 
 def test_other_names_of_the_same_probe_keep_their_result() -> None:
@@ -107,6 +143,21 @@ def test_other_names_of_the_same_probe_keep_their_result() -> None:
     assert [f.title for f in report.findings if f.rule_id == "SD205"] == [
         '"maill" does not resolve for api'
     ]
+
+
+@pytest.mark.parametrize(("answer", "listed"), [("timeout", 1), ("ok", 0), ("fail", 0)])
+def test_only_an_answer_settles_what_could_not_be_checked(answer: str, listed: int) -> None:
+    project = parse_compose_config(
+        {
+            "name": "shop",
+            "services": {"api": {**API, "networks": {"default": None}}},
+            "networks": {"default": {"name": "shop_default", "external": True}},
+        }
+    )
+    docker = Docker(running("api"), run=RunResult(0, f"dns cachee {answer}\n", ""))
+    report = check(project, docker, probe=True)
+
+    assert [item.reason for item in report.unchecked] == ["external_network"] * listed
 
 
 def run_script(tmp_path: Path, nslookup: str, *arguments: str) -> str:
@@ -134,6 +185,7 @@ def run_script(tmp_path: Path, nslookup: str, *arguments: str) -> str:
         ('echo "** server can\'t find $1: NXDOMAIN"; exit 1', "dns db fail\n"),
         ('[ "$1" = db ]', "dns db ok\ntcp db 5432 open\n"),
         ('[ "$1" = db. ] && exit 143; exit 1', "dns db timeout\n"),
+        ('[ "$1" = db ] && exit 143; exit 1', "dns db timeout\n"),
         ('[ "$1" = db. ] && exit 143; exit 0', "dns db ok\ntcp db 5432 open\n"),
     ],
 )
@@ -151,18 +203,19 @@ def test_a_timeout_line_is_read() -> None:
 # --- `docker compose stop` -----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("code", [137, 143])
+@pytest.mark.parametrize("code", [130, 137, 143])
 def test_a_stopped_container_is_a_warning(code: int) -> None:
     report = check(compose(web={}), Docker(running("web", status="exited", exit_code=code)))
 
     assert rules(report) == [("SD201", "warning", "web")]
-    assert f"was stopped (exit code {code})" in report.findings[0].message
+    assert f"was stopped or killed (exit code {code})" in report.findings[0].message
     assert "docker compose stop" in report.findings[0].message
 
 
 @pytest.mark.parametrize(
     "state",
     [
+        {"exit_code": 137, "restart_count": 2},  # `on-failure` gave up
         {"exit_code": 1},
         {"exit_code": 139},
         {"exit_code": 137, "oom_killed": True},
@@ -174,6 +227,13 @@ def test_a_crash_stays_an_error(state: dict[str, Any]) -> None:
     report = check(compose(web={}), Docker(running("web", **{"status": "exited", **state})))
 
     assert rules(report) == [("SD201", "error", "web")]
+
+
+def test_a_container_that_docker_always_restarts_was_stopped() -> None:
+    state = {"status": "exited", "exit_code": 137, "restart_count": 2}
+    report = check(compose(web={"restart": "always"}), Docker(running("web", **state)))
+
+    assert rules(report) == [("SD201", "warning", "web")]
 
 
 # --- A DNS server of the project's own -----------------------------------------------------
@@ -202,11 +262,29 @@ def test_a_sidecar_uses_the_dns_of_the_network_it_shares() -> None:
     assert [item.reason for item in validate_project(project).unchecked] == ["custom_dns"]
 
 
-@pytest.mark.parametrize("dns", [{}, {"dns": []}, {"dns": None, "dns_search": []}])
+@pytest.mark.parametrize(
+    "dns",
+    [
+        {},
+        {"dns": []},
+        {"dns": None, "dns_search": []},
+        {"dns": ["8.8.8.8", "2001:4860:4860::8888"]},
+        {"dns": "1.1.1.1"},
+        {"dns": ["127.0.0.11"]},
+        {"dns_search": ["."]},
+        {"dns_search": [""]},
+    ],
+)
 def test_without_its_own_dns_an_unknown_name_stays_an_error(dns: dict[str, Any]) -> None:
     project = compose(api={"environment": {"NAS_URL": "http://nas:8080"}, **dns})
 
     assert rules(validate_project(project)) == [("SD101", "error", "api")]
+
+
+def test_without_any_network_its_dns_does_not_matter() -> None:
+    api = {**API, "networks": None, "network_mode": "none", "dns": ["10.0.0.1"]}
+
+    assert rules(validate_project(compose(api=api))) != []
 
 
 def test_a_known_service_is_still_checked() -> None:

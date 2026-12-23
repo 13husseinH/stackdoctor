@@ -24,6 +24,7 @@ a secret is recognized only by its form, or if it is the value of a
 sensitive-named variable in the current environment.
 """
 
+import ipaddress
 import json
 import re
 import subprocess
@@ -468,7 +469,7 @@ def _parse_service(name: str, spec: Mapping[str, Any], secret_labels: dict[str, 
             links=tuple(links),
             extra_hosts=_extra_hosts(spec.get("extra_hosts"), f"{where}.extra_hosts"),
             external_links=_external_links(spec.get("external_links"), f"{where}.external_links"),
-            custom_dns=bool(spec.get("dns") or spec.get("dns_search")),
+            custom_dns=_has_custom_dns(spec),
             secret_labels=secret_labels,
             hidden_addresses=hidden_addresses(environment),
             has_init_scripts=_has_init_scripts(spec),
@@ -483,6 +484,29 @@ def _scale(spec: Mapping[str, Any]) -> int | None:
     replicas = deploy.get("replicas") if isinstance(deploy, dict) else None
     scale = spec.get("scale")
     return replicas if scale is None else scale
+
+
+def _has_custom_dns(spec: Mapping[str, Any]) -> bool:
+    """Whether its `dns` or `dns_search` can know names that are not in this project.
+
+    Public servers know no name without a domain, 127.0.0.11 is Docker's own server, and
+    the search domain `.` means none.
+    """
+    if any(domain not in ("", ".") for domain in _one_or_more(spec.get("dns_search"))):
+        return True
+    for server in _one_or_more(spec.get("dns")):
+        try:
+            address = ipaddress.ip_address(server)
+        except ValueError:
+            return True
+        if not address.is_global and str(address) != "127.0.0.11":
+            return True
+    return False
+
+
+def _one_or_more(value: object) -> list[str]:
+    """A setting that is one text or a list of them."""
+    return [str(item) for item in (value if isinstance(value, list) else [value]) if item]
 
 
 def _has_init_scripts(spec: Mapping[str, Any]) -> bool:

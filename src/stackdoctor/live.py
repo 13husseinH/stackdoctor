@@ -16,6 +16,7 @@ has a total budget, and the number of host checks is capped. There are no
 retries; a check that does not answer within its timeout is reported as such.
 """
 
+import ipaddress
 import json
 import re
 import socket
@@ -83,8 +84,8 @@ TCP_TIMEOUT_SECONDS = 3.0
 PEER_WAIT_SECONDS = 1.0
 MAX_HOST_CHECKS = 50
 MAX_REASON_CHARS = 200
-# 128 + SIGKILL and SIGTERM, which is how `docker compose stop` ends a container.
-STOPPED_CODES = (137, 143)
+# 128 + SIGINT, SIGKILL and SIGTERM, which is how `docker compose stop` ends a container.
+STOPPED_CODES = (130, 137, 143)
 NOT_IN_TIME = "it did not finish in time"
 # Usually UDP: TFTP, NTP, SNMP, syslog, Jaeger agents, StatsD and GELF.
 UDP_PORTS = frozenset({69, 123, 161, 162, 514, 6831, 6832, 8125, 12201})
@@ -167,6 +168,7 @@ class Snapshot:
     unread_logs: dict[str, str] = field(default_factory=dict)
     remote_ports: tuple[str, ...] = ()  # published, but by a Docker on another machine
     failed_probes: dict[str, str] = field(default_factory=dict)
+    slow_lookups: dict[str, str] = field(default_factory=dict)
     complete: bool = True
 
     def probe_failed(self, source: str, reason: str) -> None:
@@ -412,8 +414,14 @@ def _failed(container: Container) -> bool:
     )
 
 
-def _was_stopped(container: Container) -> bool:
-    """Whether it was probably stopped from outside, and did not crash."""
+def _was_stopped(container: Container, restart: str | None) -> bool:
+    """Whether it was probably stopped from outside, and did not crash.
+
+    With `always` and `unless-stopped`, Docker restarts a container that crashed. With
+    another policy, one that was restarted and is not running has used up its restarts.
+    """
+    if container.restart_count and restart not in ("always", "unless-stopped"):
+        return False
     return (
         container.status == "exited"
         and container.exit_code in STOPPED_CODES
@@ -467,11 +475,12 @@ def _read_errors(
 def _remote_ports(
     snapshot: Snapshot, *, runner: ComposeRunner, timeout: float, deadline: float
 ) -> tuple[str, ...]:
-    """The services whose published ports are on another machine, because Docker is."""
+    """The services whose published TCP ports are on another machine, because Docker is."""
     services = tuple(
         name
         for name, container in sorted(snapshot.containers.items())
-        if container.status == "running" and container.published
+        if container.status == "running"
+        and any(protocol == "tcp" for _, protocol, *_ in container.published)
     )
     if not services:
         return ()
@@ -487,14 +496,18 @@ def _is_remote(endpoint: str) -> bool:
     """Whether a Docker endpoint, also one from `DOCKER_HOST`, is on another machine."""
     try:
         url = urlsplit(endpoint)
-        return url.scheme in ("ssh", "tcp", "http", "https") and url.hostname not in (
-            None,
-            "localhost",
-            "127.0.0.1",
-            "::1",
-        )
     except ValueError:
         return False
+    if url.scheme == "ssh":
+        return True  # also `ssh://localhost:2222`: the port leads to another machine
+    if url.scheme not in ("tcp", "http", "https") or url.hostname in (None, "localhost"):
+        return False
+    try:
+        address = ipaddress.ip_address(url.hostname)
+    except ValueError:
+        return True
+    address = getattr(address, "ipv4_mapped", None) or address
+    return not (address.is_loopback or address.is_unspecified)
 
 
 def _check_host_ports(
@@ -693,7 +706,7 @@ def _run_probes(
                 results = parse_dns_tcp(outcome.stdout, targets)
                 slow = [f'"{check["host"]}"' for check in results if check["dns"] == "timeout"]
                 if slow:
-                    snapshot.probe_failed(source, f"looking up {', '.join(slow)} took too long")
+                    snapshot.slow_lookups[source] = ", ".join(slow)
                 snapshot.probes.append(
                     (
                         source,
@@ -824,6 +837,7 @@ def _running(snapshot: Snapshot, service: str | None) -> bool:
 
 def container_not_running(project: ComposeProject, snapshot: Snapshot) -> Iterable[Finding]:
     """SD201: a service's container exited with an error, is restarting, or is dead."""
+    policies = {service.name: service.restart for service in project.services}
     for service, container in sorted(snapshot.containers.items()):
         item = snapshot.items[service]
         if container.status == "restarting":
@@ -837,13 +851,13 @@ def container_not_running(project: ComposeProject, snapshot: Snapshot) -> Iterab
             problem = "is dead"
         else:
             continue
-        stopped = _was_stopped(container)
+        stopped = _was_stopped(container, policies.get(service))
         message = f"The container of {service} {problem}."
         hint = f"Check its logs: docker compose logs {service}"
         if stopped:
             message = (
-                f"The container of {service} was stopped (exit code {container.exit_code}), "
-                "usually by someone, for example with `docker compose stop`."
+                f"The container of {service} was stopped or killed (exit code "
+                f"{container.exit_code}), for example with `docker compose stop`."
             )
             hint = (
                 f"Start it: docker compose up -d {service}. If nobody stopped it, check its "
@@ -1080,6 +1094,12 @@ def live_notices(project: ComposeProject, snapshot: Snapshot) -> Iterable[Notice
         yield Notice(
             kind="log_unreadable",
             message=f"The log of {name} could not be read: {reason.rstrip('.')}.",
+            names=(name,),
+        )
+    for name, hosts in sorted(snapshot.slow_lookups.items()):
+        yield Notice(
+            kind="probe_failed",
+            message=f"The probe for {name} got no answer in time when looking up {hosts}.",
             names=(name,),
         )
     by_reason: dict[str, list[str]] = {}

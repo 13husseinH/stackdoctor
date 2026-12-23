@@ -31,6 +31,10 @@ def format_checked(value: Checked) -> str:
     return f"{_count(value.services, 'service')}, {_count(value.connections, 'connection')}"
 
 
+# Notices about a live check that was asked for and could not be done.
+GAP_NOTICES = ("probe_failed", "log_unreadable", "remote_docker")
+
+
 def has_gaps(report: ValidationReport) -> bool:
     """Whether a live check that was asked for could not be done."""
     live = report.live
@@ -38,7 +42,7 @@ def has_gaps(report: ValidationReport) -> bool:
         live.status != "checked"
         or not live.complete
         or bool(live.probe_errors)
-        or any(notice.kind in ("log_unreadable", "remote_docker") for notice in report.notices)
+        or any(notice.kind in GAP_NOTICES for notice in report.notices)
     )
 
 

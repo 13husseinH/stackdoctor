@@ -55,7 +55,8 @@ below (see [Runtime confirmation](#runtime-confirmation)).
   project.
 - **Not an error.** The connection is listed as
   ["couldn't check"](usage.md#connections-it-couldnt-check) when the host may
-  exist anyway (an inactive profile, an `external` network, `network_mode`),
+  exist anyway (an inactive profile, an `external` network, `network_mode`, or a private
+  `dns` server or a `dns_search` domain),
   when several services have the same variable with the same value, or
   when the setting is not clearly a connection. A URL is clear if it has a known
   type (`docker://node:16` is an image, not a connection); a bare `*_HOST` is
