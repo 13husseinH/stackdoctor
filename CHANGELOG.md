@@ -7,6 +7,23 @@ this repository.
 
 ## [Unreleased]
 
+### Added
+
+- `validate` finds four more mistakes: the same host port used twice (SD109),
+  quotes that became part of an address, number or boolean (SD110), `$$NAME` in a
+  health check that runs without a shell (SD111), and a service in another one's
+  network that has `ports` or is called by its own name (SD112).
+- `validate --live` shows the last error in the log of a container that stopped,
+  with secrets hidden. The MCP server and `diagnose` don't read it.
+- `validate --live` reports a container that never started, with Docker's reason or
+  the service it waits for (SD201), and one that lost the network it shares with a
+  restarted or replaced container (SD211).
+
+### Security
+
+- MySQL logins for Go without a protocol, `user:password@(db:3306)`, are now
+  redacted.
+
 ## [1.1.0] - 2026-12-22
 
 `validate` no longer fails working projects because of a connection it cannot

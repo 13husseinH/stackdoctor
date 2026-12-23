@@ -1,0 +1,39 @@
+{
+  "findings": [
+    {
+      "rule_id": "SD112",
+      "severity": "error",
+      "service": "jobs",
+      "evidence": [
+        [
+          "services",
+          "jobs",
+          "network_mode"
+        ],
+        [
+          "services",
+          "jobs",
+          "ports"
+        ]
+      ]
+    },
+    {
+      "rule_id": "SD112",
+      "severity": "error",
+      "service": "web",
+      "evidence": [
+        [
+          "services",
+          "web",
+          "environment",
+          "CACHE_URL"
+        ],
+        [
+          "services",
+          "cache",
+          "network_mode"
+        ]
+      ]
+    }
+  ]
+}

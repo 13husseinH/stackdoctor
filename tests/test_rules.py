@@ -1,4 +1,4 @@
-"""Tests for the validation rules (SD101-SD105; SD106-SD108 are in test_postgres.py)."""
+"""Tests for the validation rules, mostly SD101-SD105 (others have their own files)."""
 
 import json
 from pathlib import Path
@@ -12,7 +12,10 @@ from stackdoctor.models import ComposeProject, Finding, Severity
 from stackdoctor.validation import validate_project
 
 FIXTURES_ROOT = Path(__file__).parent / "fixtures" / "compose"
-FIXTURE_DIRS = sorted(path.parent for path in FIXTURES_ROOT.rglob("expected.json"))
+CHECKS_ROOT = Path(__file__).parent / "fixtures" / "checks"
+FIXTURE_DIRS = sorted(
+    path.parent for root in (FIXTURES_ROOT, CHECKS_ROOT) for path in root.rglob("expected.json")
+)
 
 
 def summarize(findings: tuple[Finding, ...] | list[Finding]) -> list[dict[str, Any]]:
@@ -50,6 +53,10 @@ def test_every_fault_scenario_has_a_fixture() -> None:
         "credential-mismatch",
         "postgres-no-password",
         "database-mismatch",
+        "host-port-twice",
+        "quotes-in-value",
+        "variable-without-shell",
+        "shared-network",
     } <= names
 
 
@@ -69,7 +76,7 @@ def test_fixture_findings_match_expected(compose_dir: Path) -> None:
 def test_all_rules_are_registered_once() -> None:
     names = [rule.__name__ for rule in rules.ALL_RULES]
 
-    assert len(names) == len(set(names)) == 8
+    assert len(names) == len(set(names)) == 12
 
 
 # --- SD101 unknown host ---------------------------------------------------------------------

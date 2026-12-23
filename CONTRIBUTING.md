@@ -169,7 +169,8 @@ finding: fix the rule if it is a false positive, otherwise record it in
 Live rules (`SD2xx`, in `src/stackdoctor/live.py`) take the project and a
 `Snapshot` of what `collect` found, and cite the snapshot's evidence items
 with `make_item_evidence`. Only collect allowlisted fields, never raw command
-output, logs or environments, and keep every new Docker command read-only. If
+output, logs or environments (one redacted error line, in
+`src/stackdoctor/errorlog.py`, is the only exception), and keep every new Docker command read-only. If
 a check must create something, it belongs behind `--probe` and must follow the
 hardening in `src/stackdoctor/probes.py`. Test it with a fake runner in
 `tests/test_live.py` or `tests/test_probes.py`, and against real containers in

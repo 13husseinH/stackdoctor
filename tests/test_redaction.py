@@ -501,6 +501,7 @@ def test_the_current_directory_is_not_a_secret() -> None:
         f"\u00e9postgres://u:{LEFT}@db",
         f"{'x' * 200}://u:{LEFT}@db",
         f"app:{LEFT}@tcp(db:3306)/x",
+        f"app:{LEFT}@(db:3306)/x",
         f"app:{LEFT}/@{RIGHT}@tcp(db:3306)/x",
         f"jdbc:oracle:thin:app/{LEFT}@db:1521:x",
     ],

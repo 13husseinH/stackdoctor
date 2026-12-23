@@ -6,7 +6,7 @@ These parts exist:
 - **Compose discovery and secret redaction** (sections 1 and 6) back
   `stackdoctor scan`.
 - **Dependency mapping and configuration validation** (sections 1 and 7) back
-  `stackdoctor validate`, with eight fault scenarios (see
+  `stackdoctor validate`, with twelve fault scenarios (see
   [`fault-scenarios.md`](fault-scenarios.md)).
 - **PostgreSQL configuration rules** (SD106-SD108), comparing secrets through
   equality labels (section 6).
@@ -113,7 +113,8 @@ snapshot into findings that cite `container_inspect` and `host_probe` evidence
 items. Every Docker command is time-limited, the whole collection has a budget,
 and there are no retries. PostgreSQL containers' newest log lines are read
 for three known connection errors; only normalized events are kept, never raw
-lines. With `--probe`, short-lived probe containers check names, ports and
+lines. Of a container that stopped, the command line also shows one redacted line
+of its log (`stackdoctor.errorlog`); the MCP server never reads it. With `--probe`, short-lived probe containers check names, ports and
 `pg_isready` from inside each service's networks. See
 [`live-checks.md`](live-checks.md).
 
@@ -326,6 +327,9 @@ variables, including secrets. Therefore:
   redaction (`secret-1`, ...); equal values share a label. Only labels are
   stored, never values or hashes, and the model rejects anything that is not a
   label. They reveal which secrets are equal, and nothing else.
+- **Known secrets.** To hide the project's secrets in a log line, `ComposeProject`
+  keeps their values in a private `KnownSecrets` object. It can only hide them in a
+  text: it is in no output, and printing it shows a count.
 - Automated tests assert that known fixture secrets never appear in any output.
 
 ## 7. Evidence requirements

@@ -38,6 +38,7 @@ from urllib.parse import unquote
 from pydantic import ValidationError
 
 from stackdoctor.dependencies import map_dependencies
+from stackdoctor.literals import quoted_variables, unexpanded_variables
 from stackdoctor.models import (
     ComposeProject,
     Healthcheck,
@@ -50,9 +51,11 @@ from stackdoctor.models import (
 )
 from stackdoctor.redaction import (
     REDACTED,
+    KnownSecrets,
     distinctive_secrets,
     is_sensitive_key,
     redact_text,
+    secrets_in_config,
     sensitive_environment_values,
     url_passwords,
 )
@@ -283,6 +286,7 @@ def parse_compose_config(
 
     specs = {name: _mapping(spec, f"services.{name}") for name, spec in sorted(services.items())}
     labels = _secret_labels(specs)
+    secrets = _known_secrets(root, known_secrets)
     # Only now: the labels compare the original values.
     hidden = distinctive_secrets(known_secrets, specs)
     root, specs, networks, labels = (
@@ -303,7 +307,7 @@ def parse_compose_config(
     # names written the way variables usually are cannot be such a fragment.
     usual_names = {name for name in unset_variables if _USUAL_NAME.fullmatch(name)}
     with _validating("the top level"):
-        return ComposeProject(
+        project = ComposeProject(
             name=_required(root, "name", "the top level"),
             services=service_models,
             networks=network_models,
@@ -316,6 +320,19 @@ def parse_compose_config(
             jobs=_length(root.get("jobs")),
             pre_start_steps=sum(_length(spec.get("pre_start")) for spec in specs.values()),
         )
+    project.remember_secrets(secrets)
+    return project
+
+
+def _known_secrets(root: Mapping[str, Any], more: Iterable[str]) -> KnownSecrets:
+    """The secrets in the original configuration, to hide them in logs later."""
+    files = root.get("secrets")
+    contents = [
+        file["content"]
+        for file in (files.values() if isinstance(files, dict) else ())
+        if isinstance(file, dict) and isinstance(file.get("content"), str)
+    ]
+    return KnownSecrets.of([*more, *contents, *secrets_in_config(root)])
 
 
 def _length(value: object) -> int:
@@ -430,7 +447,7 @@ def _parse_service(name: str, spec: Mapping[str, Any], secret_labels: dict[str, 
         for dependency, dependency_spec in sorted(depends_on.items())
         for dependency_where in [f"{where}.depends_on.{dependency}"]
     )
-    healthcheck_model = _parse_healthcheck(healthcheck, f"{where}.healthcheck")
+    healthcheck_model = _parse_healthcheck(healthcheck, environment, f"{where}.healthcheck")
 
     with _validating(where):
         return Service(
@@ -454,8 +471,17 @@ def _parse_service(name: str, spec: Mapping[str, Any], secret_labels: dict[str, 
             secret_labels=secret_labels,
             hidden_addresses=hidden_addresses(environment),
             has_init_scripts=_has_init_scripts(spec),
+            scale=_scale(spec),
+            quoted_variables=quoted_variables(environment),
             **_command_facts(spec),
         )
+
+
+def _scale(spec: Mapping[str, Any]) -> int | None:
+    deploy = spec.get("deploy")
+    replicas = deploy.get("replicas") if isinstance(deploy, dict) else None
+    scale = spec.get("scale")
+    return replicas if scale is None else scale
 
 
 def _has_init_scripts(spec: Mapping[str, Any]) -> bool:
@@ -518,9 +544,11 @@ def _parse_dependency(service: str, spec: Mapping[str, Any], where: str) -> Serv
         )
 
 
-def _parse_healthcheck(spec: Mapping[str, Any], where: str) -> Healthcheck | None:
-    # Only timing is kept; the test command is never read (it can carry
-    # inline secrets). A disabled healthcheck counts as no healthcheck.
+def _parse_healthcheck(
+    spec: Mapping[str, Any], environment: Mapping[str, Any], where: str
+) -> Healthcheck | None:
+    # The test command can carry inline secrets, so of it only names of variables
+    # are kept. A disabled healthcheck counts as no healthcheck.
     if not spec or spec.get("disable") or spec.get("test") == ["NONE"]:
         return None
     with _validating(where):
@@ -528,6 +556,7 @@ def _parse_healthcheck(spec: Mapping[str, Any], where: str) -> Healthcheck | Non
             interval=spec.get("interval"),
             timeout=spec.get("timeout"),
             retries=spec.get("retries"),
+            unexpanded=unexpanded_variables(spec.get("test"), environment),
         )
 
 

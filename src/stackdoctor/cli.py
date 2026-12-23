@@ -336,7 +336,9 @@ def validate(
     live_error = None
     if live:
         try:
-            snapshot = collect(project, timeout=timeout, budget=live_timeout, probe=probe)
+            snapshot = collect(
+                project, timeout=timeout, budget=live_timeout, probe=probe, error_lines=True
+            )
         except LiveUnavailableError as error:
             live_error = str(error)
     # Without Docker, the configuration findings are still worth showing.
