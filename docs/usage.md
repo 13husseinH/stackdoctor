@@ -122,6 +122,7 @@ They are not problems: they never change the exit code, even with
 | `customized_postgres` | The user, password or database does not match the PostgreSQL service, but that service has init scripts, its own command or build, or an image other than the official one, and may be set up differently. |
 | `hidden_address` | The address is hidden because its variable is named like a secret (`AUTH_URL`, `*_DSN`), or because a part of it may be a password. |
 | `shared_variable` | Several services have the same variable with the same value, as with a shared `.env` file, and nothing shows that this one uses it. |
+| `custom_dns` | The service has a private `dns` server or a `dns_search` domain, so a name that is not in this project may be known there. |
 | `browser_or_container` | A web address on `localhost` is right for a browser on your machine, and wrong for another container. |
 
 A host listed in the service's `extra_hosts` or `external_links` is known, and

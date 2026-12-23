@@ -349,7 +349,8 @@
             "services_not_running",
             "replicas",
             "log_unreadable",
-            "probe_failed"
+            "probe_failed",
+            "remote_docker"
           ],
           "title": "Kind",
           "type": "string"
@@ -444,7 +445,8 @@
             "hidden_address",
             "empty_host",
             "customized_postgres",
-            "shared_variable"
+            "shared_variable",
+            "custom_dns"
           ],
           "title": "Reason",
           "type": "string"

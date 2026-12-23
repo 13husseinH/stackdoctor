@@ -341,6 +341,8 @@ def _unknown_host(
     networked = networking(services, ref.source)
     if networked is None or networked[0] == "host":
         return "unchecked", "network_mode"
+    if networked[0] == "compose" and services[network_owner(services, ref.source)].custom_dns:
+        return "unchecked", "custom_dns"
     if not _is_clear(ref):
         return "unchecked", "unclear_connection"
     if project.profile_lookup == "unreadable":
@@ -549,6 +551,13 @@ def _explain(
             "this project.",
             hint,
             ("services", ref.source, "network_mode"),
+        )
+    if reason == "custom_dns":
+        owner = network_owner({service.name: service for service in project.services}, ref.source)
+        return (
+            f'{owner} has a DNS server or search domain of its own, which may know "{ref.host}".',
+            hint,
+            ("services", owner, "custom_dns"),
         )
     if reason == "profiles_unreadable":
         return (
