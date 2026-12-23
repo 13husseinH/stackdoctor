@@ -55,7 +55,7 @@ uvx --from stackdoctor-cli stackdoctor validate
 
 <p align="center"><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#rules">All rules</a> · <a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#what-it-checks-and-what-it-doesnt">What it doesn't check</a></p>
 
-<p align="center">It finds some problems, not most: <a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/accuracy.md">3 of 30 in the last test</a>. A clean result doesn't prove that a project works.</p>
+<p align="center">It finds some problems, not most: <a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/accuracy.md">3 of 30 in the last test</a>, just before 2.0. A clean result doesn't prove that a project works.</p>
 
 ## Why trust it
 

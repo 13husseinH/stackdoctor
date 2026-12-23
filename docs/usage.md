@@ -116,7 +116,7 @@ They are not problems: they never change the exit code, even with
 | `inactive_profile` | The host is a service that only runs with a profile that is not active. |
 | `external_network` | The service is on an `external` network, so the host may run in another project. |
 | `network_mode` | The service's `network_mode` (such as `host`) looks names up outside this project. |
-| `unclear_connection` | The setting may not be a connection. A bare `*_HOST` with no matching `*_USER` or `*_PASSWORD` can mean something else, as `VIRTUAL_HOST` does. So can `APP_SERVER`, or a `Data Source` that may be a file. So can a URL type StackDoctor does not know. |
+| `unclear_connection` | The setting may not be a connection. A bare `*_HOST` with no matching `*_USER` or `*_PASSWORD` can mean something else, as `VIRTUAL_HOST` does. `APP_SERVER`, a `Data Source` that may be a file, and a URL type StackDoctor does not know are also unclear. |
 | `profiles_unreadable` | The project uses profiles, but Compose could not list the services behind them. |
 | `empty_host` | The address has a login and a port, but no host, often because a variable is not set. |
 | `customized_postgres` | The user, password or database does not match the PostgreSQL service, but that service has init scripts, its own command or build, or an image other than the official one, and may be set up differently. |
@@ -157,7 +157,9 @@ It also checks host ports that are used twice, quotes in values, `$$NAME` in hea
 checks, and shared networks. "No problems found" covers only these. It does not see:
 
 - addresses in other settings (`PGHOST`), commands or configuration files,
-- wrong logins for other databases, such as MySQL.
+- wrong logins for other databases, such as MySQL,
+- a wrong login in a connection string (`Username=...;Password=...`) or next to a
+  `*_SERVER` variable.
 
 How much it finds in real projects is measured in [How well does it work?](accuracy.md)
 
@@ -209,10 +211,12 @@ and the limits.
 ## What leaves your machine
 
 `scan`, `validate` and `--live` send nothing: no telemetry, no AI, no account. They run
-your own `docker compose` and `docker`. Three things can still use the network:
+your own `docker compose` and `docker`. Four things can still use the network:
 
 - **Compose itself**, if your project includes files from a Git repository or a registry.
-- **`--probe`**, which downloads its small `busybox` image the first time.
+- **Docker itself**, if yours runs on another machine: `--live` asks that machine.
+- **`--probe`**, which downloads its small `busybox` image the first time. It also looks up
+  host names, and Docker may pass an unknown one on to your DNS server.
 - **The MCP server**, which does not connect to anything itself, but gives its results to
   the AI app you connect. That app usually sends them to its AI service. Secrets that
   StackDoctor [recognizes](known-issues.md#secrets-that-redaction-cannot-recognize) are

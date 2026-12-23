@@ -50,7 +50,7 @@ config`, so no Docker daemon is needed unless `live` is on.
 | `path` | `.` | Directory of the Compose project, relative to the workspace. |
 | `files` | Compose's own lookup | Compose files, one per line, relative to `path` (like `-f`). |
 | `fail-on` | `error` | Lowest severity that fails the step: `error` or `warning`. |
-| `live` | `false` | `true` also checks the running containers: state, health, networks, published ports and known errors in PostgreSQL's logs. |
+| `live` | `false` | `true` also checks the running containers: state, health, networks, published ports, known errors in PostgreSQL's logs, and the last error line of a stopped container. Recognized secrets in that line are hidden, but [not every secret is recognized](known-issues.md#secrets-that-redaction-cannot-recognize), and in a public repository anyone can read it. |
 | `live-timeout` | 60 | Total seconds allowed for the live checks. |
 
 ## Outputs
