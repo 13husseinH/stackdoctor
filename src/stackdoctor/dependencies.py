@@ -59,22 +59,31 @@ _PORT_SPEC = re.compile(r"^(?P<start>\d{1,5})(?:-(?P<end>\d{1,5}))?(?:/\w+)?$")
 # bind or listen address, describe where a server listens, not what it calls.
 # `MARIADB_ROOT_HOST` says from where root may log in.
 _HOST_KEY = re.compile(r"^(?P<prefix>.+)(?<!_ROOT)_(?:HOST|ADDR|ADDRESS)$")
-# Names that are a host only with a login or port next to it: `WEB_SERVER=gunicorn`
-# is a program. A `*_HOSTNAME` with only a port is often the service's own name.
+# Names that can be a host only with a login next to it. Also then they can mean
+# something else: `APP_SERVER=gunicorn` is a program, and a `*_HOSTNAME` is often the
+# service's own name.
 _SERVER_KEY = re.compile(r"^(?P<prefix>.+)_(?P<kind>SERVER|BROKER|HOSTNAME)$")
 # Addresses to start from, always with a port, as in `kafka-1:9092,kafka-2:9092`.
 _BROKERS_KEY = re.compile(
     r"(?:^|[_.\-])(?:BOOTSTRAP[_.\-]?SERVERS?|BROKERS?|BROKER_?LIST|BROKER_?CONNECT"
     r"|ZOOKEEPER_?CONNECT)$"
 )
-_BROKERS = re.compile(r"[\w.\-]+:\d{1,5}(?:\s*,\s*[\w.\-]+:\d{1,5})*(?:/[\w./\-]*)?")
+# The ports have four digits or more: `rabbitmq:3` is an image.
+_BROKERS = re.compile(r"[\w.\-]+:\d{4,5}(?:\s*,\s*[\w.\-]+:\d{4,5})*(?:/[\w./\-]*)?")
 # Settings in a connection string for .NET (`Host=db;Database=x`) or PostgreSQL
 # (`host=db dbname=x`). It needs a host and one of the others.
-_HOST_SETTINGS = frozenset({"host", "server", "data source", "datasource", "address", "addr"})
+_HOST_SETTINGS = frozenset({"host", "server", "data source", "datasource"})
 _OTHER_SETTINGS = frozenset(
     {"port", "database", "dbname", "initial catalog", "user", "username", "user id", "userid"}
     | {"uid", "password", "pwd", "integrated security", "trusted_connection"}
 )
+# `Data Source=x` can also be a file (SQLite) or a name in an Oracle file. With one
+# of these, it is SQL Server.
+_SQL_SERVER_SETTINGS = frozenset(
+    {"initial catalog", "integrated security", "trusted_connection", "encrypt"}
+    | {"trustservercertificate", "multipleactiveresultsets"}
+)
+_FILE_SETTINGS = frozenset({"mode", "cache"})
 _SPACED_SETTING = re.compile(r"\s*(\w+)\s*=\s*('(?:[^'\\]|\\.)*+'|[^\s';]*+)(?=\s|$)")
 _SETTING_HOST = re.compile(r"(?:tcp:)?([^:\\]+)(?:\\[^:]*)?(?::(\d{1,5}))?")
 MAX_CONNECTION_STRING = 2000
@@ -92,6 +101,11 @@ _DNS_NAME = re.compile(r"^[a-z0-9_](?:[a-z0-9_.\-]*[a-z0-9_])?$")
 # Values of a bare `*_HOST` that are settings (`TRUST_HOST=true`), not hosts.
 _NOT_A_HOST = re.compile(r"true|false|yes|no|on|off|none|null|\d+|0x[0-9a-f]+", re.IGNORECASE)
 _LOOPBACK_NAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhost"})
+
+
+# How a host was written. "plain": a URL or a `*_HOST`. "string": a connection string.
+# "brokers": a list of brokers. "guess": something that is often no host at all.
+HostForm = Literal["plain", "string", "brokers", "guess"]
 
 
 @dataclass(frozen=True)
@@ -114,8 +128,7 @@ class HostReference:
     # From a URL, decoded. None if not given, or if redaction hides the user.
     user: str | None = None
     database: str | None = None
-    # Whether the format or the variable's name can only be a connection's.
-    connection: bool = False
+    form: HostForm = "plain"
 
 
 class _Host(NamedTuple):
@@ -127,7 +140,7 @@ class _Host(NamedTuple):
     has_login: bool = False
     user: str | None = None
     database: str | None = None
-    connection: bool = False
+    form: HostForm = "plain"
 
 
 def find_host_references(services: Sequence[Service]) -> tuple[HostReference, ...]:
@@ -158,7 +171,7 @@ def find_host_references(services: Sequence[Service]) -> tuple[HostReference, ..
                         mapped=host in mapped,
                         user=found.user,
                         database=found.database,
-                        connection=found.connection,
+                        form=found.form,
                     )
                 )
     return tuple(references)
@@ -191,6 +204,14 @@ def listens_on(service: Service, port: int | None) -> bool:
     """Whether a variable such as `KAFKA_LISTENERS` says that the service listens on a port."""
     return port is not None and any(
         value and is_listen_variable(variable) and re.search(rf":{port}(?!\d)", value)
+        for variable, value in service.environment.items()
+    )
+
+
+def names_its_listeners(service: Service) -> bool:
+    """Whether a variable says on which ports the service listens."""
+    return any(
+        value and is_listen_variable(variable) and re.search(r":\d", value)
         for variable, value in service.environment.items()
     )
 
@@ -348,15 +369,18 @@ def _hosts_in(variable: str, value: str, environment: Mapping[str, str | None]) 
             (_port(v) for k, v in environment.items() if k.upper() == port_key),
             None,
         )
+    # `KEYCLOAK_HOSTNAME` is Keycloak's own name, and `KEYCLOAK_ADMIN_USER` its first user.
+    has_admin = server is not None and server["kind"] != "HOSTNAME"
     logins = {
         f"{key['prefix']}_{role}{suffix}"
-        for role in (("", "ADMIN", "ADMIN_", "ROOT", "ROOT_") if server else ("",))
+        for role in (("", "ADMIN", "ADMIN_", "ROOT", "ROOT_") if has_admin else ("",))
         for suffix in (*USER_SUFFIXES, *PASSWORD_SUFFIXES)
     }
     has_login = any(value and name.upper() in logins for name, value in environment.items())
-    if server and not has_login and (port is None or server["kind"] == "HOSTNAME"):
+    host = _clean_host(bare["host"])
+    if server and not has_login:
         return
-    yield _Host(_clean_host(bare["host"]), port, has_login=has_login)
+    yield _Host(host, port, has_login=has_login, form="guess" if server else "plain")
 
 
 def _brokers(variable: str, value: str) -> Iterable[_Host]:
@@ -364,22 +388,29 @@ def _brokers(variable: str, value: str) -> Iterable[_Host]:
         for item in value.partition("/")[0].split(","):
             name, _, port = item.strip().partition(":")
             if _is_host(_clean_host(name)):
-                yield _Host(_clean_host(name), _port(port), connection=True)
+                yield _Host(_clean_host(name), _port(port), form="brokers")
 
 
 def _connection_string(value: str) -> Iterable[_Host]:
     settings = _settings(value)
-    host = next((settings[name] for name in settings if name in _HOST_SETTINGS), "")
-    if not host or settings.keys().isdisjoint(_OTHER_SETTINGS):
+    key = next((name for name in settings if name in _HOST_SETTINGS), "")
+    host = settings.get(key, "")
+    if not host or REDACTED in host or settings.keys().isdisjoint(_OTHER_SETTINGS):
         return
+    form: HostForm = "string"
+    if key not in ("host", "server"):
+        if not settings.keys().isdisjoint(_FILE_SETTINGS):
+            return
+        if not re.search(r"[:,\\]", host) and settings.keys().isdisjoint(_SQL_SERVER_SETTINGS):
+            form = "guess"
     name, _, port = host.partition(",")
     if port.strip().isdigit():  # SQL Server: `db,1433`
         host = f"{name}:{port.strip()}"
     for item in host.split(","):
         match = _SETTING_HOST.fullmatch(item.strip())
-        if match and _is_host(_clean_host(match[1])):
+        if match and _is_host(_clean_host(match[1])) and not match[1].isdigit():
             port_of_item = _port(match[2] or settings.get("port"))
-            yield _Host(_clean_host(match[1]), port_of_item, connection=True)
+            yield _Host(_clean_host(match[1]), port_of_item, form=form)
 
 
 def _settings(value: str) -> dict[str, str]:

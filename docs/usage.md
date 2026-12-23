@@ -32,8 +32,8 @@ stackdoctor scan --json                   # machine-readable output
 The output ends with a dependency map. Declared dependencies come from
 `depends_on`, `links` and `network_mode: service:<name>`. Inferred ones come
 from environment variables that name another service: connection URLs such as
-`DATABASE_URL=postgres://…@db:5432/app`, and `*_HOST` / `*_ADDR` variables
-with an optional matching `*_PORT`. A host is matched against service names,
+`DATABASE_URL=postgres://…@db:5432/app`, connection strings, lists of Kafka brokers,
+and `*_HOST` / `*_ADDR` variables with an optional matching `*_PORT`. A host is matched against service names,
 network aliases, container names and hostnames.
 
 If a host matches nothing, StackDoctor also asks Compose about services behind
@@ -147,7 +147,8 @@ no unknown fields, so a copy from version 1.0.1 or earlier rejects `unchecked`,
 
 `validate` reads connection URLs, connection strings (`Host=db;Port=5432;...`),
 lists of Kafka brokers, and `*_HOST`, `*_ADDR` or `*_ADDRESS` variables. It reads
-`*_SERVER`, `*_BROKER` and `*_HOSTNAME` only with a matching login or port. It checks hosts, networks, ports, health check conditions and PostgreSQL logins.
+`*_SERVER`, `*_BROKER` and `*_HOSTNAME` only with a matching login, and reports an
+unknown name in them only if it is nearly the name of a service. It checks hosts, networks, ports, health check conditions and PostgreSQL logins.
 It also checks host ports that are used twice, quotes in values, `$$NAME` in health
 checks, and shared networks. "No problems found" covers only these. It does not see:
 

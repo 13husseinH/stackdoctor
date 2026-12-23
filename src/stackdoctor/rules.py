@@ -19,6 +19,7 @@ from stackdoctor.dependencies import (
     HostReference,
     find_host_references,
     listens_on,
+    names_its_listeners,
     network_owner,
 )
 from stackdoctor.evidence import make_evidence
@@ -202,6 +203,8 @@ def host_port_used_internally(project: ComposeProject) -> Iterable[Finding]:
         known_ports = container_ports(target)
         if ref.port in known_ports or listens_on(target, ref.port):
             continue
+        if ref.form == "brokers" and not names_its_listeners(target):
+            continue  # Kafka has more listeners than ports, often set in the command
         published = [
             index
             for index, mapping in enumerate(target.ports)

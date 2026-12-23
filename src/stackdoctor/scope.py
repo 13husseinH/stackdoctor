@@ -79,7 +79,7 @@ def _notices(project: ComposeProject, unchecked: int) -> Iterator[Notice]:
         yield Notice(
             kind="no_connections",
             message="No connection between services was found in the variables StackDoctor reads "
-            "(URLs, and names ending in _HOST, _ADDR or _ADDRESS), so none was checked.",
+            "(URLs, connection strings, and names such as DB_HOST), so none was checked.",
         )
     if project.inactive_profiles:
         names = project.inactive_profiles

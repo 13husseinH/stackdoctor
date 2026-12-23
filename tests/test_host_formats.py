@@ -1,5 +1,6 @@
 """Addresses that are not a URL and not in a `*_HOST` variable."""
 
+import time
 from typing import Any
 
 import pytest
@@ -42,7 +43,6 @@ def hosts(environment: dict[str, str]) -> list[tuple[str, int | None]]:
         ("spring.kafka.bootstrap-servers", "kafka:9092", [("kafka", 9092)]),
         ("KAFKA_BROKERCONNECT", "kafka:9092", [("kafka", 9092)]),
         ("KAFKA_ZOOKEEPER_CONNECT", "zoo:2181/kafka", [("zoo", 2181)]),
-        ("SMTP_SERVER", "mail:25", [("mail", 25)]),
         ("MQTT_BROKER", "mosquitto:1883", [("mosquitto", 1883)]),
     ],
 )
@@ -52,8 +52,9 @@ def test_hosts_that_are_read(
     assert hosts({variable: value}) == expected
 
 
-def test_a_server_with_a_port_or_login_of_its_own() -> None:
-    assert hosts({"SMTP_SERVER": "mail", "SMTP_PORT": "25"}) == [("mail", 25)]
+def test_a_server_with_a_login_of_its_own() -> None:
+    assert hosts({"SMTP_SERVER": "mail", "SMTP_PORT": "25", "SMTP_USER": "u"}) == [("mail", 25)]
+    assert hosts({"X_DB_SERVER": "mongo", "X_DB_ROOT_PASSWORD": "fake"}) == [("mongo", None)]
     assert hosts({"MONGO_HOSTNAME": "mongo", "MONGO_USERNAME": "u"}) == [("mongo", None)]
     assert hosts({"X_DB_SERVER": "mongo", "X_DB_ADMINUSERNAME": "u"}) == [("mongo", None)]
 
@@ -62,6 +63,17 @@ def test_a_server_with_a_port_or_login_of_its_own() -> None:
     "environment",
     [
         {"WEB_SERVER": "gunicorn"},
+        {"WEB_SERVER": "nginx", "WEB_PORT": "8080"},
+        {"SMTP_SERVER": "mail:25"},
+        {"MESSAGE_BROKER": "rabbitmq:3"},  # an image and its version
+        {"KEYCLOAK_HOSTNAME": "localhost", "KEYCLOAK_ADMIN_USER": "admin"},
+        {"KEYCLOAK_HOSTNAME": "login", "KEYCLOAK_ADMIN_USER": "admin"},
+        {"KAFKA_BROKERS": "-:9092"},
+        {"DB": "Data Source=shop;Password=fake;Mode=Memory;Cache=Shared"},
+        {"DB": "Address=home;User=Bob"},
+        {"DB": "Server=1433;Password=fake"},
+        {"DB": "Host=[REDACTED];Port=5432;Database=x"},
+        {"DB": "host=db user=u " + "a=b " * 600},
         {"REV_SERVER": "true", "REV_PORT": "80"},
         {"APP_HOSTNAME": "blog", "APP_PORT": "80"},
         {"KC_HOSTNAME": "localhost", "KC_DB_USERNAME": "u"},
@@ -100,11 +112,48 @@ def test_a_wrong_name_is_an_error(environment: dict[str, str]) -> None:
     assert finding.hint is not None and 'Did you mean "mongo"?' in finding.hint
 
 
-def test_a_wrong_name_that_may_not_be_a_connection() -> None:
-    report = validate_project(project({"SMTP_SERVER": "mail:25"}, mailpit={}))
+@pytest.mark.parametrize(
+    "environment",
+    [
+        {"APP_SERVER": "gunicorn", "APP_USER": "app"},
+        {"WEB_SERVER": "apache", "WEB_USER": "www-data"},
+        {"APP_HOSTNAME": "shop", "APP_USER": "app"},
+        {"DB_SERVER": "localhost", "DB_USER": "app"},
+        {"C": "Data Source=ORCL;User Id=system;Password=fake"},  # a name in tnsnames.ora
+        {"C": "Data Source=shop;Password=fake"},  # a file of SQLite
+    ],
+)
+def test_a_name_that_may_not_be_a_connection(environment: dict[str, str]) -> None:
+    report = validate_project(project(environment, db={"image": "postgres:17"}))
+
+    assert "SD101" not in {f.rule_id for f in report.findings}
+    assert "SD104" not in {f.rule_id for f in report.findings}
+    (item,) = report.unchecked
+    assert item.reason == "unclear_connection"
+    assert "can also mean something else" in item.message
+
+
+def test_the_public_name_of_the_service_itself_is_no_typo() -> None:
+    app = {"environment": {"APP_HOSTNAME": "my-shop", "APP_USER": "app"}}
+    report = validate_project(project({}, myshop=app))
 
     assert not report.findings
-    assert [i.reason for i in report.unchecked] == ["unclear_connection"]
+
+
+def test_a_sql_server_connection_string_is_certain() -> None:
+    env = {"C": "Data Source=sqlserver;Initial Catalog=x;Password=fake"}
+    assert [f.rule_id for f in validate_project(project(env, db={})).findings] == ["SD101"]
+
+
+def test_a_password_with_spaces_is_hidden_completely() -> None:
+    value = "Host=postgress;Port=5432;Password=fake Sekret Horse9;Database=x"
+    report = validate_project(project({"ConnectionStrings__Main": value}, postgres={}))
+
+    assert [f.rule_id for f in report.findings] == ["SD101"]
+    assert "Host=postgress;Port=5432;Password=[REDACTED];Database=x" in report.model_dump_json()
+    for part in ("fake", "Sekret", "Horse9"):
+        assert part not in report.model_dump_json()
+        assert part not in project({"C": value}).model_dump_json()
 
 
 def test_localhost_in_a_connection_string() -> None:
@@ -130,8 +179,33 @@ def test_a_listener_that_is_not_in_ports() -> None:
     ).findings
 
 
+def test_kafka_listeners_may_be_in_the_command() -> None:
+    kafka = {"ports": [{"target": 19092, "published": "9092"}]}
+    env = {"KAFKA_BROKERS": "kafka:9092"}
+
+    assert not validate_project(project(env, kafka=kafka)).findings
+
+
+def test_a_broker_may_call_itself() -> None:
+    broker = {"environment": {"KAFKA_BOOTSTRAP_SERVERS": "localhost:9092"}}
+    ports = {f"k{i}": {**broker, "ports": [{"target": 9092, "published": f"{i}"}]} for i in (1, 2)}
+
+    assert not validate_project(project({}, kafka=broker)).findings
+    assert not validate_project(project({}, **ports)).findings
+
+
+def test_a_client_that_looks_for_kafka_on_localhost() -> None:
+    kafka = {"ports": [{"target": 9092, "published": "9092"}]}
+    report = validate_project(project({"KAFKA_BROKERS": "localhost:9092"}, kafka=kafka))
+
+    assert [(f.rule_id, f.service) for f in report.findings] == [("SD104", "app")]
+
+
 def test_the_port_on_the_host_is_still_found() -> None:
-    kafka = {"ports": [{"target": 9094, "published": "9092"}]}
+    kafka = {
+        "environment": {"KAFKA_LISTENERS": "PLAINTEXT://:9094"},
+        "ports": [{"target": 9094, "published": "9092"}],
+    }
     report = validate_project(project({"KAFKA_BOOTSTRAP_SERVERS": "kafka:9092"}, kafka=kafka))
 
     assert [f.rule_id for f in report.findings] == ["SD103"]
@@ -140,3 +214,6 @@ def test_the_port_on_the_host_is_still_found() -> None:
 def test_a_long_value_is_read_quickly() -> None:
     assert hosts({"DB": "a=b " * 20_000 + "!"}) == []
     assert hosts({"DB": "host=" + "a" * 100_000}) == []
+    start = time.perf_counter()
+    assert hosts({"DB_HOST": "a" * 200_000 + "!"}) == []
+    assert time.perf_counter() - start < 5  # it took minutes when each letter was a new start

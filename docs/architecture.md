@@ -72,7 +72,8 @@ that was fully redacted (for example under a `*_DSN` key) is not analyzed.
 - *Declared* dependencies come from `depends_on`, `links` and
   `network_mode: service:<name>`.
 - *Inferred* dependencies come from environment variables: URLs anywhere in a
-  value, and `*_HOST` / `*_ADDR` variables with an optional matching `*_PORT`.
+  value, connection strings, lists of Kafka brokers, and `*_HOST` / `*_ADDR`
+  variables with an optional matching `*_PORT`.
   Bind and listen variables, and a bare `HOST`, are ignored, because they name
   the server's own address.
 - A host matches a service by service name, network alias, container name, or

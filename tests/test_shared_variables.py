@@ -39,6 +39,7 @@ def unsure(report: ValidationReport) -> list[tuple[str, str, str]]:
 
 
 DB = {"image": "postgres:17"}
+READY = {**DB, "environment": {"POSTGRES_PASSWORD": "fake"}}
 
 
 def test_only_a_service_that_needs_the_database_gets_the_error() -> None:
@@ -120,3 +121,34 @@ def test_a_service_that_cannot_reach_a_shared_address(
         )
         assert report.checked is not None
         assert report.checked.connections == 1
+
+
+def test_a_link_also_shows_that_a_service_needs_it() -> None:
+    app = {**service(TYPO), "links": ["postgres"]}
+    report = validate_project(project(app=app, web=service(TYPO), postgres=READY))
+
+    assert errors(report) == [("SD101", "app")]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        {"container_name": "maindatabase"},
+        {"hostname": "maindatabase"},
+        {"networks": {"default": {"aliases": ["maindatabase"]}}},
+    ],
+)
+def test_the_name_that_is_meant_can_be_another_name_of_the_service(name: dict[str, Any]) -> None:
+    typo = {"DB_HOST": "maindatabasee", "DB_USER": "app"}
+    store = {"image": "example/store", **name}
+    report = validate_project(project(app=service(typo, "store"), web=service(typo), store=store))
+
+    assert errors(report) == [("SD101", "app")]
+
+
+def test_a_name_that_another_service_maps_itself_is_right() -> None:
+    app = service(TYPO, "postgres")
+    web = service(TYPO, extra_hosts=["postgress=10.0.0.5"])
+    report = validate_project(project(app=app, web=web, postgres=READY))
+
+    assert errors(report) == []

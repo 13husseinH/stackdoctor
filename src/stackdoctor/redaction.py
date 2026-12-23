@@ -116,6 +116,12 @@ _VALUE = re.compile(
             |[,;&]++(?![\s"']|$|[A-Za-z_][A-Za-z0-9_.\-]*\s*[=:]))+""",
     re.VERBOSE | re.DOTALL,
 )
+# One setting of a connection string: `Password=two words;`. Its value ends at a `;`
+# that another setting follows, not at a space.
+_SETTING = re.compile(
+    r"(?:^|;)\s{0,40}(?P<key>[A-Za-z_][\w.\- ]{0,60})="
+    r"(?P<value>(?:[^;]|;(?!\s*$|\s{0,40}[A-Za-z_][\w.\- ]{0,60}=))*)"
+)
 _OPENING_QUOTE = re.compile(r"""\\*["']""")
 # Between `--password` and its value: a space, or the next item of a JSON list.
 _OPTION_GAP = re.compile(r"""[ \t]+(?=[^\s\-])|["']\s*,\s*(?=["'][^\-])""")
@@ -474,6 +480,12 @@ def _secrets_in(text: str, *, one_value: bool) -> Iterator[_Span]:
     yield from _other_logins(text)
     yield from _recognizable(text)
     yield from _key_values(text, urls)
+    if one_value and ";" in text:
+        for setting in _SETTING.finditer(text):
+            value = setting["value"]
+            if is_sensitive_key(setting["key"]) and value.strip():
+                start = setting.start("value") + len(value) - len(value.lstrip())
+                yield start, setting.end("value")
 
 
 # Colors, cursor movements, window titles and the like.

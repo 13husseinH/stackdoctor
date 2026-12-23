@@ -21,7 +21,7 @@ this repository.
 
 - `validate` reads addresses in more places: connection strings
   (`Host=db;Port=5432;...`), lists of Kafka brokers, and `*_SERVER`, `*_BROKER` and
-  `*_HOSTNAME` variables with a matching login or port.
+  `*_HOSTNAME` variables with a matching login.
 
 ### Fixed
 
@@ -33,6 +33,8 @@ this repository.
 
 ### Security
 
+- A password with spaces in a connection string (`Password=two words;`) is now hidden
+  completely.
 - MySQL logins for Go without a protocol, `user:password@(db:3306)`, are now
   redacted.
 

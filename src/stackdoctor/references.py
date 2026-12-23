@@ -341,7 +341,7 @@ def _unknown_host(
     networked = networking(services, ref.source)
     if networked is None or networked[0] == "host":
         return "unchecked", "network_mode"
-    if not _is_clear(ref):
+    if not _is_clear(ref) and not _is_typo(project, ref):
         return "unchecked", "unclear_connection"
     if project.profile_lookup == "unreadable":
         return "unchecked", "profiles_unreadable"
@@ -396,6 +396,15 @@ def _meant_service(project: ComposeProject, ref: HostReference) -> str | None:
     return likely_service(project, ref)
 
 
+def _is_typo(project: ComposeProject, ref: HostReference) -> bool:
+    """Whether a name that is often no host is nearly that of another service."""
+    return (
+        ref.form == "guess"
+        and close_name(project, ref.host) is not None
+        and _meant_service(project, ref) not in (None, ref.source)
+    )
+
+
 def _is_default_container_name(project: ComposeProject, service: str, host: str) -> bool:
     """Whether ``host`` is a name Compose gives this service's containers.
 
@@ -422,6 +431,11 @@ def _loopback_host(
     listening = [name for name, service in services.items() if ref.port in declared_ports(service)]
     if listening == [ref.source] or listens_on(services[ref.source], ref.port):
         return "fine", None  # the service itself, and no other one is meant
+    if ref.form == "brokers":  # a broker's own tools also use such a variable
+        if ref.port in declared_ports(services[ref.source]):
+            return "fine", None
+        if ref.source in listening or len(listening) != 1:
+            return "unchecked", "unclear_connection"
     return "problem", None
 
 
@@ -561,7 +575,9 @@ def _explain(
     return (
         f"{ref.variable} may not be a connection: "
         + (
-            "it has no matching user or password setting."
+            "it can also mean something else."
+            if ref.form != "plain"
+            else "it has no matching user or password setting."
             if ref.scheme is None
             else f'"{ref.scheme}" is not a connection type StackDoctor knows.'
         ),
@@ -578,8 +594,8 @@ def _is_clear(ref: HostReference) -> bool:
     type, a port or a login is not enough either: `docker://node:16` is an image,
     and `discord://token@123` is a chat.
     """
-    if ref.connection:
-        return True
+    if ref.form != "plain":
+        return ref.form != "guess"
     if ref.scheme is None:
         return ref.has_login
     if _scheme(ref) in STORAGE_SCHEMES:
