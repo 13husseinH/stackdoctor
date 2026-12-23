@@ -7,7 +7,7 @@ this repository.
 
 ## [Unreleased]
 
-## [2.0.0] - 2026-12-22
+## [2.0.0] - 2026-12-23
 
 StackDoctor is now one thing: careful, offline checks for Docker Compose, with no AI and
 no API key. `diagnose` is gone. `scan`, `validate`, `--live`, the JSON output, the GitHub
