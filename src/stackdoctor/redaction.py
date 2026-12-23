@@ -2,7 +2,7 @@
 
 `docker compose config --format json` resolves environment variables, so its
 output can contain real credentials. Every value that leaves the core engine
-(CLI output, MCP tool results, logs, reports, AI prompts) must pass through
+(CLI output, MCP tool results, logs, reports) must pass through
 this module first.
 
 Design choices:
@@ -592,10 +592,9 @@ def _secrets_in_text(text: str) -> Iterator[str]:
 def redact_json(value: Any, known_values: Iterable[str] = ()) -> Any:
     """Apply :func:`redact_text` to every string inside a JSON-like value.
 
-    Used as a last line of defense on collected evidence and on everything
-    sent to an AI provider. Keys are left alone: they are structural (service
-    names, field names), and replacing a subtree because its key looks
-    sensitive (a service called ``auth``) would break evidence paths.
+    Used as a last line of defense on collected evidence. Keys are left alone:
+    they are structural (service names, field names), and replacing a subtree
+    because its key looks sensitive (a service called ``auth``) would break evidence paths.
     Producers must still allowlist what they collect.
     """
     known = tuple(known_values)

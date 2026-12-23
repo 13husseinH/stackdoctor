@@ -43,8 +43,8 @@ word such as `password`, and long random text. Terminal codes are removed and th
 line is cut at 300 characters. Of a secret that is not in the configuration and
 looks like ordinary text, StackDoctor cannot know that it is one. Only the
 `validate --live` command and the GitHub Action, which runs it, show this line. The
-MCP tool and `diagnose` do not, because their results go to an AI provider. For the
-same reason they get only the kind of reason why Docker could not start a container
+MCP tool does not, because its results go to the AI app that asked. For the
+same reason it gets only the kind of reason why Docker could not start a container
 (such as `port is already allocated`), and the command line gets all of it.
 
 **PostgreSQL logs** are untrusted data too. Only three fixed PostgreSQL messages are

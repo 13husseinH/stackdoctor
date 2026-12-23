@@ -1,4 +1,4 @@
-# Benchmark scenario (M6). Test fixture only; never started outside an isolated
+# Test fixture only; never started outside an isolated
 # test environment. Credentials are fake SD_FAKE_SENTINEL_ values.
 # Healthy decoy: web and db share no network on purpose. web reaches the API
 # through the proxy, which is on both networks.

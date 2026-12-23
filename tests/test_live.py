@@ -22,7 +22,6 @@ from stackdoctor.live import (
     LiveUnavailableError,
     Snapshot,
     TcpResult,
-    check_docker,
     collect,
     tcp_connect,
 )
@@ -540,18 +539,3 @@ def test_validate_without_live_does_not_touch_docker(
 
     assert result.exit_code == 0
     assert json.loads(result.output)["live"] is None
-
-
-def test_check_docker_runs_only_read_only_commands() -> None:
-    docker = FakeDocker(container("db"))
-
-    check_docker(project(), runner=docker)
-
-    assert [call[1] for call in docker.calls] == ["ps", "inspect"]
-
-
-def test_check_docker_reports_an_unreachable_daemon() -> None:
-    docker = FakeDocker(ps=RunResult(1, "", "Cannot connect to the Docker daemon"))
-
-    with pytest.raises(LiveUnavailableError, match="docker ps failed"):
-        check_docker(project(), runner=docker)

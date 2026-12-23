@@ -90,7 +90,7 @@ def test_a_docker_that_does_not_start_exits_3(
     assert "Error: The Docker CLI could not be started" in result.stderr
 
 
-@pytest.mark.parametrize("command", ["scan", "validate", "diagnose", "mcp"])
+@pytest.mark.parametrize("command", ["scan", "validate", "mcp"])
 @pytest.mark.parametrize("value", ["inf", "nan", "1e300"])
 def test_an_endless_timeout_is_refused(tmp_path: Path, command: str, value: str) -> None:
     path = ["--root", str(tmp_path)] if command == "mcp" else [str(tmp_path)]
@@ -331,7 +331,3 @@ def test_a_secret_is_redacted_before_the_start_is_cut() -> None:
     text = safe_stderr(f"PASSWORD={secret} " + "y" * (MAX_STDERR_CHARS - 10))
 
     assert secret[-10:] not in text
-
-
-def test_an_ai_answer_with_several_lines_stays_readable() -> None:
-    assert cli._paragraph("one\ntwo", "  ") == ["  one", "  two"]

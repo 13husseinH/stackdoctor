@@ -32,7 +32,6 @@ with a typo in its hostname:
 
 ```bash
 uv run stackdoctor validate tests/fixtures/compose/faults/unknown-host
-uv sync --extra gemini        # a provider's SDK, for uv run stackdoctor diagnose
 ```
 
 User documentation lives in `docs/` ([usage](docs/usage.md) for the commands).
@@ -91,31 +90,7 @@ If Docker or the Compose plugin is missing, they are skipped even with
 `--run-docker`, and `-ra` prints the reason. In CI they run in the separate
 Ubuntu-only `Docker integration` workflow, which is not part of `ci-success`.
 
-### Live Gemini tests
-
-Tests marked `gemini` call the real Gemini API. They are skipped unless you
-pass `--run-gemini` **and** `STACKDOCTOR_GEMINI_API_KEY` is set (the
-standard `GEMINI_API_KEY` is never read), and no CI workflow runs them. They
-send only redacted data from the fake fixture projects, but they use quota,
-and on the free tier Google may use the content to improve its products.
-
-```bash
-uv run pytest --run-gemini -m gemini
-```
-
-The other providers work the same way: `--run-groq` and `--run-anthropic`
-(each needs its key), `--run-ollama` (a local server) and
-`--run-openai-compatible`; see [docs/providers.md](docs/providers.md#live-tests).
-Everything else about the agent is tested with a scripted fake provider
-(`tests/agent_fakes.py`), with no network and no key.
-
-### Benchmark and demo
-
-`uv run python -m stackdoctor.benchmark run` benchmarks StackDoctor's agent,
-`validate` alone and HolmesGPT on 19 scenarios with several models. It needs
-API keys, never runs in CI, and resumes where it stopped; see
-[docs/benchmark.md](docs/benchmark.md) and
-[docs/holmesgpt-comparison.md](docs/holmesgpt-comparison.md).
+### README pictures
 
 `uv run python scripts/render_readme.py` draws the README's pictures
 (`docs/assets/readme/`). The terminal picture is a real `validate` run on
@@ -209,7 +184,7 @@ fixture values.
 Only the owner releases. Tags starting with `v` and published releases cannot be
 changed afterwards.
 
-1. Check the model prices in the provider presets, the uv version in
+1. Check the uv version in
    `action.yml` and `release.yml`, and open Dependabot PRs.
 2. In one PR: `uv version X.Y.Z`, the version in
    `docs/installation.md` and `docs/github-action.md` (a test checks them), and in `CHANGELOG.md` a dated

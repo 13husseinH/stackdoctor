@@ -355,7 +355,7 @@ def test_the_mcp_tool_says_whether_it_creates_something(probes: bool, tmp_path: 
     assert ("probe containers" in instructions) is probes
 
 
-@pytest.mark.parametrize("command", ["validate", "diagnose", "mcp"])
+@pytest.mark.parametrize("command", ["validate", "mcp"])
 def test_help_says_that_probes_download_an_image(command: str) -> None:
     result = CliRunner().invoke(cli.app, [command, "--help"], env={"COLUMNS": "300"})
 

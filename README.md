@@ -87,7 +87,6 @@ uvx --from stackdoctor-cli stackdoctor validate
     <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-mcp.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#mcp-server"><code>mcp</code></a></strong><br>Gives AI assistants the same read-only checks.</td>
   </tr>
   <tr>
-    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-ai.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#diagnosing-with-ai"><code>diagnose</code></a></strong><br>Optional: an AI explains the cause and cites the evidence.</td>
     <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-docs.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/README.md">Documentation</a></strong><br>Every command, rule and limit.</td>
   </tr>
 </table>

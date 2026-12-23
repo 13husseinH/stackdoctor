@@ -115,8 +115,7 @@ def create_server(
         allow_probes: Whether `inspect_compose_runtime` also runs probe
             containers. Decided by whoever starts the server, never by a client.
         live_tools: Whether to register `inspect_compose_runtime` at all. When
-            False, clients can only work from the configuration. StackDoctor's
-            own agent turns it off unless `diagnose --live` was given.
+            False, clients can only work from the configuration.
         log_level: The server's log level (logs go to stderr). Log messages
             carry only the same redacted text as tool errors.
 

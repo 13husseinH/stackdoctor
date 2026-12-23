@@ -242,7 +242,7 @@ def collect(
     With ``probe``, runs short-lived probe containers on the project's networks
     (`stackdoctor.probes`). With ``error_lines``, keeps the last error line of each
     container that stopped (`stackdoctor.errorlog`), and Docker's full reason if one
-    did not start: untrusted text, so not for an AI provider. All steps share one time budget.
+    did not start: untrusted text, so not for an AI app. All steps share one time budget.
 
     Raises:
         LiveUnavailableError: if Docker cannot be reached or answers unexpectedly.
@@ -269,30 +269,6 @@ def collect(
     if probe:
         _run_probes(project, snapshot, runner=runner, clock=clock, deadline=deadline)
     return snapshot
-
-
-def check_docker(
-    project: ComposeProject,
-    *,
-    runner: ComposeRunner = subprocess_runner,
-    timeout: float = DEFAULT_TIMEOUT_SECONDS,
-) -> None:
-    """Check, read-only, that Docker answers for ``project`` (`docker ps`, `docker inspect`).
-
-    A cheap pre-flight for callers that run live checks later, such as
-    `stackdoctor diagnose --live`.
-
-    Raises:
-        LiveUnavailableError: if Docker cannot be reached or answers unexpectedly.
-    """
-    deadline = time.monotonic() + DEFAULT_BUDGET_SECONDS
-    _inspect(
-        project,
-        runner=runner,
-        clock=lambda: datetime.now(UTC),
-        timeout=timeout,
-        deadline=deadline,
-    )
 
 
 def _inspect(

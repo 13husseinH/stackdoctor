@@ -7,6 +7,14 @@ this repository.
 
 ## [Unreleased]
 
+### Removed
+
+- `stackdoctor diagnose` and everything that belongs to it: the AI providers, their
+  settings, keys and prices, the extras `gemini`, `openai` and `anthropic`, exit codes 5
+  and 6, the diagnosis JSON Schema and the benchmark. The command now only says so.
+  Use `validate`, or connect your own AI app to the MCP server.
+  [Why, and the old results](docs/benchmark.md).
+
 ### Added
 
 - `validate` finds four more mistakes: the same host port used twice (SD109),
@@ -14,11 +22,10 @@ this repository.
   health check that runs without a shell (SD111), and a service in another one's
   network that has `ports` or is called by its own name (SD112).
 - `validate --live` shows the last error in the log of a container that stopped,
-  with secrets hidden. The MCP server and `diagnose` don't read it.
+  with secrets hidden. The MCP server doesn't read it.
 - `validate --live` reports a container that never started, with Docker's reason or
   the service it waits for (SD201), and one that lost the network it shares with a
   restarted or replaced container (SD211).
-
 - `validate` reads addresses in more places: connection strings
   (`Host=db;Port=5432;...`), lists of Kafka brokers, and `*_SERVER`, `*_BROKER` and
   `*_HOSTNAME` variables with a matching login.
@@ -315,7 +322,7 @@ The first release: StackDoctor's core, milestones M0 to M7.
 - A resumable benchmark of StackDoctor's agent, `validate` alone and
   HolmesGPT on 19 scenarios with answer keys and a deterministic scorer
   (#34-#42, #47, #48, #50).
-- [M6 results and HolmesGPT comparison](docs/comparison/m6-results.md) (#49),
+- [M6 results and HolmesGPT comparison](https://github.com/13husseinH/stackdoctor/blob/v1.1.0/docs/comparison/m6-results.md) (#49),
   and a post-M6 spot check of the no-problem scenarios (#53).
 
 ### GitHub Actions (M7)
@@ -328,7 +335,7 @@ The first release: StackDoctor's core, milestones M0 to M7.
 
 ### Known issues
 
-See [docs/known-issues.md](docs/known-issues.md): false alarms on healthy
+See the [known issues of 1.1](https://github.com/13husseinH/stackdoctor/blob/v1.1.0/docs/known-issues.md): false alarms on healthy
 projects, and gpt-oss on Groq often failing to submit a no-problem answer,
 are left for after v1.0.
 

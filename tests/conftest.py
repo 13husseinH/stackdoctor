@@ -1,9 +1,7 @@
 """Shared test configuration: fixture paths, sentinel secrets, opt-in markers."""
 
-import os
 import shutil
 import subprocess
-import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
@@ -49,58 +47,6 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "fixtures, isolated under unique project names on internal networks."
         ),
     )
-    for marker, (option, needs, _) in LIVE_PROVIDERS.items():
-        parser.addoption(
-            option,
-            action="store_true",
-            default=False,
-            help=(
-                f"Run tests marked `{marker}`. They call a real model ({needs}) with "
-                "redacted fixture data only, and may use quota."
-            ),
-        )
-
-
-OLLAMA_MODELS_URL = "http://localhost:11434/v1/models"
-
-
-def _ollama_running() -> bool:
-    try:
-        with urllib.request.urlopen(OLLAMA_MODELS_URL, timeout=3):
-            return True
-    except OSError:
-        return False
-
-
-def _environment_has(*names: str) -> Callable[[], bool]:
-    return lambda: all(os.environ.get(name) for name in names)
-
-
-# Opt-in tests against real providers: marker -> (option, what it needs, check).
-# Never run in CI.
-LIVE_PROVIDERS: dict[str, tuple[str, str, Callable[[], bool]]] = {
-    "gemini": (
-        "--run-gemini",
-        "STACKDOCTOR_GEMINI_API_KEY",
-        _environment_has("STACKDOCTOR_GEMINI_API_KEY"),
-    ),
-    "groq": (
-        "--run-groq",
-        "STACKDOCTOR_GROQ_API_KEY",
-        _environment_has("STACKDOCTOR_GROQ_API_KEY"),
-    ),
-    "anthropic": (
-        "--run-anthropic",
-        "ANTHROPIC_API_KEY",
-        _environment_has("ANTHROPIC_API_KEY"),
-    ),
-    "ollama": ("--run-ollama", f"an Ollama server at {OLLAMA_MODELS_URL}", _ollama_running),
-    "openai_compatible": (
-        "--run-openai-compatible",
-        "STACKDOCTOR_LIVE_BASE_URL and STACKDOCTOR_LIVE_MODEL",
-        _environment_has("STACKDOCTOR_LIVE_BASE_URL", "STACKDOCTOR_LIVE_MODEL"),
-    ),
-}
 
 
 def _docker_compose_available() -> bool:
@@ -140,8 +86,6 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     # containers and need a running daemon.
     _skip_unless(config, items, "docker", "--run-docker", _docker_compose_available)
     _skip_unless(config, items, "runtime", "--run-runtime", _docker_daemon_available)
-    for marker, (option, needs, available) in LIVE_PROVIDERS.items():
-        _skip_unless(config, items, marker, option, available, needs)
 
 
 def _skip_unless(
@@ -150,7 +94,6 @@ def _skip_unless(
     marker: str,
     option: str,
     available: Callable[[], bool],
-    needs: str = "",
 ) -> None:
     marked = [item for item in items if item.get_closest_marker(marker)]
     if not marked:
@@ -158,21 +101,8 @@ def _skip_unless(
     if not config.getoption(option):
         reason = f"needs {option}"
     elif not available():
-        reason = f"needs {needs}" if needs else f"Docker is not available for `{marker}` tests"
+        reason = f"Docker is not available for `{marker}` tests"
     else:
         return
     for item in marked:
         item.add_marker(pytest.mark.skip(reason=reason))
-
-
-@pytest.fixture(autouse=True)
-def _never_start_holmesgpt(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No test may start the real HolmesGPT: it would call a model with real keys.
-
-    Benchmark tests pass a fake runner and an explicit path instead.
-    """
-
-    def refuse() -> str:
-        raise AssertionError("a test tried to start the real HolmesGPT")
-
-    monkeypatch.setattr("stackdoctor.benchmark.holmes.find_holmes", refuse)

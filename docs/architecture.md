@@ -3,29 +3,26 @@
 This document records the architectural decisions StackDoctor is built on.
 These parts exist:
 
-- **Compose discovery and secret redaction** (sections 1 and 6) back
+- **Compose discovery and secret redaction** (sections 1 and 4) back
   `stackdoctor scan`.
-- **Dependency mapping and configuration validation** (sections 1 and 7) back
+- **Dependency mapping and configuration validation** (sections 1 and 5) back
   `stackdoctor validate`, with twelve fault scenarios (see
   [`fault-scenarios.md`](fault-scenarios.md)).
 - **PostgreSQL configuration rules** (SD106-SD108), comparing secrets through
-  equality labels (section 6).
+  equality labels (section 4).
 - **Live checks** (`validate --live`, section 1): read-only container
   inspection, host port checks and PostgreSQL log events, plus hardened probe
-  containers with `--probe` (section 8).
-- **Structured evidence** (section 7), with a versioned JSON Schema.
+  containers with `--probe` (section 6).
+- **Structured evidence** (section 5), with a versioned JSON Schema.
 - **The MCP server** (section 2) exposes all of it through `stackdoctor mcp`.
 - **A real-world corpus** of 39 awesome-compose projects and **runtime
   confirmation** of every fault scenario, in isolation.
-- **StackDoctor's own agent** (`stackdoctor diagnose`, sections 4, 5 and 7):
-  a bounded, hand-written loop over the same MCP tools, with Gemini, Groq,
-  Anthropic, Ollama and any OpenAI-compatible API as providers, a fallback
-  chain, and every citation resolved by the engine. Its accuracy, latency
-  and cost were measured in the M6 [benchmark](benchmark.md), with a
-  [comparison against HolmesGPT](comparison/m6-results.md).
 - **A GitHub Action** ([`github-action.md`](github-action.md)): `validate` in
   a workflow, with annotations and a job summary (`validate --github`). It
-  is deterministic and never calls an AI model.
+  is deterministic.
+
+Nothing in StackDoctor calls an AI model. Versions 1.0 and 1.1 had an agent of their own;
+[why it was removed](benchmark.md).
 
 Unit tests run without Docker. Tests that need Docker run in separate
 Ubuntu-only workflows: live tests against a real `docker compose`
@@ -34,19 +31,16 @@ Ubuntu-only workflows: live tests against a real `docker compose`
 
 ## Overview
 
-StackDoctor has three layers. Each layer builds on the one below and never
-bypasses it:
+StackDoctor is one engine with two ways in:
 
 ```text
-  StackDoctor agent              External agents
-  own loop, any LLM provider     (HolmesGPT, Claude, ...)
-            |                              |
-            +-------- same MCP tools ------+
-                           |
-                 MCP interface (official SDK)        CLI (Typer)
-                           |                             |
-            +--------------+-----------------------------+
+     AI apps and agents
+     (Claude, HolmesGPT, ...)
             |
+  MCP interface (official SDK)        CLI (Typer), GitHub Action
+            |                             |
+            +--------------+--------------+
+                           |
   Deterministic validation engine
   discovery, dependency map, config checks, connectivity,
   evidence collection, secret redaction (before any output)
@@ -158,8 +152,7 @@ server starts (`--timeout`, default 30 seconds) and is not a tool argument, so a
 client cannot raise it.
 
 **Server options.** `--no-live-tools` does not register `inspect_compose_runtime`
-at all, so clients can only work from the configuration; StackDoctor's own
-agent uses it unless `diagnose --live` is given. `--log-level` (default INFO)
+at all, so clients can only work from the configuration. `--log-level` (default INFO)
 sets stderr logging; log messages carry only the redacted text of tool errors.
 
 **Errors.** A `DiscoveryError` becomes an MCP tool error (`is_error`) that
@@ -173,143 +166,13 @@ SDK's generic `Error executing tool <name>`, with no traceback.
 Any MCP-capable agent, such as HolmesGPT or Claude, can call StackDoctor's
 tools. StackDoctor does not depend on any particular agent.
 
-## 4. Independent agent loop
-
-StackDoctor has its own lightweight investigation agent
-(`stackdoctor.agent.loop`, run by `stackdoctor diagnose`). It uses **the same
-MCP tools** external agents use, so both paths exercise identical
-capabilities: it is an MCP client of `stackdoctor mcp`, which it starts as a
-subprocess over stdio (tests connect to an in-process server instead).
-
-The loop is written by hand to keep tool calling, state, retries, stopping
-conditions and structured output explicit. No agent framework is used; one
-would be introduced only for a demonstrated need.
-
-```text
-diagnose -> discovery (no model; exit 3 if it fails)
-         -> [--live] read-only Docker pre-flight (exit 4)
-         -> loop:  model turn -> tool calls -> redacted, wrapped results -> ...
-         -> submit_diagnosis -> citations resolved by the engine -> Diagnosis
-```
-
-**Tools offered.** `discover_compose_project` and `validate_compose_project`;
-`inspect_compose_runtime` only with `--live`. The server is started with
-`--no-live-tools` otherwise, and the loop also refuses any tool it did not
-offer. The tools take no arguments from the model: the loop passes the project
-directory itself, so the model never sees or chooses host paths. The model
-gives its answer through a local `submit_diagnosis` tool, which works with any
-provider that supports tool calling.
-
-**Limits** (all `diagnose` options): at most 10 tool calls, after which the
-model is asked once to submit; 120 seconds of wall clock for the whole run; a
-150,000-token budget (input, output and thinking); a $0.10 cost cap from the
-model's published price (refused, not ignored, when the price is unknown); and
-3 retries with exponential backoff and jitter for rate limits, server errors
-and network errors, honoring Retry-After. One repair turn is allowed for a
-malformed or badly cited answer, or a text answer instead of a submission.
-Every path through the loop ends, and a run that stops early still returns a
-`Diagnosis` (status `incomplete`, with the stop reason, what was used and what
-the rules found). "No problem" is accepted only after a tool returned a result.
-Providers that cannot force a tool call (Claude, Ollama) get the same
-instruction in text, and the loop checks what the model did.
-
-**Malformed tool calls** look the same from every provider: a `ToolCall` with
-`error` set (arguments that are not a JSON object), or a `ProviderError` of
-kind `malformed_output` (a call the provider itself rejected). A malformed
-submission uses the repair turn, another malformed call gets an error result,
-and rejected output gets the repair turn: the same message again, with the
-provider's reason and the exact tool names. None of them is retried with
-backoff or moved to a fallback model, and only a call that runs counts toward
-the tool-call limit; the turn limit bounds a model that never makes a valid
-call.
-
-**Fallback chain.** `--fallback PROVIDER:MODEL` adds models to try in order.
-Every `ProviderError` has a kind: `transient` (retried with backoff),
-`exhausted` (a quota, or a Retry-After longer than the backoff cap),
-`too_large`, `malformed_output` or `fatal`. Only `transient` after the
-retries, `exhausted` and `too_large` move on to the next model. Provider
-histories cannot be transplanted, so the next model starts a new conversation
-whose first message carries every tool result collected so far, still wrapped
-as untrusted output and redacted again; the evidence store, and so every
-citation, carries over. All limits cover the whole run. `run.attempts`
-reports each model's share and why it stopped; `run.provider` and
-`run.model` name the model that answered.
-
-**Request limits.** A provider can declare `max_request_tokens` (Groq's free
-tier allows 8K tokens per minute, so 6,000 by default). The loop tracks the
-conversation's size, from the provider's own token counts when reported, and
-shortens new tool results (`stackdoctor.agent.compaction`) to fit: only long
-string values are cut, every key, list item and evidence ID stays, and
-citations resolve against the full local evidence.
-
-**History.** Each provider session keeps the provider's own message history
-and sends the model's turns back exactly as received. Gemini 3 requires this:
-its function calls carry thought signatures, and a rebuilt history without
-them is rejected.
-
-## 5. Model-agnostic providers
-
-LLM access goes through a small interface of StackDoctor's own
-(`stackdoctor.agent.providers.base`): a provider starts a session with a
-system instruction and tool specs, and a session sends a message or tool
-results and returns a turn (text, tool calls, token usage). Errors become one
-`ProviderError` type whose kind tells the loop whether to retry, move on to a
-fallback model, or stop. The loop sees only these neutral types, so no SDK
-type leaks into it. `stackdoctor.agent.providers` holds the registry
-(`ProviderSpec`: key variable, default model, extra, run defaults) and
-`prices.py` the published prices, each with its source and check date.
-
-Every adapter is hand-written against the provider's official SDK (no
-LiteLLM, no agent framework). Each SDK is an optional extra, imported only
-when its provider is chosen, and each SDK's own retries are disabled so the
-loop owns every retry. Every key is read from its own variable only, passed
-explicitly, removed from the MCP server's environment, and redacted from
-everything sent to any provider. Details per provider are in
-[providers.md](providers.md).
-
-**Gemini** is the default provider, through Google's official `google-genai`
-SDK (`generate_content`), selected with `--provider gemini`. Its SDK is an
-optional extra (`stackdoctor-cli[gemini]`), imported only when that provider is
-chosen, so `scan`, `validate` and `mcp` need neither the SDK nor a key.
-
-- The API key comes only from `STACKDOCTOR_GEMINI_API_KEY`, never from the
-  standard `GEMINI_API_KEY`. It is passed explicitly (the SDK's own
-  `GEMINI_API_KEY`/`GOOGLE_API_KEY` lookup is never used), and is never
-  stored, logged or printed. Both variables are removed from the MCP
-  server's environment, and both values are redacted. The client is pinned to the Gemini Developer API.
-- The default model is `gemini-3.5-flash-lite` (stable, no `-latest` alias; the
-  one the [benchmark](benchmark.md) measured), with a
-  low thinking level by default. Thinking tokens are reported separately and
-  priced as output.
-- Automatic function calling and the SDK's own retries are disabled; the loop
-  runs every tool and owns every retry.
-
-**OpenAI-compatible** (`openai` extra, Chat Completions with function
-calling): the `groq` and `ollama` presets and `openai-compatible
---base-url ...` for any other endpoint, OpenAI included. The base URL is
-always passed explicitly (`OPENAI_BASE_URL` is ignored), must use https except
-on loopback, and must not contain credentials or a query string; the SDK's
-`OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` headers are removed. Reasoning tokens
-are split out of `completion_tokens`.
-
-**Anthropic** (`anthropic` extra, Messages API): `ANTHROPIC_API_KEY` and an
-explicit base URL, so `ANTHROPIC_BASE_URL`, an auth token or a stored profile
-cannot redirect requests or switch credentials. Content blocks, thinking
-included, go back unchanged; thinking is adaptive, with `--thinking-level` as
-the effort. Claude Opus and Sonnet 5.5 and later reject a forced tool call, so
-none is sent to any Claude model.
-A refusal ends the run, and Anthropic's server-side fallbacks stay off so the
-report always names the model that answered.
-
-No provider is hard-coded into the engine or the loop.
-
-## 6. Secret redaction
+## 4. Secret redaction
 
 `docker compose config --format json` can expose resolved environment
 variables, including secrets. Therefore:
 
 - Redaction happens **inside the core engine**, before data reaches the CLI,
-  MCP interface, logs, reports, or any AI provider.
+  MCP interface, logs or reports.
 - Secret-key detection is case-insensitive.
 - Credentials in connection URLs are removed while host and port are kept. A
   password may contain unescaped `/`, `?`, `#` or spaces. If it is unclear where
@@ -335,12 +198,10 @@ variables, including secrets. Therefore:
   text: it is in no output, and printing it shows a count.
 - Automated tests assert that known fixture secrets never appear in any output.
 
-## 7. Evidence requirements
+## 5. Evidence requirements
 
-- Every AI-generated finding must reference actual collected evidence.
-- Evidence references are validated programmatically.
-
-**Validation findings already follow these rules.** `stackdoctor validate`
+Every finding must reference actual collected evidence, and the references are
+validated in code. `stackdoctor validate`
 runs deterministic rules (`stackdoctor.rules`), which are plain functions from
 a redacted `ComposeProject` to findings.
 
@@ -375,51 +236,17 @@ The report's JSON shape is versioned (`schema_version`) and published as
 [`schema/validation-report.schema.json`](schema/validation-report.schema.json),
 which a test keeps in sync with the models.
 
-**AI findings use the same evidence.** The agent's `Diagnosis`
-([`schema/diagnosis.schema.json`](schema/diagnosis.schema.json)) holds a root
-cause, findings and a suggested fix, each citing `EvidenceRef`s:
-
-1. The model cites `{item, path}`: an evidence item ID from a tool result
-   and a path inside its data.
-2. The engine resolves the path against the evidence the tools actually
-   returned **in that run** (re-validated, and so re-redacted, as it arrived),
-   and records the value found there as the excerpt. The model never supplies
-   excerpts, so it cannot quote data that was not collected.
-3. A citation of an unknown item, a path that does not resolve, or a value
-   too broad to be specific (a whole service) is a problem. The model gets one
-   repair turn; claims whose citations still do not all resolve are kept, but
-   moved to `unsupported` with the reasons, and never count as findings. The
-   same goes for a finding that names a service the project does not have.
-4. `status` is `diagnosed` only when the root cause's citations all resolve.
-   `check_diagnosis` resolves every reference again before the
-   diagnosis is returned.
-5. `checks` holds the report of StackDoctor's own rules, made without the AI. It
-   is always shown next to the answer, also when the run stops early or the AI
-   and the rules disagree.
 - A valid evidence reference does not by itself prove a diagnosis. Findings
   are claims supported by evidence, not guaranteed truths.
-- Logs, configuration, and tool results are untrusted data, never instructions
-  to the agent.
+- Logs, configuration, and tool results are untrusted data, never instructions.
 
-## 8. Safety boundaries
+## 6. Safety boundaries
 
 - Diagnostic operations are read-only by default. Changes to infrastructure
   require explicit authorization.
-- Tool execution is bounded: timeouts, retry limits, and agent cost limits
-  (section 4).
-- Everything sent to an AI provider is redacted twice: by the engine, and
-  again by the agent loop, which also replaces the values of secret-looking
-  variables in its own environment (such as the provider's API key). Tool
-  output is wrapped as `{"untrusted_tool_output": ...}`, and the system prompt
-  says it is data, never instructions. Text the model writes is redacted too,
-  and nothing it suggests is executed. The MCP subprocess does not receive
-  provider API keys. A test captures the exact requests sent to the provider
-  and checks that no fixture secret appears in them; it runs every
-  registered provider's real adapter with a fake SDK client, and fails if a
-  provider has no case.
-- Redacted data is still sent to the provider (with Ollama it stays on the
-  machine). On the Gemini API free tier, Google may use what it receives to
-  improve its products; `diagnose --help` and the README say so.
+- Tool execution is bounded by time limits.
+- MCP results go to the AI app that asked, and so usually to its provider. They are
+  redacted, and the server never sends anything anywhere itself.
 - Live checks are opt-in (`--live`) and read-only. The only live check that
   creates anything is `--probe`: probe containers that are removed when they
   finish, hardened (read-only, no capabilities, unprivileged, resource

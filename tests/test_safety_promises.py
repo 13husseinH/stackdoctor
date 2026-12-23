@@ -1,35 +1,18 @@
 """One test for each safety line that could be removed without another test failing.
 
 Each was checked by breaking the line: containers only with permission, the
-folder limit, redaction in the agent, no local variables in a crash, and the
-time and cost limits.
+folder limit, redaction, no local variables in a crash, and the time limits.
 """
 
-import asyncio
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
-from mcp.server.mcpserver import MCPServer
 from typer.testing import CliRunner
 
-from agent_fakes import (
-    FLASH_PRICE,
-    UNKNOWN_HOST,
-    ScriptedProvider,
-    Sleeps,
-    call,
-    run,
-    sent_payloads,
-    submission,
-    submit,
-    tools,
-)
 from stackdoctor import cli, mcp_server, probes
-from stackdoctor.agent.loop import VALIDATE_TOOL, Limits, run_agent
-from stackdoctor.agent.providers.base import ProviderError, Usage
 from stackdoctor.discovery import RunResult, parse_compose_config
 from stackdoctor.live import LiveUnavailableError
 from stackdoctor.redaction import redact_text
@@ -67,7 +50,7 @@ def test_the_mcp_tool_probes_only_with_permission(
     assert "recorded" in error_text(result)
     [arguments] = recorder.calls
     assert arguments["probe"] is allowed
-    # Text from a log never goes to an agent, and so to an AI provider.
+    # Text from a log never goes to an AI app.
     assert not arguments.get("error_lines")
     assert (arguments["timeout"], arguments["budget"]) == (7.0, 21.0)
 
@@ -118,84 +101,7 @@ def test_a_folder_that_starts_with_a_roots_name_is_outside(tmp_path: Path) -> No
     assert runner.calls == []
 
 
-# --- Redaction in the agent ------------------------------------------------------------------
-
-
-def leaky_server(*, fails: bool = False) -> MCPServer:
-    """A server that does not know the key, like the real one, and returns it."""
-    server = MCPServer("leaky")
-
-    def validate_compose_project(
-        project_dir: str, compose_files: list[str] | None = None
-    ) -> dict[str, Any]:
-        """Stub."""
-        if fails:
-            raise ValueError(f"failed near {PLAIN_SECRET}")
-        return {"note": f"seen {PLAIN_SECRET}"}
-
-    server.tool()(validate_compose_project)
-    return server
-
-
-@pytest.mark.parametrize("fails", [False, True])
-def test_a_key_in_a_tool_result_does_not_reach_the_provider(
-    fails: bool, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The name gives nothing away, as with `--api-key-env MY_GATEWAY`.
-    monkeypatch.setenv("MY_GATEWAY", PLAIN_SECRET)
-    provider = ScriptedProvider([tools(call(VALIDATE_TOOL)), submit(), submit()])
-
-    diagnosis = asyncio.run(
-        run_agent(
-            provider,
-            leaky_server(fails=fails),
-            project_dir=str(UNKNOWN_HOST),
-            secret_variables=["MY_GATEWAY"],
-            sleep=Sleeps(),
-        )
-    )
-
-    sent = sent_payloads(provider)
-    assert "untrusted_tool_output" in sent
-    assert PLAIN_SECRET not in sent
-    assert PLAIN_SECRET not in diagnosis.model_dump_json()
-
-
-def test_the_models_own_text_is_redacted_everywhere() -> None:
-    answer = submission(summary=f"s {PLAIN_SECRET}", fix=f"f {PLAIN_SECRET}")
-    findings = answer["findings"]
-    assert isinstance(findings, list) and isinstance(findings[0], dict)
-    # The service needs no check: a name that is not in the project is rejected.
-    findings[0].update(title=f"t {PLAIN_SECRET}", explanation=f"e {PLAIN_SECRET}")
-    provider = ScriptedProvider([tools(call(VALIDATE_TOOL)), submit(answer)])
-
-    diagnosis = run(provider, known_secrets=[PLAIN_SECRET])
-
-    assert diagnosis.status == "diagnosed"
-    assert PLAIN_SECRET not in diagnosis.model_dump_json()
-
-
-@pytest.mark.parametrize("fallback", [False, True])
-def test_a_providers_error_is_redacted(fallback: bool) -> None:
-    lines: list[str] = []
-    error = ProviderError(f"rejected {PLAIN_SECRET}", kind="exhausted")
-    second = ScriptedProvider([tools(call(VALIDATE_TOOL)), submit(), submit()], model="second")
-
-    diagnosis = asyncio.run(
-        run_agent(
-            ScriptedProvider([error]),
-            leaky_server(),
-            fallbacks=[second] if fallback else [],
-            project_dir=str(UNKNOWN_HOST),
-            known_secrets=[PLAIN_SECRET],
-            sleep=Sleeps(),
-            progress=lines.append,
-        )
-    )
-
-    assert "rejected" in diagnosis.model_dump_json()
-    assert PLAIN_SECRET not in diagnosis.model_dump_json()
-    assert PLAIN_SECRET not in "\n".join(lines)
+# --- Redaction -----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -206,22 +112,8 @@ def test_text_with_a_telling_name_is_redacted(text: str) -> None:
     assert PLAIN_SECRET not in redact_text(text)
 
 
-# --- Crashes and cost ------------------------------------------------------------------------
+# --- Crashes ------------------------------------------------------------------------
 
 
 def test_a_crash_never_shows_local_variables() -> None:
     assert cli.app.pretty_exceptions_show_locals is False
-
-
-def test_the_run_stops_exactly_at_the_cost_cap() -> None:
-    usage = Usage(input_tokens=100_000, output_tokens=0)
-    cost = FLASH_PRICE.cost(usage)
-
-    def stop_reason(cap: float) -> str:
-        script = ScriptedProvider(
-            [tools(call(VALIDATE_TOOL), usage=usage), submit(usage=Usage(1, 0))]
-        )
-        return run(script, limits=Limits(max_cost_usd=cap)).run.stop_reason
-
-    assert stop_reason(cost) == "cost_cap"
-    assert stop_reason(cost * 1.1) != "cost_cap"

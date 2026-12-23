@@ -78,6 +78,14 @@ def test_make_evidence_resolves_and_renders(
     assert format_value(resolve_evidence(project, path)) == excerpt
 
 
+def test_an_empty_value_is_shown_as_one() -> None:
+    api = {"environment": {"EMPTY": ""}, "networks": {"default": None}}
+    config = {"name": "demo", "services": {"api": api}, "networks": {"default": None}}
+
+    ref = make_evidence(parse_compose_config(config), "services", "api", "environment", "EMPTY")
+    assert ref.excerpt == '""'
+
+
 @pytest.mark.parametrize(
     ("path", "where"),
     [

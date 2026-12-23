@@ -36,17 +36,6 @@ Changelog = "https://github.com/13husseinH/stackdoctor/blob/main/CHANGELOG.md"
 [project.scripts]
 stackdoctor = "stackdoctor.cli:run"
 
-[project.optional-dependencies]
-gemini = [
-    "google-genai>=3.6.1,<4",
-]
-openai = [
-    "openai>=3.60.0,<4",
-]
-anthropic = [
-    "anthropic>=2.14.0,<3",
-]
-
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
@@ -59,10 +48,7 @@ module-name = "stackdoctor"
 
 [dependency-groups]
 dev = [
-    "anthropic>=2.14.0",
-    "google-genai>=3.6.1",
     "mypy>=2.4.1",
-    "openai>=3.60.0",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
@@ -122,13 +108,6 @@ markers = [
     "docker: needs the Docker CLI with Compose v2; opt in with --run-docker",
     # Skipped unless `--run-runtime` is passed and a Docker daemon is running.
     "runtime: starts containers from broken fixtures in isolation; opt in with --run-runtime",
-    # Live provider tests: skipped unless their option is passed and their key
-    # or server is available (tests/conftest.py). Never run in CI.
-    "gemini: calls the real Gemini API; opt in with --run-gemini and STACKDOCTOR_GEMINI_API_KEY",
-    "groq: calls the real Groq API; opt in with --run-groq and STACKDOCTOR_GROQ_API_KEY",
-    "anthropic: calls the real Anthropic API; opt in with --run-anthropic and ANTHROPIC_API_KEY",
-    "ollama: calls a local Ollama server; opt in with --run-ollama",
-    "openai_compatible: calls STACKDOCTOR_LIVE_BASE_URL; opt in with --run-openai-compatible",
 ]
 
 [tool.coverage.run]

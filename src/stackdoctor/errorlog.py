@@ -8,8 +8,8 @@ line is chosen by fixed words, and it is only shown, never interpreted. Before t
 - terminal codes and invisible characters are removed, and the line is cut.
 
 A secret that the configuration does not have, and that looks like ordinary text,
-cannot be recognized. Only the command line asks for this line: the MCP server and
-`diagnose` do not, because what they return goes to an AI provider.
+cannot be recognized. Only the command line asks for this line: the MCP server does
+not, because what it returns goes to an AI app.
 """
 
 import re
