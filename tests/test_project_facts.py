@@ -15,9 +15,7 @@ from stackdoctor import cli
 
 ROOT = Path(__file__).parents[1]
 PROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-SENTENCE = (
-    "Finds broken connections between the services of a Docker Compose project. No AI needed."
-)
+SENTENCE = "Careful, offline checks for Docker Compose projects. No AI, no API key."
 USER_DOCS = [ROOT / "README.md", ROOT / "SECURITY.md", *sorted((ROOT / "docs").glob("*.md"))]
 # `stackdoctor@v1.2.3`, `# v1.2.3` after a StackDoctor commit, `stackdoctor-cli==1.2.3`
 VERSIONS = re.compile(

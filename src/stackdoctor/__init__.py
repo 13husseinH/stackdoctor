@@ -1,4 +1,4 @@
-"""Finds broken connections between the services of a Docker Compose project. No AI needed."""
+"""Careful, offline checks for Docker Compose projects. No AI, no API key."""
 
 from importlib.metadata import version
 

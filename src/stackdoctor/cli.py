@@ -44,9 +44,7 @@ from stackdoctor.validation import (
 
 app = typer.Typer(
     name="stackdoctor",
-    help=(
-        "Finds broken connections between the services of a Docker Compose project. No AI needed."
-    ),
+    help=("Careful, offline checks for Docker Compose projects. No AI, no API key."),
     no_args_is_help=True,
     context_settings={"help_option_names": ["-h", "--help"]},
     add_completion=False,

@@ -34,8 +34,8 @@ The output ends with a dependency map. Declared dependencies come from
 `depends_on`, `links` and `network_mode: service:<name>`. Inferred ones come
 from environment variables that name another service: connection URLs such as
 `DATABASE_URL=postgres://…@db:5432/app`, connection strings, lists of Kafka brokers,
-and `*_HOST` / `*_ADDR` variables with an optional matching `*_PORT`. A host is matched against service names,
-network aliases, container names and hostnames.
+and `*_HOST` / `*_ADDR` variables with an optional matching `*_PORT`. A host is
+matched against service names, network aliases, container names and hostnames.
 
 If a host matches nothing, StackDoctor also asks Compose about services behind
 inactive profiles, with one or two more `docker compose config` commands. Only
@@ -116,7 +116,7 @@ They are not problems: they never change the exit code, even with
 | `inactive_profile` | The host is a service that only runs with a profile that is not active. |
 | `external_network` | The service is on an `external` network, so the host may run in another project. |
 | `network_mode` | The service's `network_mode` (such as `host`) looks names up outside this project. |
-| `unclear_connection` | The setting may not be a connection. A bare `*_HOST` with no matching `*_USER` or `*_PASSWORD` can mean something else, as `VIRTUAL_HOST` does. So can a URL type StackDoctor does not know. |
+| `unclear_connection` | The setting may not be a connection. A bare `*_HOST` with no matching `*_USER` or `*_PASSWORD` can mean something else, as `VIRTUAL_HOST` does. `APP_SERVER`, a `Data Source` that may be a file, and a URL type StackDoctor does not know are also unclear. |
 | `profiles_unreadable` | The project uses profiles, but Compose could not list the services behind them. |
 | `empty_host` | The address has a login and a port, but no host, often because a variable is not set. |
 | `customized_postgres` | The user, password or database does not match the PostgreSQL service, but that service has init scripts, its own command or build, or an image other than the official one, and may be set up differently. |
@@ -150,12 +150,18 @@ no unknown fields, so a copy from version 1.0.1 or earlier rejects `unchecked`,
 `validate` reads connection URLs, connection strings (`Host=db;Port=5432;...`),
 lists of Kafka brokers, and `*_HOST`, `*_ADDR` or `*_ADDRESS` variables. It reads
 `*_SERVER`, `*_BROKER` and `*_HOSTNAME` only with a matching login, and judges only
-those whose name says that it is a database, a mail server or a broker (`DB_SERVER`). It checks hosts, networks, ports, health check conditions and PostgreSQL logins.
+those whose name says that it is a database, a mail server or a broker (`DB_SERVER`).
+
+It checks hosts, networks, ports, health check conditions and PostgreSQL logins.
 It also checks host ports that are used twice, quotes in values, `$$NAME` in health
 checks, and shared networks. "No problems found" covers only these. It does not see:
 
 - addresses in other settings (`PGHOST`), commands or configuration files,
-- wrong logins for other databases, such as MySQL.
+- wrong logins for other databases, such as MySQL,
+- a wrong login in a connection string (`Username=...;Password=...`) or next to a
+  `*_SERVER` variable.
+
+How much it finds in real projects is measured in [How well does it work?](accuracy.md)
 
 ### Rules
 
@@ -201,6 +207,20 @@ containers and never reads their environment.
 service's networks, with short-lived, hardened probe containers that receive
 no credentials. See [live-checks.md](live-checks.md) for what is collected
 and the limits.
+
+## What leaves your machine
+
+`scan`, `validate` and `--live` send nothing: no telemetry, no AI, no account. They run
+your own `docker compose` and `docker`. Four things can still use the network:
+
+- **Compose itself**, if your project includes files from a Git repository or a registry.
+- **Docker itself**, if yours runs on another machine: `--live` asks that machine.
+- **`--probe`**, which downloads its small `busybox` image the first time. It also looks up
+  host names, and Docker may pass an unknown one on to your DNS server.
+- **The MCP server**, which does not connect to anything itself, but gives its results to
+  the AI app you connect. That app usually sends them to its AI service. Secrets that
+  StackDoctor [recognizes](known-issues.md#secrets-that-redaction-cannot-recognize) are
+  hidden; service names, hosts, ports and other settings are not.
 
 ## MCP server
 

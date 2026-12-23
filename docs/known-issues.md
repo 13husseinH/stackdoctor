@@ -39,6 +39,8 @@ secrets, with equality labels instead of values.
   `curl -u user:SECRET`, `redis-cli -a SECRET`).
 - The part of an inline password after a separator that looks like the next
   setting: in `password=A;B=x`, `B=x` can be either.
+- The second word of an unquoted password in a setting that ends at a space:
+  `host=db password=two words user=u`. PostgreSQL does not accept it either.
 - A multi-line value under a key in embedded YAML, or a value in embedded XML.
 - A weak secret from the caller's environment (a short lowercase word, a number)
   that the project inserts into an ordinary variable. Hiding `postgres`
