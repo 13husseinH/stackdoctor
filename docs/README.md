@@ -12,6 +12,7 @@
 - [Fault scenarios](fault-scenarios.md): each rule, with what goes wrong at runtime
 - [Known issues](known-issues.md): limits, and which secrets are not recognized
 - [Architecture](architecture.md): how it is built, and why
+- [How well does it work?](accuracy.md): what it found and missed on 60 real problems
 - [Corpus review](corpus-review.md): the result on 39 real-world projects
 - [The removed AI diagnosis](benchmark.md): its results, and why it is gone
 

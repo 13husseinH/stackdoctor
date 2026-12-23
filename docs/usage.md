@@ -157,6 +157,8 @@ checks, and shared networks. "No problems found" covers only these. It does not 
 - addresses in other settings (`PGHOST`), commands or configuration files,
 - wrong logins for other databases, such as MySQL.
 
+How much it finds in real projects is measured in [How well does it work?](accuracy.md)
+
 ### Rules
 
 Each rule targets a configuration that `docker compose config` accepts but
@@ -201,6 +203,18 @@ containers and never reads their environment.
 service's networks, with short-lived, hardened probe containers that receive
 no credentials. See [live-checks.md](live-checks.md) for what is collected
 and the limits.
+
+## What leaves your machine
+
+`scan`, `validate` and `--live` send nothing: no telemetry, no AI, no account. They run
+your own `docker compose` and `docker`. Three things can still use the network:
+
+- **Compose itself**, if your project includes files from a Git repository or a registry.
+- **`--probe`**, which downloads its small `busybox` image the first time.
+- **The MCP server**, which does not connect to anything itself, but gives its results to
+  the AI app you connect. That app usually sends them to its AI service. Secrets that
+  StackDoctor [recognizes](known-issues.md#secrets-that-redaction-cannot-recognize) are
+  hidden; service names, hosts, ports and other settings are not.
 
 ## MCP server
 

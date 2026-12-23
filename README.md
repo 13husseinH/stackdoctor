@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>Finds broken connections between the services of a Docker Compose project. No AI needed.</strong></p>
+<p align="center"><strong>Careful, offline checks for Docker Compose projects. No AI, no API key.</strong></p>
 
 <p align="center">
   <a href="https://pypi.org/project/stackdoctor-cli/"><img src="https://img.shields.io/pypi/v/stackdoctor-cli?style=flat-square&amp;color=059669&amp;label=PyPI" alt="Version on PyPI"></a>
@@ -20,7 +20,7 @@
   </picture>
 </p>
 
-<p align="center">Every container says <strong>healthy</strong>, but the API can't reach its database.<br>StackDoctor shows you why.</p>
+<p align="center">Every container says <strong>healthy</strong>, but the API can't reach its database.<br>StackDoctor looks for the reason in your Compose files.</p>
 
 ## Try it
 
@@ -55,6 +55,8 @@ uvx --from stackdoctor-cli stackdoctor validate
 
 <p align="center"><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#rules">All rules</a> · <a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#what-it-checks-and-what-it-doesnt">What it doesn't check</a></p>
 
+<p align="center">It finds some problems, not most: <a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/accuracy.md">3 of 30 in the last test</a>. A clean result doesn't prove that a project works.</p>
+
 ## Why trust it
 
 <p align="center">
@@ -66,7 +68,7 @@ uvx --from stackdoctor-cli stackdoctor validate
 
 <table align="center">
   <tr>
-    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-rules.svg" alt="" width="40" height="40"><br><strong>No AI needed</strong><br>Plain rules, no API key.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-rules.svg" alt="" width="40" height="40"><br><strong>Offline, no AI</strong><br>Plain rules, no API key, <a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#what-leaves-your-machine">nothing sent</a>.</td>
     <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-read.svg" alt="" width="40" height="40"><br><strong>Read-only</strong><br>Never changes your project.</td>
   </tr>
   <tr>
@@ -84,12 +86,15 @@ uvx --from stackdoctor-cli stackdoctor validate
   </tr>
   <tr>
     <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-action.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/github-action.md">GitHub Action</a></strong><br>Checks your pull requests.</td>
-    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-mcp.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#mcp-server"><code>mcp</code></a></strong><br>Gives AI assistants the same read-only checks.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-mcp.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#mcp-server"><code>mcp</code></a></strong><br>Gives your own AI app the same checks.</td>
   </tr>
   <tr>
     <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-docs.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/README.md">Documentation</a></strong><br>Every command, rule and limit.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-chart.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/accuracy.md">How well does it work?</a></strong><br>Results on 60 real problems.</td>
   </tr>
 </table>
+
+<p align="center">With <code>mcp</code>, the results go to the AI app you connect, and to the AI service it uses.</p>
 
 ---
 
