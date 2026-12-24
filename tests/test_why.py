@@ -6,15 +6,16 @@ import time
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
 from typer.testing import CliRunner
 
-from stackdoctor import cli, mcp_server, why
+from stackdoctor import cli, mcp_server, redaction, symptoms, why
 from stackdoctor.discovery import RunResult, parse_compose_config
 from stackdoctor.errorlog import read_lines
-from stackdoctor.live import LiveUnavailableError
+from stackdoctor.live import Connector, LiveUnavailableError, TcpResult
 from stackdoctor.models import ComposeProject
 from stackdoctor.redaction import REDACTED, KnownSecrets
 from stackdoctor.symptoms import hosts_named, recognize, says_it_works
@@ -77,6 +78,8 @@ class Docker:
             return RunResult(0, "".join(f"{s['id']}\n" for s in self.states), "")
         if args[1] == "logs":
             return RunResult(0, "", self.logs[args[-1]])
+        if args[1] == "context":
+            return RunResult(0, "unix:///var/run/docker.sock\n", "")
         assert args[1] == "inspect"
         return RunResult(0, "".join(json.dumps(s) + "\n" for s in self.states), "")
 
@@ -276,6 +279,140 @@ def test_a_migration_that_failed_comes_before_the_missing_table() -> None:
     assert "api: missing database or table, because of migrate" in text
 
 
+# --- A cause in the service that an app depends on ------------------------------------------
+
+RUNS = "/usr/local/bin/docker-entrypoint.sh: running /docker-entrypoint-initdb.d/init.sh"
+NO_LOGIN = f"{REFUSED.rpartition(' ')[0]} FATAL: password authentication failed for user"
+AUTHOR = 'FATAL:  database "author" does not exist'
+
+
+@pytest.mark.parametrize(
+    ("image", "setup"),
+    [
+        ("mongo:8", "/docker-entrypoint-initdb.d/init.sh: line 6: mongo: command not found"),
+        ("postgres:17", "psql:/docker-entrypoint-initdb.d/a.sql:3: ERROR:  syntax error at end"),
+        ("mysql:8", "ERROR 1064 (42000) at line 3: You have an error in your SQL syntax"),
+    ],
+)
+def test_a_setup_script_that_failed_explains_a_login(image: str, setup: str) -> None:
+    """The server runs again, but without the user that the script should have made."""
+    login = "Error: Authentication failed for user 'app' on mongo, postgres and mysql"
+    docker = Docker(
+        api={"started_at": stamp(60), "log": log((61, login))},
+        # The newest run says nothing about it.
+        db={"started_at": stamp(30), "log": log((3, RUNS), (4, setup), (31, READY))},
+    )
+    url = {"DB_HOST": "db"}
+
+    text = shown(project(api={"image": "x/api", "environment": url}, db={"image": image}), docker)
+
+    assert "Likely first failure: db - " in text
+    assert "a setup script failed when it first started" in text
+    assert f"log (since 10:00:04 UTC): {setup.replace('  ', ' ')}" in text
+    assert "api: login failed, because of db" in text
+
+
+@pytest.mark.parametrize(
+    "server",
+    [
+        [(3, RUNS), (4, "CREATE ROLE"), (5, READY)],
+        [(3, RUNS), (4, 'ERROR:  role "app" already exists'), (5, READY)],
+        [(3, RUNS), (4, READY), (5, "ERROR:  syntax error at end of input")],  # a client's
+        [(3, "docker-entrypoint.sh: ignoring /docker-entrypoint-initdb.d/readme.md"), (5, READY)],
+    ],
+)
+def test_a_login_that_no_setup_script_explains_stays_with_the_app(
+    server: list[tuple[float, str]],
+) -> None:
+    docker = Docker(api={"log": log((61, NO_LOGIN))}, db={"log": log(*server)})
+
+    assert "Likely first failure: api - login failed" in shown(project(api=APP, db=DB), docker)
+
+
+def test_a_setup_script_that_stopped_compose_explains_what_never_started() -> None:
+    """The server stopped with the script, so `up` gave up. Then Docker started it again."""
+    setup = log((3, RUNS), (4, "ERROR:  syntax error"), (31, READY))
+    db = {"started_at": stamp(30), "restart_count": 1, "health": "healthy", "log": setup}
+    waits = {**APP, "depends_on": {"db": {"condition": "service_healthy"}}}
+
+    text = shown(project(api=waits, db=DB), Docker(api={"status": "created"}, db=db))
+
+    assert "Likely first failure: db - error; a setup script failed" in text
+    assert "api: not started: it waits for db" in text
+
+
+def test_a_failed_setup_script_alone_is_not_reported() -> None:
+    docker = Docker(api={}, db={"log": log((3, RUNS), (4, "ERROR:  syntax error"), (5, READY))})
+
+    assert "No failure found" in shown(project(api=APP, db=DB), docker)
+
+
+def test_the_first_lines_of_a_long_log_are_read_too() -> None:
+    first = log((3, RUNS), (4, "ERROR:  syntax error"), (5, READY))
+
+    class Long(Docker):
+        def __call__(self, args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+            result = super().__call__(args, cwd=cwd, timeout=timeout)
+            return RunResult(0, "", first) if "--until" in args else result
+
+    busy = log(*((100 + i / 10, f"LOG:  checkpoint {i}") for i in range(1000)))
+    docker = Long(api={"log": log((300, NO_LOGIN))}, db={"created": stamp(0), "log": busy})
+
+    assert "Likely first failure: db" in shown(project(api=APP, db=DB), docker)
+    assert len([call for call in docker.calls if "--until" in call]) == 1
+
+
+@pytest.mark.parametrize(
+    ("api", "db", "seen"),
+    [
+        ([(20, f"Error: {AUTHOR}")], [(3, READY)], "in the log of api"),
+        ([(20, f"Error: {AUTHOR}")], [(3, READY), (20, AUTHOR)], "log (since 10:00:20 UTC)"),
+        ([], [(3, READY), (590, AUTHOR), (595, AUTHOR)], "2 times"),
+    ],
+)
+def test_a_missing_database_is_to_be_fixed_in_the_database_service(
+    api: list[tuple[float, str]], db: list[tuple[float, str]], seen: str
+) -> None:
+    env = {"DATABASE_URL": f"postgres://app:{SECRET}@db:5432/author"}
+    docker = Docker(api={"log": log(*api)}, db={"log": log(*db)})
+
+    text = shown(project(api={"image": "x/api", "environment": env}, db=DB), docker)
+
+    assert "Likely first failure: db - missing database or table" in text
+    assert 'database "author" does not exist' in text
+    assert seen in text
+    assert "api: missing database or table, because of db" in text
+
+
+def test_a_warning_about_a_database_explains_a_failed_health_check() -> None:
+    line = f"WARN [io.agr.pool] (agroal-11) Datasource '<default>': {AUTHOR}"
+    docker = Docker(
+        api={"health": "unhealthy", "log": log((20, line))}, db={"log": log((3, READY))}
+    )
+
+    text = shown(project(api=APP, db=DB), docker)
+
+    assert "Likely first failure: db - missing database" in text
+    assert "api: missing database or table, because of db" in text
+
+
+def test_a_missing_table_stays_with_the_app() -> None:
+    docker = Docker(
+        api={"log": log((20, 'psycopg.errors.UndefinedTable: relation "users" does not exist'))},
+        db={"log": log((3, READY), (20, 'ERROR:  relation "users" does not exist'))},
+    )
+
+    assert "Likely first failure: api - missing" in shown(project(api=APP, db=DB), docker)
+
+
+def test_a_health_check_that_names_no_database_is_no_failure() -> None:
+    """`pg_isready -U app` asks for the database "app", and is content without it."""
+    line = 'FATAL:  database "app" does not exist'
+    docker = Docker(api={}, db={"log": log((3, READY), (590, line), (595, line))})
+
+    assert "No failure found" in shown(project(api=APP, db=DB), docker)
+
+
 def test_an_error_of_its_own_is_not_blamed_on_another_service() -> None:
     docker = Docker(
         api={"status": "exited", "exit_code": 1, "log": log((2, "Cannot find module 'x'"))},
@@ -328,6 +465,68 @@ def test_docker_could_not_start_it() -> None:
 
     assert "web - port already in use; Docker could not start it" in text
     assert "services.web.ports: 8080:80" in text
+
+
+PORTS = [{"target": 80, "published": "8080", "protocol": "tcp", "host_ip": "127.0.0.1"}]
+WEB = {"image": "nginx", "ports": PORTS}
+
+
+def answers(result: TcpResult) -> Connector:
+    def connect(host: str, port: int, timeout: float) -> TcpResult:
+        assert (host, port) == ("127.0.0.1", 8080)
+        return result
+
+    return connect
+
+
+def test_a_busy_port_that_docker_gives_no_reason_for() -> None:
+    """Docker Desktop only prints that a port is in use, and keeps no reason."""
+    docker = Docker(web={"status": "created"}, api={})
+    compose = project(web=WEB, api={"image": "x/api"})
+
+    result = explain(compose, runner=docker, clock=lambda: NOW, connect=answers("open"))
+    text = "\n".join(format_explanation(result))
+
+    assert "Likely first failure: web - port already in use; it was never started" in text
+    assert "found: 127.0.0.1:8080: address already in use" in text
+    assert "services.web.ports: 8080:80" in text
+    assert "docker ps --filter publish=8080" in text
+
+
+def test_a_container_that_was_only_created_is_no_failure() -> None:
+    docker = Docker(web={"status": "created"}, api={})
+    compose = project(web=WEB, api={"image": "x/api"})
+
+    result = explain(compose, runner=docker, clock=lambda: NOW, connect=answers("refused"))
+    text = "\n".join(format_explanation(result))
+
+    assert "No failure found" in text
+    assert "web: created, but not started. To see why: docker compose up -d web" in text
+
+
+@pytest.mark.parametrize(
+    ("state", "endpoint"),
+    [({"status": "running"}, "unix:///x"), ({"status": "created"}, "ssh://user@example.com")],
+)
+def test_no_port_is_tried_without_a_reason(state: dict[str, str], endpoint: str) -> None:
+    class Elsewhere(Docker):
+        def __call__(self, args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+            if args[1] == "context":
+                return RunResult(0, endpoint, "")
+            return super().__call__(args, cwd=cwd, timeout=timeout)
+
+    def connect(host: str, port: int, timeout: float) -> TcpResult:
+        raise AssertionError("connected")
+
+    explain(project(web=WEB), runner=Elsewhere(web=state), clock=lambda: NOW, connect=connect)
+
+
+def test_docker_could_not_start_it_and_says_nothing() -> None:
+    docker = Docker(web={"status": "created", "exit_code": 127}, api={})
+
+    text = shown(project(web={"image": "nginx"}, api={"image": "x/api"}), docker)
+
+    assert "Likely first failure: web - Docker could not start it" in text
 
 
 def test_a_container_without_a_known_error_shows_its_last_lines() -> None:
@@ -609,15 +808,75 @@ def test_the_end_of_a_private_key_is_hidden() -> None:
     assert "two" in [line for _, line in lines]
 
 
-@pytest.mark.parametrize("word", ["x-", "env ", "environment ", "connection to ", "a.b:"])
-def test_a_hostile_log_is_read_in_time(word: str) -> None:
+HOSTILE = ["x-", "env ", "environment ", "connection to ", "a.b:"]
+
+
+@pytest.mark.parametrize("word", HOSTILE)
+def test_a_line_that_is_repeated_is_read_once(word: str, monkeypatch: pytest.MonkeyPatch) -> None:
     line = "Error ECONNREFUSED " + word * (3900 // len(word))
-    docker = Docker(api={"log": log(*((i / 10, line) for i in range(1000)))})
-    began = time.perf_counter()
+    searched = count_searches(monkeypatch)
 
-    shown(project(api={"image": "example/api"}), docker)
+    shown(project(api={"image": "example/api"}), Docker(api={"log": log(*[(1, line)] * 1000)}))
 
-    assert time.perf_counter() - began < 5
+    assert 0 < searched[0] <= 3
+
+
+@pytest.mark.parametrize("word", HOSTILE)
+def test_the_name_of_a_secret_is_judged_once(word: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    judged = []
+    original = redaction.is_sensitive_key
+
+    def judge(key: str) -> bool:
+        judged.append(key)
+        return original(key)
+
+    monkeypatch.setattr(redaction, "is_sensitive_key", judge)
+
+    KnownSecrets().hide(f"Error {word * 1000}\n" * 100)
+
+    assert len(judged) <= 3
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Error: connect ECONNREFUSED h{0}:80",
+        "Error: something odd {0}",
+        'connect() failed (111), client: 10.0.0.1, request: "GET /{0} HTTP/1.1", '
+        'upstream: "http://h{0}:80/"',
+    ],
+)
+def test_many_different_errors_are_each_read_a_few_times(
+    line: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The work grows with the length of the log, not with its square."""
+    lines = [(i / 10, line.format(i)) for i in range(1000)]
+    searched = count_searches(monkeypatch)
+    compared = count_calls(monkeypatch, why, "says_it_works")
+
+    shown(project(api={"image": "example/api"}), Docker(api={"log": log(*lines)}))
+
+    assert 1000 <= searched[0] <= 3000
+    assert compared[0] <= why.MAX_ERRORS * 1000
+
+
+def count_searches(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """How many lines were really searched for errors, and not only looked up."""
+    for remembered in (recognize, says_it_works):
+        remembered.cache_clear()
+    return count_calls(monkeypatch, symptoms, "_find_symptom")
+
+
+def count_calls(monkeypatch: pytest.MonkeyPatch, module: ModuleType, name: str) -> list[int]:
+    calls = [0]
+    original = getattr(module, name)
+
+    def counted(*args: Any) -> Any:
+        calls[0] += 1
+        return original(*args)
+
+    monkeypatch.setattr(module, name, counted)
+    return calls
 
 
 def test_a_secret_with_several_lines_is_hidden_and_the_times_stay() -> None:

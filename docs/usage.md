@@ -230,13 +230,20 @@ of those that are running or healthy, and shows at most 40 lines:
   or if none is specific.
 - **What couldn't be checked**, for example a log that Docker cannot read.
 
+It also looks for the cause on the other side of a failed connection. A login that fails
+because a setup script in the database container had an error is shown as a failure of the
+database, and so is a database that does not exist. A container that Docker could not start
+counts as a failure. Docker Desktop gives no reason when a host port is in use, so `why`
+tries the published ports of a container that was never started.
+
 It leaves out errors that are over: when the program says later that it reached the same
 server, when a newer run of the container works, or when an app stopped retrying after the
 server became ready. It cannot see a problem that no log line and no container state shows,
 and an optional feature that logs an error can look like a failure.
 
 It is read-only (`docker ps`, `docker inspect` with
-[selected fields](live-checks.md#what-is-collected) and `docker logs`) and offline. Log lines
+[selected fields](live-checks.md#what-is-collected) and `docker logs`) and offline. The
+only connections it opens are to those ports on this computer, without sending anything. Log lines
 are untrusted text: they are never run, terminal codes are removed, and recognized secrets
 are hidden, with [the same limits](live-checks.md#what-is-collected) as the error lines of
 `--live`. Read the output before you share it. The MCP server doesn't offer this command,

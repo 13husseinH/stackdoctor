@@ -107,6 +107,7 @@ INSPECT_TEMPLATE = (
     '"oom_killed":{{.State.OOMKilled}},'
     '"restart_count":{{.RestartCount}},'
     '"started_at":{{json .State.StartedAt}},'
+    '"created":{{json .Created}},'
     '"start_error":{{json .State.Error}},'
     '"network_mode":{{json .HostConfig.NetworkMode}},'
     '"health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}},'
@@ -140,6 +141,7 @@ class Container:
     health: str | None
     starting: bool
     started_at: str
+    created: str
     # Why Docker could not start it, as Docker says it. Untrusted, not redacted yet.
     start_error: str
     # The container whose network it uses (`network_mode: service:...`).
@@ -363,7 +365,7 @@ def _inspect(
             collected_at=now,
             data={
                 **_container_data(container),
-                "start_error": _start_error(
+                "start_error": start_reason(
                     container.start_error, project.known_secrets, in_full=error_lines
                 ),
                 "shared_network": _shared_network(project, snapshot, container),
@@ -391,7 +393,7 @@ _COMMON_REASON = re.compile(
 )
 
 
-def _start_error(error: str, secrets: KnownSecrets, *, in_full: bool) -> str | None:
+def start_reason(error: str, secrets: KnownSecrets, *, in_full: bool) -> str | None:
     """Docker's reason. Unless ``in_full``, only a common one: it can quote a command."""
     if not error:
         return None
@@ -506,12 +508,17 @@ def _remote_ports(
     )
     if not services:
         return ()
+    return services if docker_is_remote(runner, time_left(deadline, timeout)) else ()
+
+
+def docker_is_remote(runner: ComposeRunner, timeout: float) -> bool:
+    """Whether Docker runs on another machine, as far as it says so in time."""
     args = ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]
     try:
-        result = runner(args, cwd=Path.cwd(), timeout=time_left(deadline, timeout))
+        result = runner(args, cwd=Path.cwd(), timeout=timeout)
     except subprocess.TimeoutExpired:
-        return ()
-    return services if result.returncode == 0 and _is_remote(result.stdout.strip()) else ()
+        return False
+    return result.returncode == 0 and _is_remote(result.stdout.strip())
 
 
 def _is_remote(endpoint: str) -> bool:
@@ -549,7 +556,7 @@ def _check_host_ports(
             if len(snapshot.host_checks) >= MAX_HOST_CHECKS or time.monotonic() > deadline:
                 snapshot.complete = False
                 return
-            address = _reachable_address(host_ip)
+            address = reachable_address(host_ip)
             started = time.monotonic()
             result = connect(address, int(host_port), time_left(deadline, TCP_TIMEOUT_SECONDS))
             elapsed_ms = round((time.monotonic() - started) * 1000)
@@ -889,7 +896,7 @@ def container_not_running(project: ComposeProject, snapshot: Snapshot) -> Iterab
         error = snapshot.errors.get(service)
         if item.data["start_error"]:
             message += f' Docker could not start it again: "{item.data["start_error"]}"'
-            hint = _start_hint(service, str(item.data["start_error"]))
+            hint = start_hint(service, str(item.data["start_error"]))
             evidence.append(make_item_evidence(item, "start_error"))
         elif error:
             message += f' Its log says: "{error.data["line"]}"'
@@ -908,7 +915,7 @@ def container_not_running(project: ComposeProject, snapshot: Snapshot) -> Iterab
 _PORT_TAKEN = re.compile(r":(\d{1,5})\b.*(?:already allocated|already in use)")
 
 
-def _start_hint(service: str, error: str) -> str:
+def start_hint(service: str, error: str) -> str:
     port = _PORT_TAKEN.search(error)
     if port:
         return (
@@ -929,7 +936,7 @@ def never_started(project: ComposeProject, snapshot: Snapshot) -> Iterable[Findi
         if container is None or container.status != "created":
             continue
         item = snapshot.items[service.name]
-        if _refused(container):
+        if was_refused(container):
             reason = item.data["start_error"]
             says = f': "{reason}"' if reason else f" (exit code {container.exit_code})."
             yield Finding(
@@ -938,7 +945,7 @@ def never_started(project: ComposeProject, snapshot: Snapshot) -> Iterable[Findi
                 title=f"{service.name} never started",
                 message=f"Docker could not start the container of {service.name}{says}",
                 service=service.name,
-                hint=_start_hint(service.name, str(reason or "")),
+                hint=start_hint(service.name, str(reason or "")),
                 evidence=(
                     make_item_evidence(item, "status"),
                     make_item_evidence(item, "exit_code"),
@@ -947,7 +954,7 @@ def never_started(project: ComposeProject, snapshot: Snapshot) -> Iterable[Findi
             )
             continue
         for dependency in service.depends_on:
-            problem = _blocks(dependency, snapshot)
+            problem = blocks(dependency, snapshot)
             if problem is None:
                 continue
             yield Finding(
@@ -967,16 +974,16 @@ def never_started(project: ComposeProject, snapshot: Snapshot) -> Iterable[Findi
             break
 
 
-def _refused(container: Container) -> bool:
+def was_refused(container: Container) -> bool:
     return container.status == "created" and bool(container.start_error or container.exit_code)
 
 
-def _blocks(dependency: ServiceDependency, snapshot: Snapshot) -> str | None:
+def blocks(dependency: ServiceDependency, snapshot: Snapshot) -> str | None:
     """Why a dependency keeps a service from starting, or None if it does not."""
     target = snapshot.containers.get(dependency.service)
     if target is None or not dependency.required:
         return None
-    if _refused(target):
+    if was_refused(target):
         return "never started"
     if dependency.condition == "service_healthy" and target.health == "unhealthy":
         return "is unhealthy"
@@ -1461,6 +1468,7 @@ def _parse_container(line: str, now: datetime) -> Container:
                 or (data["health"] is None and _is_new(data.get("started_at"), now))
             ),
             started_at=_exact_time(data.get("started_at")),
+            created=_exact_time(data.get("created")),
             start_error=str(data.get("start_error") or ""),
             network_container=str(data.get("network_mode") or "").partition("container:")[2]
             or None,
@@ -1510,7 +1518,7 @@ def _container_data(container: Container) -> dict[str, Any]:
     }
 
 
-def _reachable_address(host_ip: str) -> str:
+def reachable_address(host_ip: str) -> str:
     # A port bound to all interfaces is reached through the loopback address.
     if host_ip in ("", "0.0.0.0"):
         return "127.0.0.1"

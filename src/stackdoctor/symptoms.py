@@ -10,6 +10,7 @@ logs the mistakes of its clients (`client_mistake`).
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal
 
 from stackdoctor.errorlog import ERROR_WORD, NOT_USEFUL
@@ -47,6 +48,13 @@ TITLES: dict[Kind, str] = {
 }
 # Errors about reaching something else, so the cause can be over there.
 CONNECTION_KINDS = frozenset({"name_not_found", "connection_refused", "cannot_connect", "timeout"})
+
+
+# What an error says is near its start. The rest would only cost time.
+_READ = 1500
+# A log repeats its lines, and an error is compared with the lines after it. So what a line
+# says is worked out once. More lines than one log has, to be sure.
+_REMEMBERED = 4096
 
 
 @dataclass(frozen=True)
@@ -93,7 +101,9 @@ def program_of(image: str | None) -> str | None:
     return next((name for name, p in PROGRAMS.items() if p.image.search(image)), None)
 
 
+@lru_cache(_REMEMBERED)
 def programs_named(text: str) -> frozenset[str]:
+    text = text[:_READ]
     return frozenset(name for name, p in PROGRAMS.items() if p.words.search(text))
 
 
@@ -428,6 +438,15 @@ _GAVE_UP = re.compile(
     r"|retries (?:exceeded|exhausted)|no more (?:retries|attempts)|\baborting\b",
     re.IGNORECASE,
 )
+_NO_DATABASE = re.compile(
+    r"database [\"'`\[]?[^\s\"'`]+[\"'`\]]? (?:does not|doesn't) exist|unknown database"
+    r"|\bER_BAD_DB_ERROR\b|cannot open database \"",
+    re.IGNORECASE,
+)
+_SETUP_FILE = re.compile(r"/docker-entrypoint-(?:initdb|startdb)\.d/")
+_SETUP_STEP = re.compile(rf"\b(?:running|sourcing|executing) {_SETUP_FILE.pattern}")
+# The server's own JSON lines, and what a script may repeat without harm.
+_NOT_FROM_SCRIPT = re.compile(r"^\{\"t\":|already exists|\bignoring /", re.IGNORECASE)
 _CLIENT_MISTAKES: dict[str, re.Pattern[str]] = {
     "postgres": re.compile(r"\b(?:FATAL|ERROR):\s"),
     "mysql": re.compile(r"access denied for user|unknown database|aborted connection", re.I),
@@ -472,8 +491,6 @@ _HOSTS = tuple(
 _ADDRESS = re.compile(
     rf"(?<![\w.:/\-])(?P<host>{_NAME}|\[::1\])(?:/[\d.]+)?:(?P<port>\d{{2,5}})(?!\d|:\d)"
 )
-# What an error says is near its start. The rest would only cost time.
-_READ = 1500
 # Docker's own DNS server, which is only asked.
 _DNS_SERVER = "127.0.0.11"
 
@@ -489,9 +506,13 @@ class Symptom:
     pattern: re.Pattern[str]
 
 
+@lru_cache(_REMEMBERED)
 def recognize(line: str) -> Symptom | None:
     """The error in a line, or None. ``line`` has no terminal codes and no secrets."""
-    line = line[:_READ]
+    return _find_symptom(line[:_READ])
+
+
+def _find_symptom(line: str) -> Symptom | None:
     if _FRAME.search(line) or _HARMLESS.search(line) or _QUIET.search(line):
         return None
     marked = bool(_MARKED.search(line))
@@ -507,9 +528,13 @@ def recognize(line: str) -> Symptom | None:
     return None
 
 
-def hosts_named(line: str) -> list[tuple[str, int | None]]:
+@lru_cache(_REMEMBERED)
+def hosts_named(line: str) -> tuple[tuple[str, int | None], ...]:
     """The hosts that an error is about, in the clearest form first."""
-    line = line[:_READ]
+    return tuple(_find_hosts(line[:_READ]))
+
+
+def _find_hosts(line: str) -> list[tuple[str, int | None]]:
     found: list[tuple[str, int | None]] = []
     for pattern in _HOSTS:
         match = pattern.search(line)
@@ -536,8 +561,10 @@ def is_per_request(line: str) -> bool:
     return "upstream" in line and "client:" in line
 
 
+@lru_cache(_REMEMBERED)
 def request_path(line: str) -> str | None:
     """The path of the request that a proxy's or web server's line is about."""
+    line = line[:_READ]
     match = re.search(r"\"(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) ([^\s?\"]{1,500})", line)
     return match[1] if match else None
 
@@ -554,6 +581,7 @@ def says_data_is_ready(line: str) -> bool:
     return bool(_DATA_READY.search(line))
 
 
+@lru_cache(_REMEMBERED)
 def says_it_works(line: str) -> Literal["surely", "maybe"] | None:
     """Whether a line says that a connection or the whole program works."""
     line = line[:_READ]
@@ -568,5 +596,26 @@ def says_it_retries(line: str) -> bool:
     return bool(_RETRY.search(line)) and not _GAVE_UP.search(line)
 
 
+@lru_cache(_REMEMBERED)
 def says_it_gave_up(line: str) -> bool:
-    return bool(_GAVE_UP.search(line))
+    return bool(_GAVE_UP.search(line[:_READ]))
+
+
+def names_a_database(line: str) -> bool:
+    """Whether a whole database is missing, and not a table in it."""
+    return bool(_NO_DATABASE.search(line[:_READ]))
+
+
+def runs_setup_script(line: str) -> bool:
+    """Whether an official image says which script it runs on its first start."""
+    return bool(_SETUP_STEP.search(line))
+
+
+def setup_error(line: str, *, in_setup: bool) -> Symptom | None:
+    """What went wrong in a script that a server runs on its first start, or None."""
+    if not in_setup and not _SETUP_FILE.search(line):
+        return None
+    symptom = recognize(line)
+    if symptom is None or symptom.minor or _NOT_FROM_SCRIPT.search(line):
+        return None
+    return symptom if symptom.weight > 1 or symptom.marked else None

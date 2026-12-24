@@ -1,7 +1,8 @@
 """What broke first in a running project (`stackdoctor why`, experimental).
 
 Read-only and offline: it reads the state and the newest log lines of all of the
-project's containers. Then it
+project's containers, and tries the host ports of a container that was never started, to
+see if another program has them. Then it
 
 1. keeps, per service, the most telling error that is not over yet;
 2. follows each error to the service it is about, over the connections in the
@@ -18,26 +19,40 @@ import re
 import subprocess
 import time
 from collections import Counter
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
 from stackdoctor.dependencies import HostReference, find_host_references, link_names
-from stackdoctor.discovery import DEFAULT_TIMEOUT_SECONDS, ComposeRunner, subprocess_runner
+from stackdoctor.discovery import (
+    DEFAULT_TIMEOUT_SECONDS,
+    ComposeRunner,
+    RunResult,
+    subprocess_runner,
+)
 from stackdoctor.errorlog import clean_text, hide_random, last_useful, read_lines
 from stackdoctor.evidence import format_ref
 from stackdoctor.live import (
     DEFAULT_BUDGET_SECONDS,
     NOT_IN_TIME,
+    TCP_TIMEOUT_SECONDS,
     Clock,
+    Connector,
     Container,
     Snapshot,
+    blocks,
+    docker_is_remote,
     failed,
     failure,
     inspect_containers,
+    reachable_address,
+    start_hint,
+    start_reason,
+    tcp_connect,
     time_left,
+    was_refused,
     was_stopped,
 )
 from stackdoctor.models import ComposeProject, Finding, Service
@@ -54,20 +69,25 @@ from stackdoctor.symptoms import (
     client_mistake,
     hosts_named,
     is_per_request,
+    names_a_database,
     program_of,
     programs_named,
     recognize,
     request_path,
+    runs_setup_script,
     says_data_is_ready,
     says_it_gave_up,
     says_it_retries,
     says_it_works,
+    setup_error,
 )
 from stackdoctor.validation import validate_project
 
 LOG_LINES = 1000
+FULL_LOG = 990  # nearly: empty lines are left out
 MAX_OUTPUT_LINES = 40
 MAX_CANDIDATES = 3
+MAX_PORT_CHECKS = 10
 # A restarted container that has run for less than this may stop again.
 LOOP_SECONDS = 30
 LOOP_RESTARTS = 3
@@ -77,6 +97,13 @@ QUIET_SECONDS = 30
 # An error without a clear meaning counts only if it is repeated or among the last lines.
 OFTEN = 3
 LAST_LINES = 10
+# How many different errors of one log are compared with the lines after them.
+MAX_ERRORS = 50
+# A server runs its setup scripts in this time after its container was made.
+SETUP_TIME = timedelta(minutes=5)
+_NOT_STARTED = "Docker could not start it"
+_NEVER_STARTED = "it was never started"
+_SETUP_FAILED = "a setup script failed when it first started"
 _DATABASES = frozenset({"postgres", "mysql", "mongo", "sqlserver"})
 _OPTIONAL_WORDS = re.compile(r"update|telemetry|geoip|optional|disabled|skipp", re.IGNORECASE)
 _LOOPBACK = re.compile(r"localhost|127(?:\.\d+){3}|::1|0\.0\.0\.0")
@@ -99,7 +126,7 @@ class ErrorSeen:
     last: int
     count: int
     since: datetime | None  # also in earlier runs of the container
-    hosts: list[tuple[str, int | None]]
+    hosts: Sequence[tuple[str, int | None]]
     certainty: int = 0  # as in `Failure`
 
 
@@ -119,6 +146,7 @@ class Failure:
     host: str | None = None
     port: int | None = None
     about: str | None = None  # the service that the error is about
+    client: str | None = None  # the service that this one fails to serve
 
     @property
     def kind(self) -> Kind | None:
@@ -149,6 +177,7 @@ def explain(
     *,
     runner: ComposeRunner = subprocess_runner,
     clock: Clock = lambda: datetime.now(UTC),
+    connect: Connector = tcp_connect,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     budget: float = DEFAULT_BUDGET_SECONDS,
 ) -> Explanation:
@@ -165,7 +194,14 @@ def explain(
         notes = [clean_text(note, project.known_secrets) for note in _unknown_containers(snapshot)]
         return Explanation(project.name, "not_running", not_checked=notes)
     logs = _read_logs(project, snapshot, runner=runner, timeout=timeout, deadline=deadline)
-    analysis = _Analysis(project, snapshot, logs, clock(), deadline)
+    busy = _busy_ports(
+        project, snapshot, runner=runner, connect=connect, timeout=timeout, deadline=deadline
+    )
+
+    def first_lines(container: Container) -> list[LogLine]:
+        return _first_lines(project, container, runner=runner, timeout=timeout, deadline=deadline)
+
+    analysis = _Analysis(project, snapshot, logs, busy, first_lines, clock(), deadline)
     return _cleaned(analysis.explanation(), project.known_secrets)
 
 
@@ -208,12 +244,76 @@ def _read_logs(
         if result.returncode != 0:
             snapshot.unread_logs[name] = failure(result, project.known_secrets)
             continue
-        logs[container.id] = [
-            LogLine(_time(stamp), text)
-            for stamp, text in read_lines(result.stdout, result.stderr, project.known_secrets)
-            if text.strip()
-        ]
+        logs[container.id] = _lines(result, project.known_secrets)
     return logs
+
+
+def _lines(result: RunResult, secrets: KnownSecrets) -> list[LogLine]:
+    return [
+        LogLine(_time(stamp), text)
+        for stamp, text in read_lines(result.stdout, result.stderr, secrets)
+        if text.strip()
+    ]
+
+
+def _first_lines(
+    project: ComposeProject,
+    container: Container,
+    *,
+    runner: ComposeRunner,
+    timeout: float,
+    deadline: float,
+) -> list[LogLine]:
+    """What a container wrote soon after it was made, or nothing if Docker cannot say."""
+    created = _time(container.created)
+    if created is None or time.monotonic() > deadline:
+        return []
+    until = (created + SETUP_TIME).strftime("%Y-%m-%dT%H:%M:%SZ")
+    args = ["docker", "logs", "--timestamps", "--until", until, "--tail", str(LOG_LINES)]
+    try:
+        result = runner([*args, container.id], cwd=Path.cwd(), timeout=time_left(deadline, timeout))
+    except subprocess.TimeoutExpired:
+        return []
+    return _lines(result, project.known_secrets) if result.returncode == 0 else []
+
+
+def _busy_ports(
+    project: ComposeProject,
+    snapshot: Snapshot,
+    *,
+    runner: ComposeRunner,
+    connect: Connector,
+    timeout: float,
+    deadline: float,
+) -> dict[str, str]:
+    """Services that never started and whose host port something else uses: `address:port`.
+
+    Docker Desktop keeps no reason when a port is in use. If the port answers although
+    this container never ran, another program has it.
+    """
+    waiting = [
+        service
+        for service in project.services
+        if (container := snapshot.containers.get(service.name))
+        and container.status == "created"
+        and not was_refused(container)
+        and not any(blocks(dependency, snapshot) for dependency in service.depends_on)
+    ]
+    ports = [
+        (service.name, reachable_address(port.host_ip or ""), int(port.published))
+        for service in waiting
+        for port in service.ports
+        if port.protocol == "tcp" and port.published and port.published.isdecimal()
+    ][:MAX_PORT_CHECKS]
+    if not ports or docker_is_remote(runner, time_left(deadline, timeout)):
+        return {}
+    busy: dict[str, str] = {}
+    for name, address, port in ports:
+        if name in busy or time.monotonic() > deadline:
+            continue
+        if connect(address, port, time_left(deadline, TCP_TIMEOUT_SECONDS)) in ("open", "closed"):
+            busy[name] = f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
+    return busy
 
 
 def _time(stamp: str) -> datetime | None:
@@ -232,12 +332,16 @@ class _Analysis:
         project: ComposeProject,
         snapshot: Snapshot,
         logs: dict[str, list[LogLine]],
+        busy_ports: dict[str, str],
+        first_lines: Callable[[Container], list[LogLine]],
         now: datetime,
         deadline: float,
     ) -> None:
         self.project = project
         self.snapshot = snapshot
         self.logs = logs
+        self.busy_ports = busy_ports
+        self.first_lines = first_lines
         self.now = now
         self.deadline = deadline
         self.services = {service.name: service for service in project.services}
@@ -247,6 +351,9 @@ class _Analysis:
         self.names = self._names()
         self.notes: list[str] = []
         self.client_lines: dict[str, list[ErrorSeen]] = {}
+        # What is wrong in a server, found because of an error in one of its clients.
+        self.blamed: dict[str, Failure] = {}
+        self.setups: dict[str, Failure | None] = {}
 
     # --- The project's map ---------------------------------------------------------
 
@@ -284,13 +391,13 @@ class _Analysis:
         container = self.snapshot.containers.get(name)
         return container is not None and container.status == "running"
 
-    def _hosts(self, text: str) -> list[tuple[str, int | None]]:
+    def _hosts(self, text: str) -> tuple[tuple[str, int | None], ...]:
         """The hosts in a line, without one that may be a secret."""
         hosts = hosts_named(text)
         if not hosts:
-            return []
+            return ()
         shown = hide_random(text).lower()
-        return [host for host in hosts if host[0] in shown]
+        return tuple(host for host in hosts if host[0] in shown)
 
     # --- One service ------------------------------------------------------------------
 
@@ -319,8 +426,10 @@ class _Analysis:
     def _state(self, container: Container) -> str | None:
         """Why a container is not simply running, or None."""
         restart = self.services[container.service].restart
-        if container.start_error:
-            return "Docker could not start it"
+        if container.start_error or was_refused(container):
+            return _NOT_STARTED
+        if container.status == "created" and container.service in self.busy_ports:
+            return _NEVER_STARTED
         if container.oom_killed:
             return "it was killed because it ran out of memory"
         if self._is_looping(container):
@@ -368,10 +477,17 @@ class _Analysis:
                 seen.symptom, seen.text = symptom, line.text
         if clients:
             self.client_lines[container.service] = list(clients.values())
-        open_errors = []
         for seen in groups.values():
             seen.certainty = self._certainty(container, seen, lines, down=down)
-            over = self._is_over(container, seen, lines, down=down) if seen.certainty else "yes"
+        # The most telling and newest ones: a log can have a different error in every line.
+        likely = sorted(
+            (seen for seen in groups.values() if seen.certainty),
+            key=lambda seen: (self._score(seen), seen.last),
+            reverse=True,
+        )
+        open_errors = []
+        for seen in likely[:MAX_ERRORS]:
+            over = self._is_over(container, seen, lines, down=down)
             if over == "yes":
                 continue
             if over == "perhaps":
@@ -393,6 +509,8 @@ class _Analysis:
             return 1 if symptom.minor else symptom.weight
         lasts = seen.count >= OFTEN or seen.last >= len(lines) - LAST_LINES
         ours = self._is_ours(container.service, seen)
+        if symptom.minor and container.health == "unhealthy" and symptom.weight > 1:
+            return 1  # a warning can say why
         if symptom.minor:
             # Some clients only warn when they cannot connect, but they do so again and again.
             repeated = symptom.kind in CONNECTION_KINDS and seen.count >= OFTEN
@@ -537,8 +655,11 @@ class _Analysis:
         secrets = self.project.known_secrets
         name = container.service
         state = self._state(container)
-        if container.start_error:
-            text = str(self.snapshot.items[name].data["start_error"] or "")
+        never_started = state == _NEVER_STARTED
+        if container.start_error or never_started or was_refused(container):
+            text = start_reason(container.start_error, secrets, in_full=True) or ""
+            if never_started:
+                text = f"{self.busy_ports[name]}: address already in use"
             symptom = recognize(text)
             error = ErrorSeen(symptom, text, 0, 0, 1, None, hosts_named(text)) if symptom else None
             return Failure(name, state, 3, error, clean_text(text, secrets) or None)
@@ -598,6 +719,15 @@ class _Analysis:
             return None, None, None
         # Without an address, the program's name may do.
         programs = programs_named(seen.text)
+        if not programs and seen.symptom.kind in ("login_failed", "missing_database"):
+            # "Database x does not exist" says enough if the service uses only one server.
+            is_login = seen.symptom.kind == "login_failed"
+            servers = [
+                need
+                for need in self.needs[name]
+                if self.programs[need] and (is_login or self.programs[need] in _DATABASES)
+            ]
+            return (servers[0] if len(servers) == 1 else None), None, None
         matches = [
             other
             for other in self.services
@@ -632,8 +762,9 @@ class _Analysis:
         # A stopped service may only show up as the cause of another failure.
         for cause in list(causes.values()):
             if cause and cause not in failures:
-                failures[cause] = self._down(cause)
+                failures[cause] = self.blamed.get(cause) or self._down(cause)
                 causes[cause] = None
+        self._add_setups_that_stopped_compose(failures, causes)
         blocked = self._blocked(failures)
         result = Explanation(
             self.project.name,
@@ -687,7 +818,15 @@ class _Analysis:
                 # Without a user name, a health check with `pg_isready` logs in as root.
                 if not recent or seen.symptom.weight < 3 or quoted in (None, "root"):
                     continue
-                clients = [name for name in users if self._mentions(name, str(quoted))]
+                clients = [
+                    name
+                    for name in users
+                    if (
+                        self._uses_database(name, server, str(quoted))
+                        if names_a_database(seen.text)
+                        else self._mentions(name, str(quoted))
+                    )
+                ]
                 line = clean_text(
                     seen.text, self.project.known_secrets, around=seen.symptom.pattern
                 )
@@ -717,6 +856,16 @@ class _Analysis:
         pattern = re.compile(rf"(?<![\w\-]){re.escape(word)}(?![\w\-])")
         return any(pattern.search(v) for v in self.services[name].environment.values() if v)
 
+    def _uses_database(self, name: str, server: str, database: str) -> bool:
+        """Whether a setting asks for a database. `pg_isready` also asks for one, by itself."""
+        return any(
+            ref.source == name and ref.target == server and ref.database == database
+            for ref in self.references
+        ) or any(
+            value == database and re.search(r"DB_?NAME|DATABASE|_DB$|^DB$", variable, re.IGNORECASE)
+            for variable, value in self.services[name].environment.items()
+        )
+
     def _cause(self, found: Failure, failures: dict[str, Failure]) -> str | None:
         """The failed service that explains this failure, or None if it is one of its own."""
         name = found.service
@@ -729,7 +878,7 @@ class _Analysis:
         elif found.kind in ("login_failed", "missing_database"):
             if target and target in failures and failures[target].state:
                 return target
-            return self._failed_job(found, failures)
+            return self._failed_job(found, failures) or self._fault_of_server(found, failures)
         elif found.kind not in (None, "other"):
             return None
         # It does not say what it is about: something it needs that is down explains it.
@@ -759,6 +908,94 @@ class _Analysis:
             ),
             None,
         )
+
+    def _fault_of_server(self, found: Failure, failures: dict[str, Failure]) -> str | None:
+        """The running server that lacks what its client asks for, if that is where to look."""
+        server = found.about
+        if server is None or not self.programs[server] or not self._is_up(server):
+            return None
+        fault = self._failed_setup(server)
+        if fault is None and found.kind == "missing_database" and found.error:
+            if self.programs[server] not in _DATABASES or not names_a_database(found.error.text):
+                return None
+            fault = self._without_database(server, found)
+        if fault is None or not self._before(fault, found):
+            return None
+        if server not in failures:
+            fault.client = fault.client or found.service
+            self.blamed.setdefault(server, fault)
+        return server
+
+    def _add_setups_that_stopped_compose(
+        self, failures: dict[str, Failure], causes: dict[str, str | None]
+    ) -> None:
+        """A server that stopped in its setup, so that Compose did not start what waits for it.
+
+        Docker may have started the server again since, and then it looks fine.
+        """
+        for name, service in self.services.items():
+            container = self.snapshot.containers.get(name)
+            if name in failures or container is None or container.status != "created":
+                continue
+            for need in (dependency.service for dependency in service.depends_on):
+                server = self.snapshot.containers.get(need)
+                if need in failures or server is None or not server.restart_count:
+                    continue
+                if self.programs[need] and (fault := self._failed_setup(need)):
+                    fault.client = fault.client or name
+                    failures[need], causes[need] = fault, None
+
+    def _without_database(self, server: str, found: Failure) -> Failure:
+        """The same error, as the database logged it if it did."""
+        assert found.error is not None
+        name = _quoted(found.error.text)
+        own = [
+            seen
+            for seen in self.client_lines.get(server, ())
+            if name and names_a_database(seen.text) and _quoted(seen.text) == name
+        ]
+        if not own:
+            seen_in = found.seen_in or found.service
+            return Failure(
+                server,
+                None,
+                3,
+                found.error,
+                found.line,
+                since=found.since,
+                seen_in=seen_in if seen_in != server else None,
+            )
+        seen = own[0]
+        line = clean_text(seen.text, self.project.known_secrets, around=seen.symptom.pattern)
+        return Failure(server, None, 3, seen, line, since=_earlier(seen.since, found.since))
+
+    def _failed_setup(self, server: str) -> Failure | None:
+        """The first error of a script that the server ran when it was new.
+
+        The server runs without what the script should have made, and later starts skip it.
+        """
+        if server not in self.setups:
+            container = self.snapshot.containers[server]
+            lines = self.logs.get(container.id, [])
+            if len(lines) >= FULL_LOG:
+                lines = self.first_lines(container)
+            self.setups[server] = self._setup_error(server, lines)
+        return self.setups[server]
+
+    def _setup_error(self, server: str, lines: Sequence[LogLine]) -> Failure | None:
+        in_setup = False
+        for line in lines:
+            if runs_setup_script(line.text):
+                in_setup = True
+                continue
+            if in_setup and says_it_works(line.text) == "surely":
+                in_setup = False
+            symptom = setup_error(line.text, in_setup=in_setup)
+            if symptom:
+                shown = clean_text(line.text, self.project.known_secrets, around=symptom.pattern)
+                error = ErrorSeen(symptom, line.text, 0, 0, 1, line.time, ())
+                return Failure(server, _SETUP_FAILED, 3, error, shown, since=line.time)
+        return None
 
     @staticmethod
     def _before(one: Failure, other: Failure) -> bool:
@@ -853,6 +1090,10 @@ class _Analysis:
         return text, settings, hint
 
     def _settings(self, found: Failure) -> tuple[list[str], Finding | None]:
+        if found.state == _SETUP_FAILED:
+            return [], None
+        if found.client:  # the setting is on the other side
+            found = replace(found, service=found.client, about=found.service, client=None)
         finding = self._matching_finding(found)
         # The message says enough about two secrets that differ.
         if finding and not any("secret_labels" in ref.path for ref in finding.evidence):
@@ -927,6 +1168,12 @@ class _Analysis:
 
     def _meaning(self, found: Failure, *, has_setting: bool) -> tuple[str | None, str | None]:
         name = found.service
+        if found.state == _SETUP_FAILED:
+            return (
+                f"{name} runs, but may lack what the script should have made for {found.client}.",
+                "Correct the script and add the missing part by hand: it does not run again on a "
+                "data volume that is not empty. Deleting the volume also deletes its data.",
+            )
         where = f'"{found.host}"' if found.host else found.about or "another service"
         source = (
             None
@@ -975,6 +1222,14 @@ class _Analysis:
                 "Compare the user and password on both sides. A database keeps the password "
                 "that its data volume was created with."
             )
+        if found.kind == "port_in_use" and found.state:
+            return None, start_hint(name, found.line or "")
+        if found.client:
+            return (
+                f"{found.client} asks {name} for a database that it does not have.",
+                f"Create it in {name}, or correct the name in {found.client}. Settings and setup "
+                "scripts that create one only work on an empty data volume.",
+            )
         if found.kind == "missing_database":
             return None, "Create it, or correct the name. A data volume keeps its first setup."
         if found.kind == "out_of_memory" or (found.state and "memory" in found.state):
@@ -1018,11 +1273,20 @@ class _Analysis:
             and (c.status != "exited" or c.exit_code != 0)
         ]
         if idle:
-            notes.append(f"{_listed(idle)}: not running, and it does not look like a crash")
+            new = [n for n in idle if self.snapshot.containers[n].status == "created"]
+            notes += [
+                f"{name}: created, but not started. To see why: docker compose up -d {name}"
+                for name in new[:2]
+            ]
+            others = [name for name in idle if name not in new[:2]]
+            if others:
+                notes.append(f"{_listed(others)}: not running, and it does not look like a crash")
         starting = [n for n, c in self.snapshot.containers.items() if c.starting]
         if starting:
             notes.append(f"{_listed(starting)}: still starting, so this may change")
-        full = [c.service for c in self._all_containers() if len(self.logs.get(c.id, ())) >= 990]
+        full = [
+            c.service for c in self._all_containers() if len(self.logs.get(c.id, ())) >= FULL_LOG
+        ]
         if full:
             notes.append(f"{_listed(full)}: only the newest {LOG_LINES} lines of the log")
         return [*notes, *self.notes, *_unknown_containers(self.snapshot)]
@@ -1037,6 +1301,10 @@ def _unknown_containers(snapshot: Snapshot) -> list[str]:
 def _quoted(text: str) -> str | None:
     match = re.search(r"(?:user|role|database|relation|login refused:)\s*[\"']([^\"']+)[\"']", text)
     return match[1] if match else None
+
+
+def _earlier(one: datetime | None, other: datetime | None) -> datetime | None:
+    return min(one, other) if one and other else one or other
 
 
 def _listed(names: Sequence[str]) -> str:
@@ -1064,7 +1332,8 @@ def format_explanation(result: Explanation) -> list[str]:
         lines += [f"  setting: {setting}" for setting in result.settings]
         if result.hint:
             lines.append(f"  next: {result.hint}")
-        lines.append(f"  look at: docker compose logs {first.seen_in or first.service}")
+        if first.state not in (_NOT_STARTED, _NEVER_STARTED):  # then there is no log
+            lines.append(f"  look at: docker compose logs {first.seen_in or first.service}")
     else:
         one = len(result.first) == 1
         lines += [
@@ -1099,8 +1368,10 @@ def _evidence(found: Failure, *, more: int) -> list[str]:
     if found.seen_in:
         details.append(f"in the log of {found.seen_in}")
     label = "log" + (f" ({', '.join(details)})" if details else "")
-    if found.state == "Docker could not start it":
+    if found.state == _NOT_STARTED:
         label = "Docker says"
+    if found.state == _NEVER_STARTED:
+        label = "found"
     lines = [f"  {label}: {found.line}"] if found.line else []
     return lines + [f"  also in the log: {text}" for text in found.more[:more]]
 
