@@ -26,7 +26,7 @@ from typing import Literal
 
 from stackdoctor.dependencies import HostReference, find_host_references, link_names
 from stackdoctor.discovery import DEFAULT_TIMEOUT_SECONDS, ComposeRunner, subprocess_runner
-from stackdoctor.errorlog import clean_text, last_useful, read_lines
+from stackdoctor.errorlog import clean_text, hide_random, last_useful, read_lines
 from stackdoctor.evidence import format_ref
 from stackdoctor.live import (
     DEFAULT_BUDGET_SECONDS,
@@ -42,6 +42,7 @@ from stackdoctor.live import (
 )
 from stackdoctor.models import ComposeProject, Finding, Service
 from stackdoctor.postgres import container_ports
+from stackdoctor.redaction import KnownSecrets
 from stackdoctor.references import similar_name_hint
 from stackdoctor.symptoms import (
     CONNECTION_KINDS,
@@ -56,6 +57,8 @@ from stackdoctor.symptoms import (
     program_of,
     programs_named,
     recognize,
+    request_path,
+    says_data_is_ready,
     says_it_gave_up,
     says_it_retries,
     says_it_works,
@@ -74,6 +77,8 @@ QUIET_SECONDS = 30
 # An error without a clear meaning counts only if it is repeated or among the last lines.
 OFTEN = 3
 LAST_LINES = 10
+_DATABASES = frozenset({"postgres", "mysql", "mongo", "sqlserver"})
+_OPTIONAL_WORDS = re.compile(r"update|telemetry|geoip|optional|disabled|skipp", re.IGNORECASE)
 _LOOPBACK = re.compile(r"localhost|127(?:\.\d+){3}|::1|0\.0\.0\.0")
 _IP = re.compile(r"\d+(?:\.\d+){3}|[0-9a-f:]*:[0-9a-f:]+")
 
@@ -95,6 +100,7 @@ class ErrorSeen:
     count: int
     since: datetime | None  # also in earlier runs of the container
     hosts: list[tuple[str, int | None]]
+    certainty: int = 0  # as in `Failure`
 
 
 @dataclass
@@ -156,9 +162,25 @@ def explain(
         project, runner=runner, clock=clock, timeout=timeout, deadline=deadline
     )
     if not snapshot.containers:
-        return Explanation(project.name, "not_running", not_checked=_unknown_containers(snapshot))
+        notes = [clean_text(note, project.known_secrets) for note in _unknown_containers(snapshot)]
+        return Explanation(project.name, "not_running", not_checked=notes)
     logs = _read_logs(project, snapshot, runner=runner, timeout=timeout, deadline=deadline)
-    return _Analysis(project, snapshot, logs, clock()).explanation()
+    analysis = _Analysis(project, snapshot, logs, clock(), deadline)
+    return _cleaned(analysis.explanation(), project.known_secrets)
+
+
+def _cleaned(result: Explanation, secrets: KnownSecrets) -> Explanation:
+    """Hide secrets in everything that is shown, not only in the log lines."""
+
+    def clean(text: str) -> str:
+        return clean_text(text, secrets)
+
+    result.affected = [(clean(name), clean(why)) for name, why in result.affected]
+    result.explanation = clean(result.explanation) if result.explanation else None
+    result.settings = [clean(setting) for setting in result.settings]
+    result.hint = clean(result.hint) if result.hint else None
+    result.not_checked = [clean(note) for note in result.not_checked]
+    return result
 
 
 def _read_logs(
@@ -184,7 +206,7 @@ def _read_logs(
             snapshot.unread_logs[name] = NOT_IN_TIME
             continue
         if result.returncode != 0:
-            snapshot.unread_logs[name] = failure(result)
+            snapshot.unread_logs[name] = failure(result, project.known_secrets)
             continue
         logs[container.id] = [
             LogLine(_time(stamp), text)
@@ -211,11 +233,13 @@ class _Analysis:
         snapshot: Snapshot,
         logs: dict[str, list[LogLine]],
         now: datetime,
+        deadline: float,
     ) -> None:
         self.project = project
         self.snapshot = snapshot
         self.logs = logs
         self.now = now
+        self.deadline = deadline
         self.services = {service.name: service for service in project.services}
         self.references = find_host_references(project.services)
         self.needs = self._needs()
@@ -259,6 +283,14 @@ class _Analysis:
     def _is_up(self, name: str) -> bool:
         container = self.snapshot.containers.get(name)
         return container is not None and container.status == "running"
+
+    def _hosts(self, text: str) -> list[tuple[str, int | None]]:
+        """The hosts in a line, without one that may be a secret."""
+        hosts = hosts_named(text)
+        if not hosts:
+            return []
+        shown = hide_random(text).lower()
+        return [host for host in hosts if host[0] in shown]
 
     # --- One service ------------------------------------------------------------------
 
@@ -310,10 +342,13 @@ class _Analysis:
         groups: dict[tuple[object, ...], ErrorSeen] = {}
         clients: dict[tuple[object, ...], ErrorSeen] = {}
         for index, line in enumerate(lines):
+            if time.monotonic() > self.deadline:
+                self.snapshot.unread_logs.setdefault(container.service, "there was no time left")
+                break
             symptom = recognize(line.text)
             if symptom is None:
                 continue
-            hosts = hosts_named(line.text)
+            hosts = self._hosts(line.text)
             about = clients if not down and client_mistake(program, line.text) else groups
             key: tuple[object, ...] = (
                 symptom.kind,
@@ -333,68 +368,120 @@ class _Analysis:
                 seen.symptom, seen.text = symptom, line.text
         if clients:
             self.client_lines[container.service] = list(clients.values())
-        open_errors = [
-            seen
-            for seen in groups.values()
-            if not self._is_over(container, seen, lines, down=down)
-            and (down or self._counts(container, seen, lines))
-        ]
+        open_errors = []
+        for seen in groups.values():
+            seen.certainty = self._certainty(container, seen, lines, down=down)
+            over = self._is_over(container, seen, lines, down=down) if seen.certainty else "yes"
+            if over == "yes":
+                continue
+            if over == "perhaps":
+                seen.certainty = 1
+            open_errors.append(seen)
         self._look_further_back(container, open_errors)
         return sorted(open_errors, key=lambda seen: (-self._score(seen), seen.first))
 
     def _score(self, seen: ErrorSeen) -> int:
-        return 2 * seen.symptom.weight + seen.symptom.marked + bool(seen.hosts)
+        weight = 0 if seen.symptom.minor else 2 * seen.symptom.weight
+        return 6 * (seen.certainty > 1) + weight + seen.symptom.marked + bool(seen.hosts)
 
-    def _counts(self, container: Container, seen: ErrorSeen, lines: Sequence[LogLine]) -> bool:
-        """Whether an error of a running program may matter at all."""
-        if seen.symptom.weight == 3:
-            return True
+    def _certainty(
+        self, container: Container, seen: ErrorSeen, lines: Sequence[LogLine], *, down: bool
+    ) -> int:
+        """How sure it is that an error matters, or 0. A program that runs may do without."""
+        symptom = seen.symptom
+        if down:
+            return 1 if symptom.minor else symptom.weight
+        lasts = seen.count >= OFTEN or seen.last >= len(lines) - LAST_LINES
+        ours = self._is_ours(container.service, seen)
+        if symptom.minor:
+            # Some clients only warn when they cannot connect, but they do so again and again.
+            repeated = symptom.kind in CONNECTION_KINDS and seen.count >= OFTEN
+            return 1 if repeated and ours and _OPTIONAL_WORDS.search(seen.text) is None else 0
+        weight = symptom.weight
+        if symptom.kind in CONNECTION_KINDS and not ours:
+            weight = 1  # an address on the internet that no setting has
         if self.programs[container.service] and container.health != "unhealthy":
-            return False  # a server that runs: it would say something exact
-        if not seen.symptom.marked:
-            return False
-        return (
-            seen.symptom.weight == 2 or seen.count >= OFTEN or seen.last >= len(lines) - LAST_LINES
-        )
+            return weight if weight == 3 else 0  # a server that runs would say it exactly
+        if weight == 3 or (weight == 2 and symptom.marked):
+            return weight
+        return 1 if lasts else 0
+
+    def _is_ours(self, name: str, seen: ErrorSeen) -> bool:
+        """Whether an address can be meant for this project. A public domain is not."""
+        for host, _ in seen.hosts[:1]:
+            if "." not in host or _IP.fullmatch(host) or host in self.names:
+                continue
+            if not any(host in (v or "").lower() for v in self._environment(name)):
+                return False
+        return True
+
+    def _environment(self, name: str) -> list[str | None]:
+        return list(self.services[name].environment.values())
 
     def _is_over(
         self, container: Container, seen: ErrorSeen, lines: Sequence[LogLine], *, down: bool
-    ) -> bool:
+    ) -> Literal["yes", "perhaps", "no"]:
         """Whether the log shows that the error is a thing of the past."""
         at = lines[seen.last].time
+        kind = seen.symptom.kind
+        connecting = kind in CONNECTION_KINDS
+        target = self._about(container.service, seen.hosts, seen)[0]
         mentioned = programs_named(seen.text)
+        if target and self.programs[target]:
+            mentioned |= {str(self.programs[target])}
+        path = request_path(seen.text) if is_per_request(seen.text) else None
+        retries = seen.count >= OFTEN or says_it_retries(self._around(lines, seen))
         gave_up = says_it_gave_up(seen.text)
-        connecting = seen.symptom.kind in CONNECTION_KINDS
+        perhaps = False
         for line in lines[seen.last + 1 :]:
             if connecting and self._got_further(line.text, seen, mentioned):
-                return True
+                return "yes"
+            if path and answers_well(line.text, path):
+                return "yes"
             works = says_it_works(line.text)
             if works is None:
-                if is_per_request(seen.text) and answers_well(line.text):
-                    return True
                 gave_up = gave_up or says_it_gave_up(line.text)
                 continue
-            other = programs_named(line.text)
-            if mentioned and other and not mentioned & other:
-                continue  # something else works
-            if works == "surely" or (
-                not down and at and line.time and line.time - at >= SAME_MOMENT
-            ):
-                return True
+            if works == "surely":
+                if kind == "missing_database" and says_data_is_ready(line.text):
+                    return "yes"
+                if (connecting or kind == "login_failed") and self._same(
+                    line.text, target, mentioned
+                ):
+                    return "yes"
+            elif not down and at and line.time and line.time - at >= SAME_MOMENT:
+                if connecting and retries and not gave_up:
+                    return "yes"  # it waited, and then went on
+                perhaps = perhaps or connecting
         if down:
-            return False
+            return "no"
         if container.status == "exited":  # with code 0: only its last words count
-            return seen.symptom.weight < 3 or seen.last < len(lines) - LAST_LINES
-        if at is None or gave_up:
-            return False
+            last = seen.symptom.weight == 3 and seen.last >= len(lines) - LAST_LINES
+            return "no" if last else "yes"
+        if at is None or gave_up or not connecting:
+            return "no"
+        ready = self._ready_at(target) if target else None
         if is_per_request(seen.text):
-            target = self._about(container.service, seen.hosts, seen)[0]
-            ready = self._ready_at(target) if target else None
-            return ready is not None and ready > at
-        if seen.count >= OFTEN or says_it_retries(self._around(lines, seen)):
-            gap = self._longest_gap(lines, seen)
-            return (self.now - at).total_seconds() > max(QUIET_SECONDS, 3 * gap)
-        return False
+            return "yes" if ready is not None and ready > at else "no"
+        first = lines[seen.first].time
+        if retries:
+            quiet = max(QUIET_SECONDS, 3 * self._longest_gap(lines, seen))
+            if (self.now - at).total_seconds() > quiet:
+                # Silence alone may also mean that nobody tried again.
+                return "yes" if ready and first and ready >= first else "perhaps"
+        return "perhaps" if perhaps else "no"
+
+    def _same(self, text: str, target: str | None, mentioned: frozenset[str]) -> bool:
+        """Whether a success is about the same server as an error."""
+        programs = programs_named(text)
+        if target and re.search(rf"(?<![\w\-]){re.escape(target)}(?![\w\-])", text):
+            return True
+        if programs:
+            return bool(programs & mentioned)
+        # "Database connected" is about a database, not about a cache or a broker.
+        if re.search(r"\b(?:database|db)\b", text, re.IGNORECASE):
+            return not mentioned or bool(mentioned & _DATABASES)
+        return not re.search(r"\bclient|\bbrowser|\buser\b|\bpeer\b", text, re.IGNORECASE)
 
     @staticmethod
     def _got_further(text: str, seen: ErrorSeen, mentioned: frozenset[str]) -> bool:
@@ -477,7 +564,7 @@ class _Analysis:
         found = Failure(
             name,
             state,
-            3 if state else error.symptom.weight,
+            3 if state else error.certainty,
             error,
             shown,
             more[:2],
@@ -555,7 +642,8 @@ class _Analysis:
         )
         roots = [found for name, found in failures.items() if causes[name] is None]
         if not roots and failures:  # they only blame each other
-            roots = [min(failures.values(), key=self._order)]
+            roots = sorted(failures.values(), key=self._order)
+            causes = dict.fromkeys(failures)
         if roots:
             best = max(found.certainty for found in roots)
             top = self._merge([f for f in roots if f.certainty == best])
@@ -603,6 +691,8 @@ class _Analysis:
                 line = clean_text(
                     seen.text, self.project.known_secrets, around=seen.symptom.pattern
                 )
+                if len(clients) != 1 and seen.symptom.kind != "login_failed":
+                    continue
                 if len(clients) != 1:
                     self.notes.append(
                         f"{server} refuses a client that no setting points to, for example a "

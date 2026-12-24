@@ -35,6 +35,8 @@ _RANDOM = re.compile(
     r"|(?=[\w+=]*\d)(?=[\w+=]*[a-z])(?=[\w+=]*[A-Z])[\w+=]{20,})"
 )
 
+_KEY_LIMIT = re.compile(r"-----(?:BEGIN|END) [A-Z ]{0,40}PRIVATE KEY-----")
+
 ERROR_WORD = re.compile(
     r"\b(?:\w*(?:error|exception)(?![\w.\-]*log| handler|\s*=)|fatal|panic|emerg|crit|critical)\b",
     re.IGNORECASE,
@@ -105,6 +107,11 @@ def _in_order(stdout: str, stderr: str) -> list[tuple[str, str]]:
             if len(line) <= _MAX_RAW_LINE:
                 lines.append((time, plain_text(line)))
     lines.sort(key=lambda entry: entry[0])
+    for index, (_, line) in enumerate(lines):
+        if _KEY_LIMIT.search(line):
+            if "END" in line:  # its first lines are older than what was read
+                return [(time, REDACTED) for time, _ in lines[: index + 1]] + lines[index + 1 :]
+            break
     return lines
 
 
@@ -115,7 +122,7 @@ def clean_text(text: str, secrets: KnownSecrets, *, around: re.Pattern[str] | No
     """
     text = _hide(" ".join(plain_text(text).split()), secrets)
     text = _QUOTED_SECRET.sub(lambda m: m[0].replace(m["value"], REDACTED), text)
-    text = _RANDOM.sub(REDACTED, text)
+    text = hide_random(text)
     if len(text) <= MAX_LINE:
         return text
     found = around.search(text) if around else None
@@ -123,6 +130,11 @@ def clean_text(text: str, secrets: KnownSecrets, *, around: re.Pattern[str] | No
         return text[: MAX_LINE - 1] + "…"
     start = max(0, min(found.start() - 60, len(text) - MAX_LINE + 1))
     return "…" + text[start : start + MAX_LINE - 2] + ("…" if start + MAX_LINE < len(text) else "")
+
+
+def hide_random(text: str) -> str:
+    """Hide long random text, which is often a key."""
+    return _RANDOM.sub(REDACTED, text)
 
 
 def _hide(text: str, secrets: KnownSecrets) -> str:

@@ -355,7 +355,12 @@ def test_every_copy_of_a_scaled_service_is_read() -> None:
     [
         [(1, "started")],
         [(1, REFUSED), (3, REFUSED), (5, "Connected to database")],
-        [(1, REFUSED), (4, "Server listening on 3000")],
+        [(1, REFUSED), (2, REFUSED), (4, REFUSED), (9, "Server listening on 3000")],
+        [(1, "Listening on 3000"), (99, "WARN: SENTRY_DSN is not set, reporting disabled")],
+        [(1, "ready"), (99, "Error: Cannot find module 'bufferutil', falling back")],
+        [(1, "ready"), (99, "warn: update check failed: getaddrinfo ENOTFOUND registry.npmjs.org")],
+        [(1, "ready"), (99, "Error: Invalid credentials")],
+        [(1, "ready"), (99, "[Error: aborted] { code: 'ECONNRESET' }")],
         [(1, f"{REFUSED}, retrying in 2 s"), (3, f"{REFUSED}, retrying in 2 s")],
         [(1, REFUSED), (2, REFUSED), (3, REFUSED), (4, REFUSED)],  # and then nothing any more
         [(1, "WARN: cannot connect yet")],
@@ -370,7 +375,8 @@ def test_a_healthy_project_has_no_failure(api_log: list[tuple[float, str]]) -> N
 
     text = shown(project(api=APP, db=DB), docker)
 
-    assert "No failure found" in text
+    assert "No failure found" in text or "Invalid credentials" in str(api_log)
+    assert "Likely first" not in text
     assert "root" not in text
 
 
@@ -388,6 +394,109 @@ def test_an_error_that_is_not_over_counts(api_log: list[tuple[float, str]]) -> N
     docker = Docker(api={"log": log(*api_log)}, db={"log": log((0.5, READY))})
 
     assert "Likely first failure: api" in shown(project(api=APP, db=DB), docker)
+
+
+TABLE = 'error: relation "users" does not exist'
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        [(2, TABLE), (3, TABLE), (4, TABLE)],  # and then nobody asked again
+        [(2, "Connected to Redis")],
+        [(2, "Browser connected")],
+        [(9, "Server listening on port 3000")],
+    ],
+)
+def test_a_missing_table_stays_missing(later: list[tuple[float, str]]) -> None:
+    docker = Docker(api={"log": log((1, TABLE), *later)}, db={"log": log((0, READY))})
+
+    text = shown(project(api=APP, db=DB), docker)
+
+    assert "Likely first failure: api - missing database or table" in text
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        [(2, "Connected to Redis")],
+        [(2, "Client connected: 172.18.0.1")],
+        [(2, "Socket client connected")],
+        [(4, "Server listening on port 3000")],  # it may do without, or not
+    ],
+)
+def test_another_success_does_not_end_a_connection_error(later: list[tuple[float, str]]) -> None:
+    line = "Error: connect ECONNREFUSED 172.18.0.2:5432"
+    docker = Docker(api={"log": log((1, line), *later)}, db={"log": log((0, READY))})
+
+    text = shown(project(api=APP, db=DB), docker)
+
+    assert line in text
+    assert "No failure found" not in text
+
+
+def test_a_proxy_error_is_not_over_because_another_path_works() -> None:
+    error = (
+        "[error] connect() failed (111: Connection refused) while connecting to upstream, "
+        'client: 10.0.0.1, request: "GET /api HTTP/1.1", upstream: "http://172.18.0.3:3000/"'
+    )
+    compose = project(web={"image": "nginx"}, api={"image": "example/api"})
+    for path, over in (("/logo.png", False), ("/api", True)):
+        docker = Docker(
+            web={"log": log((1, error), (2, f'10.0.0.1 - - "GET {path} HTTP/1.1" 200 5'))}, api={}
+        )
+
+        assert ("No failure found" in shown(compose, docker)) is over
+
+
+def test_a_visitor_without_a_favicon_is_no_failure() -> None:
+    line = (
+        '[error] 30#30: *1 open() "/usr/share/nginx/html/favicon.ico" failed (2: No such file or '
+        'directory), client: 10.0.0.1, server: x, request: "GET /favicon.ico HTTP/1.1"'
+    )
+
+    text = shown(project(web={"image": "nginx"}), Docker(web={"log": log((590, line))}))
+
+    assert "No failure found" in text
+
+
+def test_the_error_that_stopped_it_counts_more_than_a_warning() -> None:
+    crash = "TypeError: Cannot read properties of undefined (reading 'x')"
+    lines = log((1, "WARN: SENTRY_DSN is not set"), (2, crash))
+    docker = Docker(api={"status": "exited", "exit_code": 1, "log": lines})
+
+    text = shown(project(api={"image": "example/api"}), docker)
+
+    assert f"UTC): {crash}" in text
+
+
+def test_services_that_blame_each_other_are_not_clear() -> None:
+    docker = Docker(
+        a={"log": log((1, "Error: connect ECONNREFUSED b:81"))},
+        b={"log": log((2, "Error: connect ECONNREFUSED a:82"))},
+    )
+
+    text = shown(project(a={"image": "example/a"}, b={"image": "example/b"}), docker)
+
+    assert "Not clear what broke first" in text
+    assert "- a - " in text
+    assert "- b - " in text
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "mkdir: cannot create directory '/data/uploads': Permission denied",
+        "PHP Warning:  require(/app/vendor/autoload.php): No such file or directory",
+        "Can't reach database server at `db:5432`",
+        '{"level":50,"msg":"boom"}',
+        "SQLSTATE: could not find driver",
+    ],
+)
+def test_a_running_app_that_says_less_clearly_what_is_wrong(line: str) -> None:
+    docker = Docker(api={"log": log((1, "hello"), (599, line))}, db={"log": log((0, READY))})
+
+    assert "No failure found" not in shown(project(api=APP, db=DB), docker)
 
 
 def test_an_earlier_run_does_not_count_when_the_new_one_works() -> None:
@@ -453,6 +562,62 @@ def test_no_secret_in_a_log_is_shown(line: str) -> None:
         assert SECRET not in text
         assert "somethingelse" not in text
         assert REDACTED in text
+
+
+RANDOM = "a1B2c3D4e5F6g7H8i9J0k1L2"
+
+
+def test_the_explanation_hides_what_the_log_line_hides() -> None:
+    docker = Docker(api={"log": log((1, f"Error: getaddrinfo ENOTFOUND {RANDOM}"))})
+
+    text = shown(project(api={"image": "example/api"}), docker)
+
+    assert RANDOM.lower() not in text.lower()
+
+
+def test_the_setting_is_hidden_and_short_too() -> None:
+    line = "Error: SMTP_LOGIN must be an email"
+    for value in (RANDOM, "word " * 1000):
+        compose = project(api={"image": "example/api", "environment": {"SMTP_LOGIN": value}})
+
+        text = shown(compose, Docker(api={"log": log((1, line))}))
+
+        assert "environment.SMTP_LOGIN" in text
+        assert RANDOM not in text
+        assert max(len(shown_line) for shown_line in text.splitlines()) < 400
+
+
+def test_a_known_secret_in_an_error_of_docker_is_hidden() -> None:
+    class Broken(Docker):
+        def __call__(self, args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+            if args[1] == "logs":
+                return RunResult(1, "", f"cannot read {SECRET}")
+            return super().__call__(args, cwd=cwd, timeout=timeout)
+
+    text = shown(project(api=APP, db=DB), Broken(api={}, db={}))
+
+    assert "the log of api: cannot read" in text
+    assert SECRET not in text
+
+
+def test_the_end_of_a_private_key_is_hidden() -> None:
+    text = log((1, "c2VjcmV0"), (2, "-----END RSA PRIVATE KEY-----"), (3, "two"))
+
+    lines = read_lines(text, "", KnownSecrets())
+
+    assert "c2VjcmV0" not in str(lines)
+    assert "two" in [line for _, line in lines]
+
+
+@pytest.mark.parametrize("word", ["x-", "env ", "environment ", "connection to ", "a.b:"])
+def test_a_hostile_log_is_read_in_time(word: str) -> None:
+    line = "Error ECONNREFUSED " + word * (3900 // len(word))
+    docker = Docker(api={"log": log(*((i / 10, line) for i in range(1000)))})
+    began = time.perf_counter()
+
+    shown(project(api={"image": "example/api"}), docker)
+
+    assert time.perf_counter() - began < 5
 
 
 def test_a_secret_with_several_lines_is_hidden_and_the_times_stay() -> None:

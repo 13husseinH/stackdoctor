@@ -177,8 +177,8 @@ _SYMPTOMS: tuple[tuple[Kind, int, re.Pattern[str]], ...] = (
             r"unable to authenticate|authentication (?:is )?required|requires authentication",
             r"missing authentication credentials",
             r"not authorized (?:on|for|to)\b",
-            r"invalid (?:credentials|login|username or password|api key)",
-            r"incorrect (?:username or password|password)",
+            r"(?:invalid|incorrect) (?:credentials|login|username or password|password|api key)"
+            r".{0,60}\b(?:database|broker|server|smtp|ldap|amqp|redis|mongo|sql)",
             r"\brole [\"'\[]\S+ does not exist",
             r"\b535[ \-]5?\.?\d?.{0,20}auth",
         ),
@@ -195,6 +195,7 @@ _SYMPTOMS: tuple[tuple[Kind, int, re.Pattern[str]], ...] = (
             r"relation [\"'\[]\S+ does not exist",
             r"\bno such table\b",
             r"table [\"'`]\S+ doesn'?t exist",
+            r"table [\"'`]\S+ does not exist in the current database",
             r"base table or view not found|\bER_NO_SUCH_TABLE\b|\bUndefinedTable\b",
             r"\bindex_not_found_exception\b",
         ),
@@ -204,7 +205,7 @@ _SYMPTOMS: tuple[tuple[Kind, int, re.Pattern[str]], ...] = (
         3,
         _any(
             r"\bKeyError:? '[A-Z][A-Z0-9_]+'",
-            r"(?:environment|env)(?: |-|\.)?(?:variables?|vars?)?\b.{0,80}"
+            r"\b(?:environment|env)(?:[ .\-]?(?:variables?|vars?))\b.{0,80}"
             r"(?:not (?:been )?(?:set|defined|found|provided|specified)|(?:is |are )?missing"
             r"|(?:is |are )?required|undefined|must be|empty)",
             r"(?:missing|required|undefined|unset|expected|set the|no value for)"
@@ -238,6 +239,7 @@ _SYMPTOMS: tuple[tuple[Kind, int, re.Pattern[str]], ...] = (
             r"can't open file '",
             r"could not open (?:configuration |config |input )?file",
             r"missing script:",
+            r"\bcould not find driver\b|\bclass \"[\w\\]+\" not found",
             r"are you trying to mount a directory onto a file",
         ),
     ),
@@ -280,7 +282,7 @@ _SYMPTOMS: tuple[tuple[Kind, int, re.Pattern[str]], ...] = (
         _any(
             r"\bETIMEDOUT\b|\bESOCKETTIMEDOUT\b|\bEHOSTUNREACH\b|\bENETUNREACH\b",
             r"(?:connection|connect|operation|request|read|upstream|dial|handshake)"
-            r"(?: \w+)? timed? ?out",
+            r"(?: \w{1,20})? timed? ?out",
             r"\bi/o timeout\b",
             r"timeout (?:expired|exceeded|of \d+\s?ms|while|after|was reached)",
             r"\bConnectTimeout|\bReadTimeout|\bTimeoutException\b|\bTimeoutError\b",
@@ -325,7 +327,7 @@ _SYMPTOMS: tuple[tuple[Kind, int, re.Pattern[str]], ...] = (
             r"(?:could ?n[o']t|can ?n[o']t|can't|unable to|failed to|error) "
             r"(?:connect(?:ing)?|open(?:ing)? (?:a )?connection|establish)\b",
             r"connection (?:error|failed|failure|closed unexpectedly|terminated|reset)\b",
-            r"\bECONNRESET\b",
+            r"can ?no?t reach database|can't reach database",
             r"connection to node -?\d+ .{0,80}could not be established",
             r"\bconnect\w*exception\b",
             r"\bis the (?:server|docker daemon) running\b",
@@ -338,17 +340,35 @@ _SYMPTOMS: tuple[tuple[Kind, int, re.Pattern[str]], ...] = (
 _MARKED = re.compile(
     r"(?:^|[\s\[(\"'=:|<])(?:ERROR|FATAL|CRITICAL|PANIC|SEVERE|EMERG|CRIT|ERR)\b"
     r"|\[(?:error|emerg|crit|alert|fatal)\]"
-    r"|\b(?:level|severity|lvl)[\"']?\s*[=:]\s*[\"']?(?:error|fatal|critical|panic)\b"
+    r"|\b(?:level|severity|lvl)[\"']?\s*[=:]\s*[\"']?(?:error|fatal|critical|panic|[56]0\b)"
     r"|\b[A-Za-z]*[a-z](?:Error|Exception)\b"
     r"|\bError:|^\s*(?:[Ee]rror|[Ff]atal|[Pp]anic)\b"
     r"|\bTraceback \(most|\b[Uu]ncaught\b|\b[Uu]nhandled\b"
 )
+# JSON logs of Node.js programs: 50 is an error, 60 is fatal.
+_LEVEL_NUMBER = re.compile(r"\blevel\"\s*:\s*[56]0\b")
 _QUIET = re.compile(
     r"\blevel[\"']?\s*[=:]\s*[\"']?(?:info|debug|trace)\b|(?-i:\b(?:DEBUG|TRACE)\b)"
     r"|\b(?:0|no) (?:errors?|failed|failures?)\b|\berrors?[=:]\s*(?:0|null|none|nil|false)\b",
     re.IGNORECASE,
 )
 _INFO = re.compile(r"(?:^|[\s\[(|])INFO(?:RMATION)?\b|\[(?:info|notice|note)\]")
+_WARNING = re.compile(
+    r"(?:^|[\s\[(|])(?:WARN(?:ING)?|warn(?:ing)?|(?<!PHP )Warning)\b[\]:)|\s]|\[warn(?:ing)?\]"
+    r"|\blevel[\"']?\s*[=:]\s*[\"']?(?:warn(?:ing)?\b|40\b)"
+)
+# About something that the program can do without, or a visitor's own mistake.
+_OPTIONAL = re.compile(
+    r"\bdisabl(?:ed|ing)\b|falling back|\bfallback\b|\boptional\b"
+    r"|\bskipp(?:ed|ing)\b|\bignor(?:ed|ing)\b"
+    r"|\b(?:update|version)s? check|check(?:ing)? for updates|\btelemetry\b|\banalytics\b|\bgeoip"
+    r"|\busing (?:the )?default|/(?:favicon|robots|apple-touch-icon|sitemap)[\w.\-]*"
+    r"|HttpRequestMethodNotSupported|NoResourceFoundException|\bRoutingError\b"
+    r"|NotFoundHttpException"
+    r"|\bJsonWebTokenError\b|\bTokenExpiredError\b|\bError: aborted\b|CSRF|user with \w+ exists"
+    r"|\b(?:GET|HEAD|POST|PUT|PATCH|DELETE) /\S{0,200} .{0,40}\b40[1345]\b",
+    re.IGNORECASE,
+)
 _FRAME = re.compile(
     r"^\s+at |^\s*File \"|^\s*\.{3} \d+ more|^\s*from \S+:\d+:in |^\s*#\d+ |^\s+\^"
     r"|^\s+raise |^goroutine \d"
@@ -358,13 +378,15 @@ _HARMLESS = re.compile(
     r"mbind: operation not permitted|incomplete startup packet|vm\.overcommit_memory"
     r"|can not modify /etc/nginx|is not a file or does not exist"
     r"|\bnode_modules/.{0,80}\bwarn|npm (?:warn|notice)|\bDeprecat"
+    r"|failed to read plugin provisioning files|\bxdg-open\b|\bNEXT_(?:REDIRECT|NOT_FOUND)\b"
     r"|io_uring|\bkernel does not support\b|unable to find any (?:custom|user)"
     r"|(?:pam_ambient|ld-musl).{0,80}no such file",
     re.IGNORECASE,
 )
 
 _STRONG_SUCCESS = re.compile(
-    r"(?<!not )(?<!not yet )(?<!be )\b(?:re)?connected\b"
+    r"(?<!not )(?<!not yet )(?<!be )(?<!client )(?<!browser )(?<!socket )(?<!user )(?<!peer )"
+    r"\b(?:re)?connected\b(?!:)"
     r"(?! (?:clients?|slaves?|replicas?|to .{1,60}(?:failed|refused)))"
     r"|connection (?:to .{1,60} )?(?:has been |was |is )?"
     r"(?:established|successful|succeeded|ok\b|restored|ready|opened|open\b)"
@@ -395,6 +417,12 @@ _RETRY = re.compile(
     r"|\bsleeping\b|will try|not ready|unavailable",
     re.IGNORECASE,
 )
+_DATA_READY = re.compile(
+    r"migrat|\bschema\b|\bseed|\btables? (?:was |were )?created"
+    r"|\bcreated (?:the )?(?:table|database)"
+    r"|initiali[sz]ed",
+    re.IGNORECASE,
+)
 _GAVE_UP = re.compile(
     r"giving up|gave up|(?:max(?:imum)?|too many) (?:number of )?(?:retries|attempts|retry)"
     r"|retries (?:exceeded|exhausted)|no more (?:retries|attempts)|\baborting\b",
@@ -417,7 +445,7 @@ _SERVERS_OWN = re.compile(
     re.IGNORECASE,
 )
 
-_NAME = r"[A-Za-z0-9_](?:[\w.\-]*[A-Za-z0-9_])?"
+_NAME = r"(?<![\w.\-])[A-Za-z0-9_](?:[\w.\-]{0,250}[A-Za-z0-9_])?(?![\w\-])"
 # Where a message names the host it means. With a port if there is one.
 _HOSTS = tuple(
     re.compile(pattern, re.IGNORECASE)
@@ -442,8 +470,10 @@ _HOSTS = tuple(
     )
 )
 _ADDRESS = re.compile(
-    rf"(?<![\w.:/])(?P<host>{_NAME}|\[::1\])(?:/[\d.]+)?:(?P<port>\d{{2,5}})(?!\d|:\d)"
+    rf"(?<![\w.:/\-])(?P<host>{_NAME}|\[::1\])(?:/[\d.]+)?:(?P<port>\d{{2,5}})(?!\d|:\d)"
 )
+# What an error says is near its start. The rest would only cost time.
+_READ = 1500
 # Docker's own DNS server, which is only asked.
 _DNS_SERVER = "127.0.0.11"
 
@@ -455,26 +485,31 @@ class Symptom:
     kind: Kind
     weight: int
     marked: bool  # the program itself calls it an error
+    minor: bool  # only a warning, or about something optional
     pattern: re.Pattern[str]
 
 
 def recognize(line: str) -> Symptom | None:
     """The error in a line, or None. ``line`` has no terminal codes and no secrets."""
+    line = line[:_READ]
     if _FRAME.search(line) or _HARMLESS.search(line) or _QUIET.search(line):
         return None
     marked = bool(_MARKED.search(line))
     if not marked and _INFO.search(line):
         return None
+    minor = bool(_WARNING.search(line) or _OPTIONAL.search(line))
     for kind, weight, pattern in _SYMPTOMS:
         if pattern.search(line):
-            return Symptom(kind, weight, marked, pattern)
-    if marked and ERROR_WORD.search(line) and not NOT_USEFUL.search(line):
-        return Symptom("other", 1, True, ERROR_WORD)
+            return Symptom(kind, weight, marked, minor, pattern)
+    named = ERROR_WORD.search(line) or _LEVEL_NUMBER.search(line)
+    if marked and named and not NOT_USEFUL.search(line):
+        return Symptom("other", 1, True, minor, named.re)
     return None
 
 
 def hosts_named(line: str) -> list[tuple[str, int | None]]:
     """The hosts that an error is about, in the clearest form first."""
+    line = line[:_READ]
     found: list[tuple[str, int | None]] = []
     for pattern in _HOSTS:
         match = pattern.search(line)
@@ -501,13 +536,27 @@ def is_per_request(line: str) -> bool:
     return "upstream" in line and "client:" in line
 
 
-def answers_well(line: str) -> bool:
-    """Whether a proxy or web server says that a request worked."""
-    return bool(re.search(r"\" [23]\d\d ", line))
+def request_path(line: str) -> str | None:
+    """The path of the request that a proxy's or web server's line is about."""
+    match = re.search(r"\"(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) ([^\s?\"]{1,500})", line)
+    return match[1] if match else None
+
+
+def answers_well(line: str, path: str | None) -> bool:
+    """Whether a proxy or web server says that a request for the same path worked."""
+    return (
+        path is not None and request_path(line) == path and bool(re.search(r"\" [23]\d\d ", line))
+    )
+
+
+def says_data_is_ready(line: str) -> bool:
+    """Whether a success is about tables or databases, not only about a connection."""
+    return bool(_DATA_READY.search(line))
 
 
 def says_it_works(line: str) -> Literal["surely", "maybe"] | None:
     """Whether a line says that a connection or the whole program works."""
+    line = line[:_READ]
     if _NOT_YET.search(line) or _MARKED.search(line):
         return None
     if _STRONG_SUCCESS.search(line):

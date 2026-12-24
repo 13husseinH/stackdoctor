@@ -477,7 +477,7 @@ def _read_errors(
             snapshot.unread_logs[service] = NOT_IN_TIME
             continue
         if result.returncode != 0:
-            snapshot.unread_logs[service] = failure(result)
+            snapshot.unread_logs[service] = failure(result, project.known_secrets)
             continue
         line = last_error(result.stdout, result.stderr, project.known_secrets)
         if line:
@@ -599,7 +599,7 @@ def _read_postgres_logs(
             snapshot.unread_logs[service.name] = NOT_IN_TIME
             continue
         if result.returncode != 0:
-            snapshot.unread_logs[service.name] = failure(result)
+            snapshot.unread_logs[service.name] = failure(result, project.known_secrets)
             continue
         # The server logs to stderr; the raw lines are not kept.
         # `splitlines` would also split at characters that a client can send.
@@ -723,7 +723,7 @@ def _run_probes(
                 timeout=time_left(deadline, PROBE_TIMEOUT_SECONDS),
             )
             if outcome is None or outcome.returncode != 0:
-                snapshot.probe_failed(source, failure(outcome))
+                snapshot.probe_failed(source, failure(outcome, project.known_secrets))
             else:
                 results = parse_dns_tcp(outcome.stdout, targets)
                 slow = [f'"{check["host"]}"' for check in results if check["dns"] == "timeout"]
@@ -781,7 +781,7 @@ def _run_probes(
             result = "timeout" if outcome is None else pg_result(outcome.returncode)
             if result == "unknown":
                 # Docker could not run it (for example, no image).
-                snapshot.probe_failed(source, failure(outcome))
+                snapshot.probe_failed(source, failure(outcome, project.known_secrets))
                 continue
             snapshot.pg_checks.append(
                 (
@@ -807,14 +807,14 @@ def time_left(deadline: float, limit: float) -> float:
     return max(0.1, min(limit, deadline - time.monotonic()))
 
 
-def failure(result: RunResult | None) -> str:
+def failure(result: RunResult | None, secrets: KnownSecrets) -> str:
     """Why a command failed: the first line of its error, redacted."""
     if result is None:
         return NOT_IN_TIME
     lines = [line.strip() for line in safe_stderr(result.stderr).splitlines() if line.strip()]
     if not lines:
         return f"exit code {result.returncode}"
-    return lines[0].removeprefix("docker: ")[:MAX_REASON_CHARS]
+    return secrets.hide(lines[0].removeprefix("docker: "))[:MAX_REASON_CHARS]
 
 
 def _probed_host(source: Service, ref: HostReference) -> str:
