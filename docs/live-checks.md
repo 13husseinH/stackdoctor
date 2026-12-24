@@ -28,7 +28,7 @@ a client cannot turn them on.
 
 | Evidence item | Source | Collected with | Data |
 |---|---|---|---|
-| `inspect:<service>` | `container_inspect` | `docker ps` (IDs only) and `docker inspect --format <template>` | status, exit code, OOM-killed flag, restart count, health status, whether it is still starting, why Docker could not start it, whether a shared network is still there, network names, published ports |
+| `inspect:<service>` | `container_inspect` | `docker ps` (IDs only) and `docker inspect --format <template>` | status, exit code, OOM-killed flag, restart count, health status, whether it is still starting, why Docker could not start it, whether a shared network is still there, network names, published ports; for `stackdoctor why` also when it was created |
 | `host:<service>:<port>` | `host_probe` | a TCP connection from the host (`docker context inspect` first says where Docker runs) | address, port, container port, result, time taken |
 | `log:<service>` | `container_log` | `docker logs --timestamps --tail 500` of PostgreSQL containers | lines read; per known error: kind, the user/role/database name, count, last time, whether that is recent and whether a service is configured to use the name |
 | `error:<service>` | `container_log` | `docker logs --timestamps --tail 100` of containers that stopped with an error | the last line that says what went wrong, redacted |

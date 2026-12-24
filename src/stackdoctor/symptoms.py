@@ -404,7 +404,8 @@ _STRONG_SUCCESS = re.compile(
     r"|started|migrated|authenticated|logged in)"
     r"|\bStarted \S+ in [\d.]+ ?s|ready (?:to accept|for) connections?|ready for start up"
     r"|migrat\w+ (?:are |is |were )?(?:complete|applied|done|finished|successful|up.to.date)"
-    r"|no migrations to (?:apply|run)"
+    r"|no migrations to (?:apply|run)|\bcreated (?:the )?database\b"
+    r"|\bdatabase \S{1,60} (?:was |has been |is )?(?:successfully )?created\b"
     r"|\b(?:database|db|postgres\w*|mysql|mariadb|mongo\w*|redis|kafka|rabbitmq|broker|server)"
     r"\S{0,30} "
     r"(?:is |are )?(?:now )?(?:ready|up\b|available|reachable)",
@@ -445,8 +446,12 @@ _NO_DATABASE = re.compile(
 )
 _SETUP_FILE = re.compile(r"/docker-entrypoint-(?:initdb|startdb)\.d/")
 _SETUP_STEP = re.compile(rf"\b(?:running|sourcing|executing) {_SETUP_FILE.pattern}")
-# The server's own JSON lines, and what a script may repeat without harm.
-_NOT_FROM_SCRIPT = re.compile(r"^\{\"t\":|already exists|\bignoring /", re.IGNORECASE)
+_SETUP_DONE = re.compile(r"\binit process (?:complete|done)\b")
+# The server's own JSON lines, what it says about a client (a health check, or itself when
+# it stops), and what a script may repeat without harm.
+_NOT_FROM_SCRIPT = re.compile(
+    r"^\{\"t\":|^(?!psql).*\bFATAL:\s|already exists|\bignoring /", re.IGNORECASE
+)
 _CLIENT_MISTAKES: dict[str, re.Pattern[str]] = {
     "postgres": re.compile(r"\b(?:FATAL|ERROR):\s"),
     "mysql": re.compile(r"access denied for user|unknown database|aborted connection", re.I),
@@ -609,6 +614,11 @@ def names_a_database(line: str) -> bool:
 def runs_setup_script(line: str) -> bool:
     """Whether an official image says which script it runs on its first start."""
     return bool(_SETUP_STEP.search(line))
+
+
+def says_setup_is_done(line: str) -> bool:
+    """Whether an official image says that its setup came to its end."""
+    return bool(_SETUP_DONE.search(line))
 
 
 def setup_error(line: str, *, in_setup: bool) -> Symptom | None:

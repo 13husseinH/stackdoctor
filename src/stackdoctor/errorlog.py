@@ -30,10 +30,10 @@ _QUOTED_SECRET = re.compile(
     r"[\s:=]{0,3}(?:(?:is|was|of) )?([\"'`])(?P<value>[^\"'`\n]+)\1",
     re.IGNORECASE,
 )
-_RANDOM = re.compile(
-    r"(?<!\w)(?:[0-9a-fA-F]{32,}(?!\w)"
-    r"|(?=[\w+=]*\d)(?=[\w+=]*[a-z])(?=[\w+=]*[A-Z])[\w+=]{20,})"
-)
+# Each run is matched once, whatever is in it. Then it is random if it has all of these.
+_LONG_RUN = re.compile(r"[\w+=]{20,}")
+_IN_RANDOM = (re.compile(r"\d"), re.compile(r"[a-z]"), re.compile(r"[A-Z]"))
+_LONG_HEX = re.compile(r"(?<!\w)[0-9a-fA-F]{32,}(?!\w)")
 
 _KEY_LIMIT = re.compile(r"-----(?:BEGIN|END) [A-Z ]{0,40}PRIVATE KEY-----")
 
@@ -134,7 +134,13 @@ def clean_text(text: str, secrets: KnownSecrets, *, around: re.Pattern[str] | No
 
 def hide_random(text: str) -> str:
     """Hide long random text, which is often a key."""
-    return _RANDOM.sub(REDACTED, text)
+    return _LONG_RUN.sub(_hide_run, text)
+
+
+def _hide_run(run: re.Match[str]) -> str:
+    if all(pattern.search(run[0]) for pattern in _IN_RANDOM):
+        return REDACTED
+    return _LONG_HEX.sub(REDACTED, run[0])
 
 
 def _hide(text: str, secrets: KnownSecrets) -> str:

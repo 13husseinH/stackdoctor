@@ -3,6 +3,7 @@
 import json
 import subprocess
 import time
+import timeit
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,7 +15,7 @@ from typer.testing import CliRunner
 
 from stackdoctor import cli, mcp_server, redaction, symptoms, why
 from stackdoctor.discovery import RunResult, parse_compose_config
-from stackdoctor.errorlog import read_lines
+from stackdoctor.errorlog import hide_random, read_lines
 from stackdoctor.live import Connector, LiveUnavailableError, TcpResult
 from stackdoctor.models import ComposeProject
 from stackdoctor.redaction import REDACTED, KnownSecrets
@@ -341,6 +342,78 @@ def test_a_setup_script_that_stopped_compose_explains_what_never_started() -> No
     assert "api: not started: it waits for db" in text
 
 
+DONE = "PostgreSQL init process complete; ready for start up."
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'FATAL:  role "root" does not exist',
+        'FATAL:  database "app" does not exist',
+        "FATAL:  terminating connection due to administrator command",
+        'FATAL:  terminating background worker "Scheduler" due to administrator command',
+        'ERROR:  role "old" does not exist',
+    ],
+)
+def test_what_a_server_logs_in_its_setup_is_not_a_failed_script(line: str) -> None:
+    """A health check asks too early, the server stops once, and `DROP ROLE` may fail."""
+    lines = log((3, RUNS), (4, f"2026-12-24 10:00:04.000 UTC [77] {line}"), (5, DONE), (6, READY))
+    db = {"log": lines, "health": "healthy", "restart_count": 1}
+    waits = {**APP, "depends_on": {"db": {"condition": "service_healthy"}}}
+
+    login = shown(project(api=APP, db=DB), Docker(api={"log": log((61, NO_LOGIN))}, db=db))
+    created = shown(project(api=waits, db=DB), Docker(api={"status": "created"}, db=db))
+
+    assert "Likely first failure: api - login failed" in login
+    assert "No failure found" in created
+
+
+@pytest.mark.parametrize(
+    ("error", "answer"),
+    [
+        ("init.sh: line 6: mongo: command not found", "Not clear"),
+        (f"{RUNS.rpartition(' ')[2]}: could not create app", "Likely first failure: api"),
+        ('ERROR:  cannot create "app" twice', "Likely first failure: db"),
+    ],
+)
+def test_a_setup_that_went_on_after_an_error_is_less_sure(error: str, answer: str) -> None:
+    lines = log((3, RUNS), (4, error), (5, DONE), (6, READY))
+    login = f'{NO_LOGIN} "app"'
+
+    text = shown(project(api=APP, db=DB), Docker(api={"log": log((61, login))}, db={"log": lines}))
+
+    assert answer in text
+
+
+def test_a_later_error_of_the_database_does_not_hide_the_missing_one() -> None:
+    later = 'could not open file "x": No space left on device'
+    docker = Docker(
+        api={"log": log((20, f"Error: {AUTHOR}"))}, db={"log": log((3, READY), (590, later))}
+    )
+
+    text = shown(project(api=APP, db=DB), docker)
+
+    assert "Likely first failure: db - missing database" in text
+    assert 'database "author" does not exist' in text
+
+
+def test_a_database_that_the_app_then_created_is_no_failure() -> None:
+    lines = [(20, f"Error: {AUTHOR}"), (21, "Created database 'author'"), (22, "listening on 80")]
+
+    assert "No failure found" in shown(
+        project(api=APP, db=DB), Docker(api={"log": log(*lines)}, db={"log": log((3, READY))})
+    )
+
+
+def test_a_warning_about_a_database_alone_is_not_sure() -> None:
+    lines = [(20, f"WARN: {AUTHOR}"), (30, "bye")]
+    api = {"status": "exited", "exit_code": 1, "log": log(*lines)}
+
+    text = shown(project(api=APP, db=DB), Docker(api=api, db={"log": log((3, READY))}))
+
+    assert "Not clear" in text
+
+
 def test_a_failed_setup_script_alone_is_not_reported() -> None:
     docker = Docker(api={}, db={"log": log((3, RUNS), (4, "ERROR:  syntax error"), (5, READY))})
 
@@ -353,7 +426,10 @@ def test_the_first_lines_of_a_long_log_are_read_too() -> None:
     class Long(Docker):
         def __call__(self, args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
             result = super().__call__(args, cwd=cwd, timeout=timeout)
-            return RunResult(0, "", first) if "--until" in args else result
+            if "--until" not in args:
+                return result
+            assert "--tail" not in args  # Docker takes the newest lines first
+            return RunResult(0, "", first + busy)
 
     busy = log(*((100 + i / 10, f"LOG:  checkpoint {i}") for i in range(1000)))
     docker = Long(api={"log": log((300, NO_LOGIN))}, db={"created": stamp(0), "log": busy})
@@ -387,7 +463,8 @@ def test_a_missing_database_is_to_be_fixed_in_the_database_service(
 def test_a_warning_about_a_database_explains_a_failed_health_check() -> None:
     line = f"WARN [io.agr.pool] (agroal-11) Datasource '<default>': {AUTHOR}"
     docker = Docker(
-        api={"health": "unhealthy", "log": log((20, line))}, db={"log": log((3, READY))}
+        api={"health": "unhealthy", "log": log((20, line))},
+        db={"log": log((3, READY), (20, AUTHOR))},
     )
 
     text = shown(project(api=APP, db=DB), docker)
@@ -491,6 +568,33 @@ def test_a_busy_port_that_docker_gives_no_reason_for() -> None:
     assert "found: 127.0.0.1:8080: address already in use" in text
     assert "services.web.ports: 8080:80" in text
     assert "docker ps --filter publish=8080" in text
+
+
+def test_a_busy_port_is_less_sure_if_nothing_runs() -> None:
+    """Perhaps it was `docker compose create`, and nobody tried to start it."""
+    result = explain(
+        project(web=WEB),
+        runner=Docker(web={"status": "created"}),
+        clock=lambda: NOW,
+        connect=answers("open"),
+    )
+
+    assert result.outcome == "unclear"
+
+
+def test_only_ports_of_this_computer_are_tried() -> None:
+    def connect(host: str, port: int, timeout: float) -> TcpResult:
+        raise AssertionError("connected")
+
+    web = {**WEB, "ports": [{**PORTS[0], "host_ip": "192.168.77.9"}]}
+    docker = Docker(web={"status": "created"}, api={})
+
+    explain(
+        project(web=web, api={"image": "x/api"}),
+        runner=docker,
+        clock=lambda: NOW,
+        connect=connect,
+    )
 
 
 def test_a_container_that_was_only_created_is_no_failure() -> None:
@@ -808,6 +912,7 @@ def test_the_end_of_a_private_key_is_hidden() -> None:
     assert "two" in [line for _, line in lines]
 
 
+HEX = "0123456789abcdef" * 2
 HOSTILE = ["x-", "env ", "environment ", "connection to ", "a.b:"]
 
 
@@ -858,6 +963,31 @@ def test_many_different_errors_are_each_read_a_few_times(
 
     assert 1000 <= searched[0] <= 3000
     assert compared[0] <= why.MAX_ERRORS * 1000
+
+
+@pytest.mark.parametrize("text", ["+", "a=", "Aa+", "ab", "0f"])
+def test_long_text_is_searched_for_random_parts_in_one_go(text: str) -> None:
+    """Compares two lengths, so it does not depend on how fast the computer is."""
+
+    def seconds(length: int) -> float:
+        line = text * (length // len(text))
+        return min(timeit.repeat(lambda: hide_random(line), number=5, repeat=7))
+
+    assert seconds(64_000) < 40 * seconds(4_000)  # 16 times, or 256 if it is quadratic
+
+
+@pytest.mark.parametrize(
+    ("text", "hidden"),
+    [
+        (f"id {HEX} end", f"id {REDACTED} end"),
+        (f"id={HEX}", f"id={REDACTED}"),
+        ("Ab3Ab3Ab3Ab3Ab3Ab3Ab3 end", f"{REDACTED} end"),
+        ("a=+Ab3Ab3Ab3Ab3Ab3Ab3Ab3", REDACTED),
+        ("this_is_a_long_ordinary_name", "this_is_a_long_ordinary_name"),
+    ],
+)
+def test_long_random_text_is_hidden(text: str, hidden: str) -> None:
+    assert hide_random(text) == hidden
 
 
 def count_searches(monkeypatch: pytest.MonkeyPatch) -> list[int]:

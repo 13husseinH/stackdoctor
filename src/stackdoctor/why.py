@@ -79,11 +79,13 @@ from stackdoctor.symptoms import (
     says_it_gave_up,
     says_it_retries,
     says_it_works,
+    says_setup_is_done,
     setup_error,
 )
 from stackdoctor.validation import validate_project
 
 LOG_LINES = 1000
+FIRST_LINES = 3000  # per stream, when the setup of a server is looked for
 FULL_LOG = 990  # nearly: empty lines are left out
 MAX_OUTPUT_LINES = 40
 MAX_CANDIDATES = 3
@@ -269,12 +271,19 @@ def _first_lines(
     if created is None or time.monotonic() > deadline:
         return []
     until = (created + SETUP_TIME).strftime("%Y-%m-%dT%H:%M:%SZ")
-    args = ["docker", "logs", "--timestamps", "--until", until, "--tail", str(LOG_LINES)]
+    # Not with `--tail`: Docker would take the newest lines first, and then leave them out.
+    args = ["docker", "logs", "--timestamps", "--until", until]
     try:
         result = runner([*args, container.id], cwd=Path.cwd(), timeout=time_left(deadline, timeout))
     except subprocess.TimeoutExpired:
         return []
-    return _lines(result, project.known_secrets) if result.returncode == 0 else []
+    if result.returncode != 0:
+        return []
+    out, err = (
+        "\n".join(stream.split("\n", FIRST_LINES)[:FIRST_LINES])
+        for stream in (result.stdout, result.stderr)
+    )
+    return _lines(RunResult(0, out, err), project.known_secrets)
 
 
 def _busy_ports(
@@ -303,7 +312,11 @@ def _busy_ports(
         (service.name, reachable_address(port.host_ip or ""), int(port.published))
         for service in waiting
         for port in service.ports
-        if port.protocol == "tcp" and port.published and port.published.isdecimal()
+        if port.protocol == "tcp"
+        and port.published
+        and port.published.isdecimal()
+        # Another address may belong to another computer.
+        and reachable_address(port.host_ip or "") in ("127.0.0.1", "::1")
     ][:MAX_PORT_CHECKS]
     if not ports or docker_is_remote(runner, time_left(deadline, timeout)):
         return {}
@@ -662,7 +675,11 @@ class _Analysis:
                 text = f"{self.busy_ports[name]}: address already in use"
             symptom = recognize(text)
             error = ErrorSeen(symptom, text, 0, 0, 1, None, hosts_named(text)) if symptom else None
-            return Failure(name, state, 3, error, clean_text(text, secrets) or None)
+            # Perhaps nobody tried to start it: `docker compose create` starts nothing.
+            unsure = never_started and not any(self._is_up(other) for other in self.services)
+            return Failure(
+                name, state, 1 if unsure else 3, error, clean_text(text, secrets) or None
+            )
         errors = self._errors(container)
         if state is None and not errors:
             return None
@@ -761,6 +778,12 @@ class _Analysis:
         causes = {name: self._cause(found, failures) for name, found in failures.items()}
         # A stopped service may only show up as the cause of another failure.
         for cause in list(causes.values()):
+            fault = self.blamed.get(cause or "")
+            own = failures.get(cause or "")
+            if cause and own and fault and not self._before(own, fault):
+                # What the server says later is another problem.
+                fault.more = [own.line, *fault.more][:2] if own.line else fault.more
+                failures[cause], causes[cause] = fault, None
             if cause and cause not in failures:
                 failures[cause] = self.blamed.get(cause) or self._down(cause)
                 causes[cause] = None
@@ -915,16 +938,33 @@ class _Analysis:
         if server is None or not self.programs[server] or not self._is_up(server):
             return None
         fault = self._failed_setup(server)
+        if fault and fault.certainty < 3 and not self._explains(fault, found):
+            fault = None
         if fault is None and found.kind == "missing_database" and found.error:
             if self.programs[server] not in _DATABASES or not names_a_database(found.error.text):
                 return None
             fault = self._without_database(server, found)
         if fault is None or not self._before(fault, found):
             return None
-        if server not in failures:
-            fault.client = fault.client or found.service
-            self.blamed.setdefault(server, fault)
+        fault.client = fault.client or found.service
+        self.blamed.setdefault(server, fault)
         return server
+
+    @staticmethod
+    def _explains(fault: Failure, found: Failure) -> bool:
+        """Whether an error in a setup that went on to its end has to do with a client's error.
+
+        A script may well go on after `DROP ROLE old`, which fails on an empty server.
+        """
+        assert fault.error is not None
+        name = _quoted(found.error.text) if found.error else None
+        if name and re.search(rf"(?<![\w\-]){re.escape(name)}(?![\w\-])", fault.error.text):
+            fault.certainty = 3
+        return fault.certainty == 3 or fault.kind in (
+            "missing_file",
+            "missing_variable",
+            "permission_denied",
+        )
 
     def _add_setups_that_stopped_compose(
         self, failures: dict[str, Failure], causes: dict[str, str | None]
@@ -941,7 +981,8 @@ class _Analysis:
                 server = self.snapshot.containers.get(need)
                 if need in failures or server is None or not server.restart_count:
                     continue
-                if self.programs[need] and (fault := self._failed_setup(need)):
+                fault = self._failed_setup(need) if self.programs[need] else None
+                if fault and fault.certainty == 3:
                     fault.client = fault.client or name
                     failures[need], causes[need] = fault, None
 
@@ -959,7 +1000,7 @@ class _Analysis:
             return Failure(
                 server,
                 None,
-                3,
+                found.error.certainty or 3,
                 found.error,
                 found.line,
                 since=found.since,
@@ -983,8 +1024,16 @@ class _Analysis:
         return self.setups[server]
 
     def _setup_error(self, server: str, lines: Sequence[LogLine]) -> Failure | None:
+        """Certain only if the setup did not come to its end after it."""
         in_setup = False
+        found = None
         for line in lines:
+            if says_setup_is_done(line.text):
+                if found:
+                    found.certainty = 1
+                break
+            if found:
+                continue
             if runs_setup_script(line.text):
                 in_setup = True
                 continue
@@ -994,8 +1043,8 @@ class _Analysis:
             if symptom:
                 shown = clean_text(line.text, self.project.known_secrets, around=symptom.pattern)
                 error = ErrorSeen(symptom, line.text, 0, 0, 1, line.time, ())
-                return Failure(server, _SETUP_FAILED, 3, error, shown, since=line.time)
-        return None
+                found = Failure(server, _SETUP_FAILED, 3, error, shown, since=line.time)
+        return found
 
     @staticmethod
     def _before(one: Failure, other: Failure) -> bool:
