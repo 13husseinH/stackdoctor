@@ -169,10 +169,17 @@ def test_why_says_that_another_program_has_the_port(project: Project) -> None:
     """Docker on Linux keeps the reason. Docker Desktop does not, so the port is tried."""
     with socket.create_server(("127.0.0.1", 0)) as server:
         port = server.getsockname()[1]
+        project.write(b={"ports": [f"127.0.0.1:{port}:80"]})
+        assert project.up().returncode != 0
+        alone = "\n".join(format_explanation(explain(discover(project.directory))))
+        # Compose may not start `a` at all if `b` fails in the same `up`.
+        project.write(a={})
+        assert project.up().returncode == 0
         project.write(a={}, b={"ports": [f"127.0.0.1:{port}:80"]})
         assert project.up().returncode != 0
         text = "\n".join(format_explanation(explain(discover(project.directory))))
 
+    assert "b - port already in use" in alone
     assert "Likely first failure: b - port already in use" in text
     assert "address already in use" in text
     assert f"services.b.ports: {port}:80" in text
