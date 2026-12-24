@@ -1,0 +1,542 @@
+"""`stackdoctor why`: the first failure, what it caused, and what is never shown."""
+
+import json
+import subprocess
+import time
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from stackdoctor import cli, mcp_server, why
+from stackdoctor.discovery import RunResult, parse_compose_config
+from stackdoctor.errorlog import read_lines
+from stackdoctor.live import LiveUnavailableError
+from stackdoctor.models import ComposeProject
+from stackdoctor.redaction import REDACTED, KnownSecrets
+from stackdoctor.symptoms import hosts_named, recognize, says_it_works
+from stackdoctor.why import MAX_OUTPUT_LINES, explain, format_explanation
+
+START = datetime(2026, 12, 24, 10, 0, 0, tzinfo=UTC)
+NOW = START + timedelta(minutes=10)
+SECRET = "Sd-Fake-Sentinel-Why-2401"
+DB = {
+    "image": "postgres:17",
+    "environment": {"POSTGRES_USER": "app", "POSTGRES_PASSWORD": SECRET, "POSTGRES_DB": "shop"},
+}
+DB_URL = {"DATABASE_URL": f"postgres://app:{SECRET}@db:5432/shop"}
+REFUSED = (
+    'psycopg.OperationalError: connection to server at "db" (172.18.0.2), port 5432 failed: '
+    "Connection refused"
+)
+NOT_FOUND = "Error: getaddrinfo ENOTFOUND postgress"
+READY = "LOG:  database system is ready to accept connections"
+
+
+def stamp(seconds: float) -> str:
+    return (START + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S.%f000Z")
+
+
+def log(*lines: tuple[float, str]) -> str:
+    return "".join(f"{stamp(seconds)} {text}\n" for seconds, text in lines)
+
+
+class Docker:
+    """Answers `ps`, `inspect` and `logs`, and remembers what it was asked."""
+
+    def __init__(self, **services: dict[str, Any]) -> None:
+        self.states: list[dict[str, Any]] = []
+        self.logs: dict[str, str] = {}
+        self.calls: list[list[str]] = []
+        for service, given in services.items():
+            state = dict(given)
+            self.logs[f"{service}01"] = state.pop("log", "")
+            self.states.append(
+                {
+                    "id": f"{service}01",
+                    "service": service,
+                    "oneoff": "False",
+                    "status": "running",
+                    "exit_code": 0,
+                    "oom_killed": False,
+                    "restart_count": 0,
+                    "started_at": stamp(0),
+                    "health": None,
+                    "networks": [None],
+                    "ports": {},
+                    **state,
+                }
+            )
+
+    def __call__(self, args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+        self.calls.append(list(args))
+        if args[1] == "ps":
+            return RunResult(0, "".join(f"{s['id']}\n" for s in self.states), "")
+        if args[1] == "logs":
+            return RunResult(0, "", self.logs[args[-1]])
+        assert args[1] == "inspect"
+        return RunResult(0, "".join(json.dumps(s) + "\n" for s in self.states), "")
+
+
+def project(**services: dict[str, Any]) -> ComposeProject:
+    return parse_compose_config(
+        {
+            "name": "shop",
+            "services": {n: {"networks": {"default": None}, **s} for n, s in services.items()},
+            "networks": {"default": None},
+        }
+    )
+
+
+def shown(compose: ComposeProject, docker: Docker, now: datetime = NOW) -> str:
+    return "\n".join(format_explanation(explain(compose, runner=docker, clock=lambda: now)))
+
+
+APP: dict[str, Any] = {"image": "example/api", "environment": DB_URL}
+
+
+# --- What a line says ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("line", "kind"),
+    [
+        (NOT_FOUND, "name_not_found"),
+        ("dial tcp: lookup db on 127.0.0.11:53: no such host", "name_not_found"),
+        ("java.net.UnknownHostException: kafka", "name_not_found"),
+        ('nginx: [emerg] host not found in upstream "api:3000"', "name_not_found"),
+        ("socket.gaierror: [Errno -2] Name or service not known", "name_not_found"),
+        (REFUSED, "connection_refused"),
+        ("Error: connect ECONNREFUSED 127.0.0.1:6379", "connection_refused"),
+        ("dial tcp 172.18.0.2:5672: connect: connection refused", "connection_refused"),
+        ("Can't connect to MySQL server on 'db' (111)", "connection_refused"),
+        ("com.mysql.cj.jdbc.exceptions: Communications link failure", "cannot_connect"),
+        ("kafka.errors.NoBrokersAvailable: NoBrokersAvailable", "cannot_connect"),
+        ("Error: connect ETIMEDOUT 10.0.0.5:443", "timeout"),
+        ('FATAL: password authentication failed for user "app"', "login_failed"),
+        ("Access denied for user 'app'@'172.18.0.3' (using password: YES)", "login_failed"),
+        ("ReplyError: NOAUTH Authentication required.", "login_failed"),
+        ("MongoServerError: Authentication failed.", "login_failed"),
+        ("Login failed for user 'sa'.", "login_failed"),
+        ("ACCESS_REFUSED - Login was refused using authentication mechanism", "login_failed"),
+        ('FATAL: database "shop" does not exist', "missing_database"),
+        ("Unknown database 'shop'", "missing_database"),
+        ('ERROR: relation "users" does not exist', "missing_database"),
+        ("sqlite3.OperationalError: no such table: users", "missing_database"),
+        ("KeyError 'API_URL'", "missing_variable"),
+        ("Error: Environment variable JWT_SECRET is not set", "missing_variable"),
+        ("sh: DB_HOST: parameter not set", "missing_variable"),
+        ("Error: Cannot find module 'express'", "missing_file"),
+        ("ModuleNotFoundError: No module named 'flask'", "missing_file"),
+        ("cat: /config/app.yml: No such file or directory", "missing_file"),
+        ("exec /entrypoint.sh: exec format error", "missing_file"),
+        ("Error: EACCES: permission denied, open '/data/x'", "permission_denied"),
+        ("Error: listen EADDRINUSE: address already in use :::3000", "port_in_use"),
+        ("FATAL ERROR: Reached heap limit - JavaScript heap out of memory", "out_of_memory"),
+        ("java.lang.OutOfMemoryError: Java heap space", "out_of_memory"),
+        ('nginx: [emerg] unknown directive "proxy_pas"', "bad_setting"),
+        ("ERROR in handler: something odd", "other"),
+        ("Server listening on port 3000", None),
+        ('level=info msg="connection refused, using the cache"', None),
+        ("0 errors, 0 failed", None),
+        ("    at TCPConnectWrap.afterConnect ECONNREFUSED", None),
+        ("mbind: Operation not permitted", None),
+    ],
+)
+def test_common_errors_are_recognized(line: str, kind: str | None) -> None:
+    symptom = recognize(line)
+    assert (symptom.kind if symptom else None) == kind
+
+
+@pytest.mark.parametrize(
+    ("line", "host"),
+    [
+        (NOT_FOUND, ("postgress", None)),
+        ("lookup db on 127.0.0.11:53: no such host", ("db", None)),
+        (REFUSED, ("db", 5432)),
+        ("connect ECONNREFUSED ::1:27017", ("::1", 27017)),
+        ("mongodb:27017: [Errno -2] Name does not resolve", ("mongodb", 27017)),
+        ("Can't connect to MySQL server on 'db:3306' (111)", ("db", 3306)),
+        (
+            'connect() failed, client: 10.0.0.1, upstream: "http://172.18.0.3:3000/", host: "x:80"',
+            ("172.18.0.3", 3000),
+        ),
+    ],
+)
+def test_the_host_in_an_error_is_found(line: str, host: tuple[str, int | None]) -> None:
+    assert hosts_named(line)[0] == host
+
+
+@pytest.mark.parametrize(
+    ("line", "works"),
+    [
+        ("Connected to MongoDB", "surely"),
+        ("Database connection established", "surely"),
+        (READY, "surely"),
+        ("Server listening on 3000", "maybe"),
+        ("not connected", None),
+        ("waiting until the database is ready", None),
+        ("Error: connected but failed", None),
+    ],
+)
+def test_what_counts_as_working(line: str, works: str | None) -> None:
+    assert says_it_works(line) == works
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a" * 4000,
+        "db" * 2000,
+        "A_" * 2000,
+        ":" * 4000,
+        "x: " * 1300,
+        "connection to " * 280,
+        '"' * 4000,
+    ],
+)
+def test_a_strange_log_does_not_make_it_slow(text: str) -> None:
+    began = time.perf_counter()
+    for _ in range(20):
+        recognize(text)
+        hosts_named(text)
+        says_it_works(text)
+    assert time.perf_counter() - began < 2
+
+
+# --- The first failure ----------------------------------------------------------------------
+
+
+def test_a_running_app_without_a_health_check_is_read() -> None:
+    compose = project(
+        api={"image": "example/api", "environment": {"DB_URL": "postgres://app@postgress/shop"}},
+        postgres=DB,
+    )
+    docker = Docker(api={"log": log((5, NOT_FOUND))}, postgres={"log": log((3, READY))})
+
+    text = shown(compose, docker)
+
+    assert "Likely first failure: api - host name not found" in text
+    assert NOT_FOUND in text
+    assert "services.api.environment.DB_URL" in text
+    assert 'Did you mean "postgres"?' in text
+
+
+def test_the_database_that_crashed_comes_before_the_app_that_needs_it() -> None:
+    crash = "FATAL:  database files are incompatible with server"
+    docker = Docker(
+        api={"status": "exited", "exit_code": 1, "log": log((9, REFUSED))},
+        db={"status": "exited", "exit_code": 1, "log": log((10, crash))},
+    )
+
+    text = shown(project(api=APP, db=DB), docker)
+
+    assert "Likely first failure: db" in text
+    assert "log (since 10:00:10 UTC): FATAL: database files are incompatible" in text
+    assert "api: connection refused, because of db" in text
+
+
+def test_a_name_only_in_the_log_is_followed_too() -> None:
+    """The address is in the app's code: the configuration doesn't connect the two."""
+    docker = Docker(
+        api={"log": log((9, "Error: getaddrinfo ENOTFOUND cache"))},
+        cache={"status": "exited", "exit_code": 1, "log": log((2, "Can't open file '/x.conf'"))},
+    )
+    compose = project(api={"image": "example/api"}, cache={"image": "redis:8"})
+
+    assert "Likely first failure: cache" in shown(compose, docker)
+
+
+def test_a_service_that_was_stopped_explains_the_errors_of_others() -> None:
+    docker = Docker(
+        api={"log": log((99, "Error: getaddrinfo ENOTFOUND db"))},
+        db={"status": "exited", "exit_code": 0, "log": log((90, "database system is shut down"))},
+    )
+
+    text = shown(project(api=APP, db=DB), docker)
+
+    assert "Likely first failure: db - it is not running" in text
+    assert "api: host name not found, because of db" in text
+
+
+def test_a_migration_that_failed_comes_before_the_missing_table() -> None:
+    docker = Docker(
+        api={"log": log((20, 'ERROR: relation "users" does not exist'))},
+        migrate={"status": "exited", "exit_code": 1, "log": log((9, "ERROR: syntax error"))},
+        db={"log": log((3, READY))},
+    )
+    compose = project(api=APP, migrate={"image": "example/m", "environment": DB_URL}, db=DB)
+
+    text = shown(compose, docker)
+
+    assert "Likely first failure: migrate" in text
+    assert "api: missing database or table, because of migrate" in text
+
+
+def test_an_error_of_its_own_is_not_blamed_on_another_service() -> None:
+    docker = Docker(
+        api={"status": "exited", "exit_code": 1, "log": log((2, "Cannot find module 'x'"))},
+        db={"status": "exited", "exit_code": 1, "log": log((3, "PANIC:  could not write"))},
+    )
+
+    text = shown(project(api=APP, db=DB), docker)
+
+    assert "Not clear what broke first. These errors do not explain each other:" in text
+    assert "- api - missing file or program" in text
+    assert "- db - " in text
+    assert "Likely first" not in text
+
+
+def test_a_login_that_only_the_database_logs_is_about_the_client() -> None:
+    line = 'FATAL:  password authentication failed for user "app"'
+    docker = Docker(api={}, db={"log": log((590, line), (595, line))})
+
+    text = shown(project(api=APP, db=DB), docker)
+
+    assert "Likely first failure: api - login failed" in text
+    assert "in the log of db" in text
+
+
+def test_a_login_after_early_refusals_is_the_failure() -> None:
+    wrong = REFUSED.replace("Connection refused", "FATAL: password authentication failed")
+    docker = Docker(api={"log": log((1, REFUSED), (4, wrong))}, db={"log": log((3, READY))})
+
+    assert "api - login failed" in shown(project(api=APP, db=DB), docker)
+
+
+def test_an_app_that_did_not_wait() -> None:
+    docker = Docker(
+        api={"status": "exited", "exit_code": 1, "log": log((1, REFUSED))},
+        db={"log": log((6, READY))},
+    )
+
+    text = shown(project(api=APP, db=DB), docker)
+
+    assert "db was ready only after api had tried to reach it" in text
+    assert "condition: service_healthy" in text
+
+
+def test_docker_could_not_start_it() -> None:
+    reason = "driver failed: Bind for 0.0.0.0:8080 failed: port is already allocated"
+    docker = Docker(web={"status": "created", "exit_code": 128, "start_error": reason})
+    ports = [{"target": 80, "published": "8080", "protocol": "tcp"}]
+
+    text = shown(project(web={"image": "nginx", "ports": ports}), docker)
+
+    assert "web - port already in use; Docker could not start it" in text
+    assert "services.web.ports: 8080:80" in text
+
+
+def test_a_container_without_a_known_error_shows_its_last_lines() -> None:
+    docker = Docker(job={"status": "exited", "exit_code": 3, "log": log((1, "one"), (2, "two"))})
+
+    text = shown(project(job={"image": "example/job"}), docker)
+
+    assert "Likely first failure: job - it exited with code 3" in text
+    assert "also in the log: two" in text
+
+
+def test_every_copy_of_a_scaled_service_is_read() -> None:
+    docker = Docker(api={}, db={"log": log((3, READY))})
+    docker.states.append({**docker.states[0], "id": "api02"})
+    docker.logs["api02"] = log((5, NOT_FOUND))
+
+    assert "Likely first failure: api" in shown(project(api=APP, db=DB), docker)
+
+
+# --- Healthy projects, and errors that are over --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "api_log",
+    [
+        [(1, "started")],
+        [(1, REFUSED), (3, REFUSED), (5, "Connected to database")],
+        [(1, REFUSED), (4, "Server listening on 3000")],
+        [(1, f"{REFUSED}, retrying in 2 s"), (3, f"{REFUSED}, retrying in 2 s")],
+        [(1, REFUSED), (2, REFUSED), (3, REFUSED), (4, REFUSED)],  # and then nothing any more
+        [(1, "WARN: cannot connect yet")],
+    ],
+)
+def test_a_healthy_project_has_no_failure(api_log: list[tuple[float, str]]) -> None:
+    root = 'FATAL:  role "root" does not exist'  # `pg_isready` without a user
+    docker = Docker(
+        api={"log": log(*api_log)},
+        db={"health": "healthy", "log": log((3, READY), (590, root), (595, root))},
+    )
+
+    text = shown(project(api=APP, db=DB), docker)
+
+    assert "No failure found" in text
+    assert "root" not in text
+
+
+@pytest.mark.parametrize(
+    "api_log",
+    [
+        [(1, "Server listening on 3000"), (1.5, REFUSED)],
+        [(1, REFUSED), (1.2, "Server listening on 3000")],  # the rest of the start
+        [(1, REFUSED), (5, "Connected to Redis")],  # something else
+        [(1, REFUSED), (2, REFUSED), (3, REFUSED), (4, "max retries exceeded, giving up")],
+        [(595, REFUSED), (597, REFUSED), (599, REFUSED)],
+    ],
+)
+def test_an_error_that_is_not_over_counts(api_log: list[tuple[float, str]]) -> None:
+    docker = Docker(api={"log": log(*api_log)}, db={"log": log((0.5, READY))})
+
+    assert "Likely first failure: api" in shown(project(api=APP, db=DB), docker)
+
+
+def test_an_earlier_run_does_not_count_when_the_new_one_works() -> None:
+    docker = Docker(
+        api={"restart_count": 2, "started_at": stamp(60), "log": log((1, REFUSED), (61, "hello"))},
+        db={"log": log((3, READY))},
+    )
+
+    assert "No failure found" in shown(project(api=APP, db=DB), docker)
+
+
+def test_a_proxy_error_is_over_when_the_app_became_ready() -> None:
+    line = (
+        "[error] connect() failed (111: Connection refused) while connecting to upstream, "
+        'client: 10.0.0.1, upstream: "http://api:3000/"'
+    )
+    docker = Docker(web={"log": log((1, line))}, api={"log": log((9, "Server listening on 3000"))})
+    compose = project(web={"image": "nginx"}, api={"image": "example/api"})
+
+    assert "No failure found" in shown(compose, docker)
+
+
+def test_an_unclear_error_is_not_called_the_cause() -> None:
+    docker = Docker(api={"log": log((1, "hello"), (2, "ERROR: odd value 7"))})
+
+    text = shown(project(api={"image": "example/api"}), docker)
+
+    assert "Not clear what broke first. This may be it:" in text
+    assert "Likely first" not in text
+
+
+def test_a_stopped_project_is_not_a_failure() -> None:
+    docker = Docker(api={"status": "exited", "exit_code": 143, "log": log((1, "bye"))})
+
+    text = shown(project(api={"image": "example/api"}), docker)
+
+    assert "No failure found" in text
+    assert "api: not running" in text
+
+
+# --- What it shows -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"Error: login with {SECRET} failed",
+        f"Error: connect ECONNREFUSED postgres://app:{SECRET}@db:5432",
+        "Error: password authentication failed: \x1b[31mSd-Fake\x1b[0m-Sentinel-Why-2401",
+        "Error: connection refused, token=somethingelse-2402",
+        'Error: cannot connect with password "somethingelse-2402"',
+    ],
+)
+def test_no_secret_in_a_log_is_shown(line: str) -> None:
+    for state in ({"status": "exited", "exit_code": 1}, {}):
+        docker = Docker(
+            api={"log": log((1, line), (2, line)), **state}, db={"log": log((3, READY))}
+        )
+
+        text = shown(project(api=APP, db=DB), docker)
+
+        assert "Likely first failure: api" in text or "Not clear" in text
+        assert SECRET not in text
+        assert "somethingelse" not in text
+        assert REDACTED in text
+
+
+def test_a_secret_with_several_lines_is_hidden_and_the_times_stay() -> None:
+    key = "PRIVATE KEY-----"
+    text = log(
+        (1, "one"), (2, f"-----BEGIN {key}"), (3, "c2VjcmV0"), (4, f"-----END {key}"), (5, "two")
+    )
+
+    lines = [entry for entry in read_lines(text, "", KnownSecrets()) if entry[1]]
+
+    assert lines[0] == (stamp(1), "one")
+    assert lines[4] == (stamp(5), "two")
+    assert "c2VjcmV0" not in str(lines)
+
+
+def test_terminal_codes_and_new_lines_cannot_change_the_screen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    docker = Docker(api={"log": log((1, "\x1b]0;title\x07\x1b[2JError: ECONNREFUSED \u202e\r x"))})
+    monkeypatch.setattr(cli, "discover", lambda *a, **k: project(api={"image": "example/api"}))
+    monkeypatch.setattr(cli, "explain", lambda p, **k: explain(p, runner=docker, clock=lambda: NOW))
+
+    result = CliRunner().invoke(cli.app, ["why"])
+
+    assert result.exit_code == 0
+    assert "ECONNREFUSED" in result.output
+    assert not set("\x1b\x07\r\u202e") & set(result.output)
+
+
+def test_it_fits_on_one_screen() -> None:
+    names = [f"s{i}" for i in range(30)]
+    long = "Error: Cannot find module " + "x " * 400
+    lines = log(*((i, f"{long} {i}") for i in range(20)))
+    docker = Docker(**{n: {"status": "exited", "exit_code": 1, "log": lines} for n in names})
+    compose = project(**{n: {"image": "example/x"} for n in names})
+
+    output = shown(compose, docker).splitlines()
+
+    assert len(output) <= MAX_OUTPUT_LINES
+    assert "more services with errors" in output[-1]
+
+
+def test_it_only_reads() -> None:
+    docker = Docker(api={"log": log((1, REFUSED))}, db={})
+
+    shown(project(api=APP, db=DB), docker)
+
+    assert {call[1] for call in docker.calls} == {"ps", "inspect", "logs"}
+    assert all("--tail" in call for call in docker.calls if call[1] == "logs")
+
+
+def test_what_could_not_be_read_is_said() -> None:
+    class Broken(Docker):
+        def __call__(self, args: Sequence[str], *, cwd: Path, timeout: float) -> RunResult:
+            if args[1] == "logs" and args[-1] == "api01":
+                raise subprocess.TimeoutExpired(list(args), timeout)
+            if args[1] == "logs":
+                return RunResult(1, "", "configured logging driver does not support reading")
+            return super().__call__(args, cwd=cwd, timeout=timeout)
+
+    text = shown(project(api=APP, db=DB, gone={"image": "x"}), Broken(api={}, db={}))
+
+    assert "the log of api: it did not finish in time" in text
+    assert "the log of db: configured logging driver" in text
+    assert "gone: no container" in text
+
+
+def test_a_project_without_containers() -> None:
+    assert "The project has no containers" in shown(project(api=APP, db=DB), Docker())
+
+
+def test_the_command_without_docker(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unavailable(*args: Any, **kwargs: Any) -> None:
+        raise LiveUnavailableError("the daemon is not running")
+
+    monkeypatch.setattr(cli, "discover", lambda *a, **k: project(api=APP, db=DB))
+    monkeypatch.setattr(cli, "explain", unavailable)
+
+    assert CliRunner().invoke(cli.app, ["why"]).exit_code == cli.EXIT_LIVE_UNAVAILABLE
+
+
+def test_ai_apps_cannot_ask_for_it() -> None:
+    """Text from logs never goes to an AI app."""
+    source = Path(mcp_server.__file__).read_text(encoding="utf-8")
+
+    assert why.__name__ not in source
+    assert "explain" not in source

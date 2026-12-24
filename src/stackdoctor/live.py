@@ -165,6 +165,8 @@ class Snapshot:
     probe_errors: int = 0
     # Why something was not checked, per service.
     replicas: dict[str, int] = field(default_factory=dict)
+    copies: list[Container] = field(default_factory=list)  # of scaled services, but the first
+    orphans: tuple[str, ...] = ()  # containers of services that are not in the configuration
     unread_logs: dict[str, str] = field(default_factory=dict)
     remote_ports: tuple[str, ...] = ()  # published, but by a Docker on another machine
     failed_probes: dict[str, str] = field(default_factory=dict)
@@ -281,6 +283,24 @@ def collect(
     return snapshot
 
 
+def inspect_containers(
+    project: ComposeProject,
+    *,
+    runner: ComposeRunner = subprocess_runner,
+    clock: Clock = lambda: datetime.now(UTC),
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    deadline: float,
+) -> Snapshot:
+    """The state of the project's containers only, with Docker's full reasons (untrusted text).
+
+    Raises:
+        LiveUnavailableError: if Docker cannot be reached or answers unexpectedly.
+    """
+    return _inspect(
+        project, runner=runner, clock=clock, timeout=timeout, deadline=deadline, error_lines=True
+    )
+
+
 def _inspect(
     project: ComposeProject,
     *,
@@ -308,7 +328,7 @@ def _inspect(
             "{{.ID}}",
         ],
         cwd=cwd,
-        timeout=_time_left(deadline, timeout),
+        timeout=time_left(deadline, timeout),
     )
     ids = listing.split()
     if not ids:
@@ -318,7 +338,7 @@ def _inspect(
         runner,
         ["docker", "inspect", "--format", INSPECT_TEMPLATE, *ids],
         cwd=cwd,
-        timeout=_time_left(deadline, timeout),
+        timeout=time_left(deadline, timeout),
     )
     now = clock()
     known = {service.name for service in project.services}
@@ -327,10 +347,12 @@ def _inspect(
             continue
         container = _parse_container(line, now)
         if container.service not in known:
-            continue  # not in the configuration (an orphan)
+            snapshot.orphans = (*snapshot.orphans, container.service)
+            continue
         snapshot.replicas[container.service] = snapshot.replicas.get(container.service, 0) + 1
         if container.service in snapshot.containers:
-            continue  # one more copy of a scaled service
+            snapshot.copies.append(container)
+            continue
         snapshot.containers[container.service] = container
     for name, container in snapshot.containers.items():
         snapshot.items[name] = EvidenceItem(
@@ -408,13 +430,13 @@ def _shared_network(
     return "restarted" if owner.started_at > container.started_at else "current"
 
 
-def _failed(container: Container) -> bool:
+def failed(container: Container) -> bool:
     return container.status in ("restarting", "dead") or (
         container.status == "exited" and (container.exit_code != 0 or container.oom_killed)
     )
 
 
-def _was_stopped(container: Container, restart: str | None) -> bool:
+def was_stopped(container: Container, restart: str | None) -> bool:
     """Whether it was probably stopped from outside, and did not crash.
 
     With `always` and `unless-stopped`, Docker restarts a container that crashed. With
@@ -442,20 +464,20 @@ def _read_errors(
     """Keep the last useful error line of each container that stopped with an error."""
     for service, container in sorted(snapshot.containers.items()):
         # If Docker could not start it, the log is from an earlier run.
-        if not _failed(container) or container.start_error or service in snapshot.unread_logs:
+        if not failed(container) or container.start_error or service in snapshot.unread_logs:
             continue
         if time.monotonic() > deadline:
             snapshot.complete = False
             return
         args = ["docker", "logs", "--timestamps", "--tail", str(ERROR_TAIL_LINES), container.id]
         try:
-            result = runner(args, cwd=Path.cwd(), timeout=_time_left(deadline, timeout))
+            result = runner(args, cwd=Path.cwd(), timeout=time_left(deadline, timeout))
         except subprocess.TimeoutExpired:
             snapshot.complete = False
             snapshot.unread_logs[service] = NOT_IN_TIME
             continue
         if result.returncode != 0:
-            snapshot.unread_logs[service] = _failure(result)
+            snapshot.unread_logs[service] = failure(result)
             continue
         line = last_error(result.stdout, result.stderr, project.known_secrets)
         if line:
@@ -486,7 +508,7 @@ def _remote_ports(
         return ()
     args = ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]
     try:
-        result = runner(args, cwd=Path.cwd(), timeout=_time_left(deadline, timeout))
+        result = runner(args, cwd=Path.cwd(), timeout=time_left(deadline, timeout))
     except subprocess.TimeoutExpired:
         return ()
     return services if result.returncode == 0 and _is_remote(result.stdout.strip()) else ()
@@ -529,7 +551,7 @@ def _check_host_ports(
                 return
             address = _reachable_address(host_ip)
             started = time.monotonic()
-            result = connect(address, int(host_port), _time_left(deadline, TCP_TIMEOUT_SECONDS))
+            result = connect(address, int(host_port), time_left(deadline, TCP_TIMEOUT_SECONDS))
             elapsed_ms = round((time.monotonic() - started) * 1000)
             snapshot.host_checks.append(
                 (
@@ -571,13 +593,13 @@ def _read_postgres_logs(
             return
         args = ["docker", "logs", "--timestamps", "--tail", str(LOG_TAIL_LINES), container.id]
         try:
-            result = runner(args, cwd=Path.cwd(), timeout=_time_left(deadline, timeout))
+            result = runner(args, cwd=Path.cwd(), timeout=time_left(deadline, timeout))
         except subprocess.TimeoutExpired:
             snapshot.complete = False
             snapshot.unread_logs[service.name] = NOT_IN_TIME
             continue
         if result.returncode != 0:
-            snapshot.unread_logs[service.name] = _failure(result)
+            snapshot.unread_logs[service.name] = failure(result)
             continue
         # The server logs to stderr; the raw lines are not kept.
         # `splitlines` would also split at characters that a client can send.
@@ -698,10 +720,10 @@ def _run_probes(
                 runner,
                 dns_tcp_command(name, networks, targets),
                 name,
-                timeout=_time_left(deadline, PROBE_TIMEOUT_SECONDS),
+                timeout=time_left(deadline, PROBE_TIMEOUT_SECONDS),
             )
             if outcome is None or outcome.returncode != 0:
-                snapshot.probe_failed(source, _failure(outcome))
+                snapshot.probe_failed(source, failure(outcome))
             else:
                 results = parse_dns_tcp(outcome.stdout, targets)
                 slow = [f'"{check["host"]}"' for check in results if check["dns"] == "timeout"]
@@ -754,12 +776,12 @@ def _run_probes(
                 database=server.database,
             )
             outcome = run_probe(
-                runner, command, name, timeout=_time_left(deadline, PROBE_TIMEOUT_SECONDS)
+                runner, command, name, timeout=time_left(deadline, PROBE_TIMEOUT_SECONDS)
             )
             result = "timeout" if outcome is None else pg_result(outcome.returncode)
             if result == "unknown":
                 # Docker could not run it (for example, no image).
-                snapshot.probe_failed(source, _failure(outcome))
+                snapshot.probe_failed(source, failure(outcome))
                 continue
             snapshot.pg_checks.append(
                 (
@@ -780,12 +802,12 @@ def _run_probes(
             )
 
 
-def _time_left(deadline: float, limit: float) -> float:
+def time_left(deadline: float, limit: float) -> float:
     """At most ``limit`` seconds, and no more than the budget has left."""
     return max(0.1, min(limit, deadline - time.monotonic()))
 
 
-def _failure(result: RunResult | None) -> str:
+def failure(result: RunResult | None) -> str:
     """Why a command failed: the first line of its error, redacted."""
     if result is None:
         return NOT_IN_TIME
@@ -842,7 +864,7 @@ def container_not_running(project: ComposeProject, snapshot: Snapshot) -> Iterab
         item = snapshot.items[service]
         if container.status == "restarting":
             problem = f"is restarting (restarted {container.restart_count} times)"
-        elif container.status == "exited" and _failed(container):
+        elif container.status == "exited" and failed(container):
             reason = "was killed for running out of memory" if container.oom_killed else ""
             problem = f"exited with code {container.exit_code}" + (
                 f" and {reason}" if reason else ""
@@ -851,7 +873,7 @@ def container_not_running(project: ComposeProject, snapshot: Snapshot) -> Iterab
             problem = "is dead"
         else:
             continue
-        stopped = _was_stopped(container, policies.get(service))
+        stopped = was_stopped(container, policies.get(service))
         message = f"The container of {service} {problem}."
         hint = f"Check its logs: docker compose logs {service}"
         if stopped:
@@ -958,7 +980,7 @@ def _blocks(dependency: ServiceDependency, snapshot: Snapshot) -> str | None:
         return "never started"
     if dependency.condition == "service_healthy" and target.health == "unhealthy":
         return "is unhealthy"
-    if dependency.condition != "service_started" and _failed(target):
+    if dependency.condition != "service_started" and failed(target):
         return "is not running" if dependency.condition == "service_healthy" else "failed"
     return None
 

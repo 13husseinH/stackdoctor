@@ -7,6 +7,12 @@ this repository.
 
 ## [Unreleased]
 
+### Added
+
+- Experimental: `stackdoctor why` shows on one screen what probably broke first in a
+  running project, with the log line, the setting it is about and the services it
+  affects. It is read-only and offline, and the MCP server doesn't offer it.
+
 ## [2.0.0] - 2026-12-23
 
 StackDoctor is now one thing: careful, offline checks for Docker Compose, with no AI and

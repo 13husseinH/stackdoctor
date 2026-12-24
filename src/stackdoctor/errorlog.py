@@ -13,6 +13,7 @@ not, because what it returns goes to an AI app.
 """
 
 import re
+from collections.abc import Iterable
 
 from stackdoctor.redaction import REDACTED, KnownSecrets, plain_text
 
@@ -34,17 +35,17 @@ _RANDOM = re.compile(
     r"|(?=[\w+=]*\d)(?=[\w+=]*[a-z])(?=[\w+=]*[A-Z])[\w+=]{20,})"
 )
 
-_ERROR = re.compile(
+ERROR_WORD = re.compile(
     r"\b(?:\w*(?:error|exception)(?![\w.\-]*log| handler|\s*=)|fatal|panic|emerg|crit|critical)\b",
     re.IGNORECASE,
 )
-_PROBLEM = re.compile(
+PROBLEM_WORD = re.compile(
     r"\b(?:failed|failure|cannot|can't|could not|couldn't|unable|denied|refused|not found|no such"
     r"|invalid|unknown|unrecognized|unsupported|missing|not permitted|already in use|bad|wrong)\b",
     re.IGNORECASE,
 )
 # Lines that only repeat that something failed, or say that nothing did.
-_NOT_USEFUL = re.compile(
+NOT_USEFUL = re.compile(
     r"^\*{3}.*\*{3}$|^\s+at |^\s*File \"|\b(?:0|no) (?:errors?|failed|failures?)\b|\baborting\.?$"
     r"|\berrors?[=:]\s*(?:0|null|none|nil|false)\b"
     r"|\bexit(?:ed)?(?: with)?(?: status| code)"
@@ -61,6 +62,39 @@ _MISSING_NAME = re.compile(r"\bKeyError: (?='[A-Z][A-Z0-9_]{0,60}'$)", re.MULTIL
 
 def last_error(stdout: str, stderr: str, secrets: KnownSecrets) -> str | None:
     """The last line that says what went wrong, safe to show, or None."""
+    # All at once first: a private key or another secret can have several lines.
+    text = _hide("\n".join(line for _, line in _in_order(stdout, stderr)), secrets)
+    return last_useful(text.split("\n"), secrets)
+
+
+def last_useful(lines: Iterable[str], secrets: KnownSecrets) -> str | None:
+    """As `last_error`, for lines in which secrets of several lines are already hidden."""
+    useful = [line for line in lines if not NOT_USEFUL.search(line)]
+    for pattern in (ERROR_WORD, PROBLEM_WORD):
+        for line in reversed(useful):
+            if pattern.search(line.replace(REDACTED, "")):
+                return clean_text(line, secrets)
+    return None
+
+
+def read_lines(stdout: str, stderr: str, secrets: KnownSecrets) -> list[tuple[str, str]]:
+    """Every line of a log with its time, in order and with secrets hidden.
+
+    Still untrusted text. Use `clean_text` on each line that is shown.
+    """
+    lines = _in_order(stdout, stderr)
+    hidden = _hide("\n".join(line for _, line in lines), secrets).split("\n")
+    if len(hidden) == len(lines):
+        return [(time, line) for (time, _), line in zip(lines, hidden, strict=True)]
+    # A secret with several lines became one. A line that is not in the result as it is
+    # may be a part of it.
+    kept = set(hidden)
+    each = [(time, _hide(line, secrets)) for time, line in lines]
+    return [(time, line if line in kept else REDACTED) for time, line in each]
+
+
+def _in_order(stdout: str, stderr: str) -> list[tuple[str, str]]:
+    """The lines of both streams with their times, by time, without terminal codes."""
     lines: list[tuple[str, str]] = []
     for stream in (stdout, stderr):
         time = ""
@@ -71,22 +105,24 @@ def last_error(stdout: str, stderr: str, secrets: KnownSecrets) -> str | None:
             if len(line) <= _MAX_RAW_LINE:
                 lines.append((time, plain_text(line)))
     lines.sort(key=lambda entry: entry[0])
-    # All at once first: a private key or another secret can have several lines.
-    text = _hide("\n".join(line for _, line in lines), secrets)
-    useful = [line for line in text.split("\n") if not _NOT_USEFUL.search(line)]
-    for pattern in (_ERROR, _PROBLEM):
-        for line in reversed(useful):
-            if pattern.search(line.replace(REDACTED, "")):
-                return clean_text(line, secrets)
-    return None
+    return lines
 
 
-def clean_text(text: str, secrets: KnownSecrets) -> str:
-    """One line of untrusted text: without secrets and control characters, and short."""
+def clean_text(text: str, secrets: KnownSecrets, *, around: re.Pattern[str] | None = None) -> str:
+    """One line of untrusted text: without secrets and control characters, and short.
+
+    A long line is cut at its end, or on both sides of what ``around`` finds.
+    """
     text = _hide(" ".join(plain_text(text).split()), secrets)
     text = _QUOTED_SECRET.sub(lambda m: m[0].replace(m["value"], REDACTED), text)
     text = _RANDOM.sub(REDACTED, text)
-    return text if len(text) <= MAX_LINE else text[: MAX_LINE - 1] + "…"
+    if len(text) <= MAX_LINE:
+        return text
+    found = around.search(text) if around else None
+    if found is None or found.end() < MAX_LINE:
+        return text[: MAX_LINE - 1] + "…"
+    start = max(0, min(found.start() - 60, len(text) - MAX_LINE + 1))
+    return "…" + text[start : start + MAX_LINE - 2] + ("…" if start + MAX_LINE < len(text) else "")
 
 
 def _hide(text: str, secrets: KnownSecrets) -> str:

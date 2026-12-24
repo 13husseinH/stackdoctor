@@ -1,0 +1,1021 @@
+"""What broke first in a running project (`stackdoctor why`, experimental).
+
+Read-only and offline: it reads the state and the newest log lines of all of the
+project's containers. Then it
+
+1. keeps, per service, the most telling error that is not over yet;
+2. follows each error to the service it is about, over the connections in the
+   configuration and the host names in the log lines, so that an error that another one
+   caused does not count as the first;
+3. names the first failure, or says that it is not clear.
+
+Log lines are untrusted text: they are only matched and shown, with secrets hidden and
+terminal codes removed. They can still hold a secret that nothing marks as one, so the MCP
+server does not offer this.
+"""
+
+import re
+import subprocess
+import time
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Literal
+
+from stackdoctor.dependencies import HostReference, find_host_references, link_names
+from stackdoctor.discovery import DEFAULT_TIMEOUT_SECONDS, ComposeRunner, subprocess_runner
+from stackdoctor.errorlog import clean_text, last_useful, read_lines
+from stackdoctor.evidence import format_ref
+from stackdoctor.live import (
+    DEFAULT_BUDGET_SECONDS,
+    NOT_IN_TIME,
+    Clock,
+    Container,
+    Snapshot,
+    failed,
+    failure,
+    inspect_containers,
+    time_left,
+    was_stopped,
+)
+from stackdoctor.models import ComposeProject, Finding, Service
+from stackdoctor.postgres import container_ports
+from stackdoctor.references import similar_name_hint
+from stackdoctor.symptoms import (
+    CONNECTION_KINDS,
+    PROGRAMS,
+    TITLES,
+    Kind,
+    Symptom,
+    answers_well,
+    client_mistake,
+    hosts_named,
+    is_per_request,
+    program_of,
+    programs_named,
+    recognize,
+    says_it_gave_up,
+    says_it_retries,
+    says_it_works,
+)
+from stackdoctor.validation import validate_project
+
+LOG_LINES = 1000
+MAX_OUTPUT_LINES = 40
+MAX_CANDIDATES = 3
+# A restarted container that has run for less than this may stop again.
+LOOP_SECONDS = 30
+LOOP_RESTARTS = 3
+# "Listening" this soon after an error is only the rest of the start.
+SAME_MOMENT = timedelta(seconds=1)
+QUIET_SECONDS = 30
+# An error without a clear meaning counts only if it is repeated or among the last lines.
+OFTEN = 3
+LAST_LINES = 10
+_LOOPBACK = re.compile(r"localhost|127(?:\.\d+){3}|::1|0\.0\.0\.0")
+_IP = re.compile(r"\d+(?:\.\d+){3}|[0-9a-f:]*:[0-9a-f:]+")
+
+
+@dataclass(frozen=True)
+class LogLine:
+    time: datetime | None
+    text: str  # secrets hidden, but not ready to be shown
+
+
+@dataclass
+class ErrorSeen:
+    """One kind of error in one log, with all its occurrences."""
+
+    symptom: Symptom
+    text: str
+    first: int
+    last: int
+    count: int
+    since: datetime | None  # also in earlier runs of the container
+    hosts: list[tuple[str, int | None]]
+
+
+@dataclass
+class Failure:
+    """What is wrong with one service."""
+
+    service: str
+    state: str | None  # what Docker says, if it is not simply running
+    # 3: it is down, or says exactly what is wrong; 2: it says less; 1: some error
+    certainty: int
+    error: ErrorSeen | None = None
+    line: str | None = None  # ready to be shown
+    more: list[str] = field(default_factory=list)  # as well
+    since: datetime | None = None
+    seen_in: str | None = None  # another service whose log has the line
+    host: str | None = None
+    port: int | None = None
+    about: str | None = None  # the service that the error is about
+
+    @property
+    def kind(self) -> Kind | None:
+        return self.error.symptom.kind if self.error else None
+
+
+Outcome = Literal["not_running", "nothing_found", "likely", "unclear"]
+
+
+@dataclass
+class Explanation:
+    """The answer, ready to be formatted. All texts are redacted."""
+
+    project: str
+    outcome: Outcome
+    containers: Counter[str] = field(default_factory=Counter)
+    first: list[Failure] = field(default_factory=list)
+    affected: list[tuple[str, str]] = field(default_factory=list)
+    others: list[Failure] = field(default_factory=list)
+    explanation: str | None = None
+    settings: list[str] = field(default_factory=list)
+    hint: str | None = None
+    not_checked: list[str] = field(default_factory=list)
+
+
+def explain(
+    project: ComposeProject,
+    *,
+    runner: ComposeRunner = subprocess_runner,
+    clock: Clock = lambda: datetime.now(UTC),
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    budget: float = DEFAULT_BUDGET_SECONDS,
+) -> Explanation:
+    """Find the likely first failure in the running project.
+
+    Raises:
+        LiveUnavailableError: if Docker cannot be reached or answers unexpectedly.
+    """
+    deadline = time.monotonic() + budget
+    snapshot = inspect_containers(
+        project, runner=runner, clock=clock, timeout=timeout, deadline=deadline
+    )
+    if not snapshot.containers:
+        return Explanation(project.name, "not_running", not_checked=_unknown_containers(snapshot))
+    logs = _read_logs(project, snapshot, runner=runner, timeout=timeout, deadline=deadline)
+    return _Analysis(project, snapshot, logs, clock()).explanation()
+
+
+def _read_logs(
+    project: ComposeProject,
+    snapshot: Snapshot,
+    *,
+    runner: ComposeRunner,
+    timeout: float,
+    deadline: float,
+) -> dict[str, list[LogLine]]:
+    """The newest log lines per container ID."""
+    logs: dict[str, list[LogLine]] = {}
+    for container in (*snapshot.containers.values(), *snapshot.copies):
+        name = container.service
+        if time.monotonic() > deadline:
+            snapshot.complete = False
+            snapshot.unread_logs.setdefault(name, "there was no time left")
+            continue
+        args = ["docker", "logs", "--timestamps", "--tail", str(LOG_LINES), container.id]
+        try:
+            result = runner(args, cwd=Path.cwd(), timeout=time_left(deadline, timeout))
+        except subprocess.TimeoutExpired:
+            snapshot.unread_logs[name] = NOT_IN_TIME
+            continue
+        if result.returncode != 0:
+            snapshot.unread_logs[name] = failure(result)
+            continue
+        logs[container.id] = [
+            LogLine(_time(stamp), text)
+            for stamp, text in read_lines(result.stdout, result.stderr, project.known_secrets)
+            if text.strip()
+        ]
+    return logs
+
+
+def _time(stamp: str) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+class _Analysis:
+    """Everything known about one project at one moment."""
+
+    def __init__(
+        self,
+        project: ComposeProject,
+        snapshot: Snapshot,
+        logs: dict[str, list[LogLine]],
+        now: datetime,
+    ) -> None:
+        self.project = project
+        self.snapshot = snapshot
+        self.logs = logs
+        self.now = now
+        self.services = {service.name: service for service in project.services}
+        self.references = find_host_references(project.services)
+        self.needs = self._needs()
+        self.programs = {name: self._program(service) for name, service in self.services.items()}
+        self.names = self._names()
+        self.notes: list[str] = []
+        self.client_lines: dict[str, list[ErrorSeen]] = {}
+
+    # --- The project's map ---------------------------------------------------------
+
+    def _program(self, service: Service) -> str | None:
+        """The common server that a service is. Not a client that only uses its image."""
+        program = program_of(service.image)
+        is_client = service.runs_other_program and (
+            program == "postgres" or bool(self.needs[service.name])
+        )
+        return None if is_client else program
+
+    def _needs(self) -> dict[str, list[str]]:
+        """The services that each service depends on, in the configuration."""
+        needs: dict[str, list[str]] = {name: [] for name in self.services}
+        for dependency in self.project.dependencies:
+            if dependency.target not in needs[dependency.source]:
+                needs[dependency.source].append(dependency.target)
+        return needs
+
+    def _names(self) -> dict[str, str]:
+        """Every name that belongs to exactly one service."""
+        owners: dict[str, set[str]] = {}
+        for service in self.services.values():
+            aliases = (a for names in service.network_aliases.values() for a in names)
+            for name in (service.name, service.container_name, service.hostname, *aliases):
+                if name:
+                    owners.setdefault(name.lower(), set()).add(service.name)
+        return {name: min(owner) for name, owner in owners.items() if len(owner) == 1}
+
+    def _ports(self, name: str) -> set[int]:
+        program = PROGRAMS.get(self.programs[name] or "")
+        return container_ports(self.services[name]) | (set(program.ports) if program else set())
+
+    def _is_up(self, name: str) -> bool:
+        container = self.snapshot.containers.get(name)
+        return container is not None and container.status == "running"
+
+    # --- One service ------------------------------------------------------------------
+
+    def _run(self, container: Container) -> list[LogLine]:
+        """The lines of the container's newest run."""
+        lines = self.logs.get(container.id, [])
+        started = _time(container.started_at)
+        if started is None or started.year < 2000:
+            return lines
+        start = started - SAME_MOMENT
+        run = [line for line in lines if line.time is None or line.time >= start]
+        # A container that restarts all the time may have written nothing yet.
+        return run if run or not self._is_looping(container) else lines
+
+    def _is_looping(self, container: Container) -> bool:
+        if container.status == "restarting":
+            return True
+        started = _time(container.started_at)
+        return (
+            container.status == "running"
+            and container.restart_count >= LOOP_RESTARTS
+            and started is not None
+            and (self.now - started).total_seconds() < LOOP_SECONDS
+        )
+
+    def _state(self, container: Container) -> str | None:
+        """Why a container is not simply running, or None."""
+        restart = self.services[container.service].restart
+        if container.start_error:
+            return "Docker could not start it"
+        if container.oom_killed:
+            return "it was killed because it ran out of memory"
+        if self._is_looping(container):
+            times = container.restart_count
+            return f"it keeps restarting ({times} time{'' if times == 1 else 's'} so far)"
+        if container.status == "dead":
+            return "its container is dead"
+        if failed(container) and not was_stopped(container, restart):
+            return f"it exited with code {container.exit_code}"
+        if container.status == "running" and container.health == "unhealthy":
+            return "its health check fails"
+        return None
+
+    def _errors(self, container: Container) -> list[ErrorSeen]:
+        """The errors of the newest run that are not over, the most telling first."""
+        lines = self._run(container)
+        down = self._state(container) is not None and container.health != "unhealthy"
+        program = self.programs[container.service]
+        groups: dict[tuple[object, ...], ErrorSeen] = {}
+        clients: dict[tuple[object, ...], ErrorSeen] = {}
+        for index, line in enumerate(lines):
+            symptom = recognize(line.text)
+            if symptom is None:
+                continue
+            hosts = hosts_named(line.text)
+            about = clients if not down and client_mistake(program, line.text) else groups
+            key: tuple[object, ...] = (
+                symptom.kind,
+                tuple(hosts[:1]),
+                symptom.kind == "other" and line.text[-40:],
+            )
+            if about is clients:
+                key = (symptom.kind, _quoted(line.text))
+            seen = about.get(key)
+            if seen is None:
+                about[key] = ErrorSeen(symptom, line.text, index, index, 1, line.time, hosts)
+                continue
+            seen.last = index
+            seen.count += 1
+            # The program's own word for it says more than a repetition by a wrapper.
+            if symptom.marked and not seen.symptom.marked:
+                seen.symptom, seen.text = symptom, line.text
+        if clients:
+            self.client_lines[container.service] = list(clients.values())
+        open_errors = [
+            seen
+            for seen in groups.values()
+            if not self._is_over(container, seen, lines, down=down)
+            and (down or self._counts(container, seen, lines))
+        ]
+        self._look_further_back(container, open_errors)
+        return sorted(open_errors, key=lambda seen: (-self._score(seen), seen.first))
+
+    def _score(self, seen: ErrorSeen) -> int:
+        return 2 * seen.symptom.weight + seen.symptom.marked + bool(seen.hosts)
+
+    def _counts(self, container: Container, seen: ErrorSeen, lines: Sequence[LogLine]) -> bool:
+        """Whether an error of a running program may matter at all."""
+        if seen.symptom.weight == 3:
+            return True
+        if self.programs[container.service] and container.health != "unhealthy":
+            return False  # a server that runs: it would say something exact
+        if not seen.symptom.marked:
+            return False
+        return (
+            seen.symptom.weight == 2 or seen.count >= OFTEN or seen.last >= len(lines) - LAST_LINES
+        )
+
+    def _is_over(
+        self, container: Container, seen: ErrorSeen, lines: Sequence[LogLine], *, down: bool
+    ) -> bool:
+        """Whether the log shows that the error is a thing of the past."""
+        at = lines[seen.last].time
+        mentioned = programs_named(seen.text)
+        gave_up = says_it_gave_up(seen.text)
+        connecting = seen.symptom.kind in CONNECTION_KINDS
+        for line in lines[seen.last + 1 :]:
+            if connecting and self._got_further(line.text, seen, mentioned):
+                return True
+            works = says_it_works(line.text)
+            if works is None:
+                if is_per_request(seen.text) and answers_well(line.text):
+                    return True
+                gave_up = gave_up or says_it_gave_up(line.text)
+                continue
+            other = programs_named(line.text)
+            if mentioned and other and not mentioned & other:
+                continue  # something else works
+            if works == "surely" or (
+                not down and at and line.time and line.time - at >= SAME_MOMENT
+            ):
+                return True
+        if down:
+            return False
+        if container.status == "exited":  # with code 0: only its last words count
+            return seen.symptom.weight < 3 or seen.last < len(lines) - LAST_LINES
+        if at is None or gave_up:
+            return False
+        if is_per_request(seen.text):
+            target = self._about(container.service, seen.hosts, seen)[0]
+            ready = self._ready_at(target) if target else None
+            return ready is not None and ready > at
+        if seen.count >= OFTEN or says_it_retries(self._around(lines, seen)):
+            gap = self._longest_gap(lines, seen)
+            return (self.now - at).total_seconds() > max(QUIET_SECONDS, 3 * gap)
+        return False
+
+    @staticmethod
+    def _got_further(text: str, seen: ErrorSeen, mentioned: frozenset[str]) -> bool:
+        """Whether the same server now refuses a login or a database: it was reached."""
+        later = recognize(text)
+        if later is None or later.kind not in ("login_failed", "missing_database"):
+            return False
+        hosts, programs = hosts_named(text), programs_named(text)
+        if hosts and seen.hosts:
+            return hosts[0][0] == seen.hosts[0][0]
+        return not mentioned or not programs or bool(mentioned & programs)
+
+    @staticmethod
+    def _around(lines: Sequence[LogLine], seen: ErrorSeen) -> str:
+        near = lines[max(0, seen.last - 1) : seen.last + 3]
+        return "\n".join(line.text for line in near)
+
+    @staticmethod
+    def _longest_gap(lines: Sequence[LogLine], seen: ErrorSeen) -> float:
+        first, last = lines[seen.first].time, lines[seen.last].time
+        if first is None or last is None or seen.count < 2:
+            return 0
+        return 2 * (last - first).total_seconds() / (seen.count - 1)
+
+    def _ready_at(self, name: str) -> datetime | None:
+        """When a service last said that it is ready."""
+        container = self.snapshot.containers.get(name)
+        if container is None:
+            return None
+        for line in reversed(self._run(container)):
+            if says_it_works(line.text):
+                return line.time
+        return None
+
+    def _look_further_back(self, container: Container, errors: Sequence[ErrorSeen]) -> None:
+        """Count the same errors in earlier runs of a container that restarts."""
+        if not container.restart_count or not self._state(container):
+            return
+        wanted = {(seen.symptom.kind, tuple(seen.hosts[:1])): seen for seen in errors}
+        run = len(self._run(container))
+        lines = self.logs.get(container.id, [])
+        for line in lines[: len(lines) - run]:
+            symptom = recognize(line.text)
+            if symptom is None or symptom.kind == "other":
+                continue
+            seen = wanted.get((symptom.kind, tuple(hosts_named(line.text)[:1])))
+            if seen is not None:
+                seen.count += 1
+                if line.time and (seen.since is None or line.time < seen.since):
+                    seen.since = line.time
+
+    def _failure(self, container: Container) -> Failure | None:
+        secrets = self.project.known_secrets
+        name = container.service
+        state = self._state(container)
+        if container.start_error:
+            text = str(self.snapshot.items[name].data["start_error"] or "")
+            symptom = recognize(text)
+            error = ErrorSeen(symptom, text, 0, 0, 1, None, hosts_named(text)) if symptom else None
+            return Failure(name, state, 3, error, clean_text(text, secrets) or None)
+        errors = self._errors(container)
+        if state is None and not errors:
+            return None
+        lines = self._run(container)
+        if not errors:
+            line = last_useful((line.text for line in lines), secrets)
+            last = [clean_text(line.text, secrets) for line in lines[-3:]]
+            more = last if line is None else [text for text in last if text != line]
+            since = lines[-1].time if lines else _time(container.started_at)
+            return Failure(name, state, 3, None, line, more[-2:] if line else more, since)
+        error = errors[0]
+        shown = clean_text(error.text, secrets, around=error.symptom.pattern)
+        more = []
+        for seen in errors[1:]:
+            if seen.symptom.kind == error.symptom.kind and not seen.hosts:
+                continue  # says the same with less
+            text = clean_text(seen.text, secrets, around=seen.symptom.pattern)
+            if text != shown and text not in more:
+                more.append(text)
+        found = Failure(
+            name,
+            state,
+            3 if state else error.symptom.weight,
+            error,
+            shown,
+            more[:2],
+            error.since,
+        )
+        found.about, found.host, found.port = self._about(name, error.hosts, error)
+        return found
+
+    # --- What an error is about -----------------------------------------------------------
+
+    def _about(
+        self, name: str, hosts: Sequence[tuple[str, int | None]], seen: ErrorSeen
+    ) -> tuple[str | None, str | None, int | None]:
+        """(service, host, port) of the other end of a failed connection, as far as known."""
+        links = link_names(self.services[name])
+        for host, port in hosts:
+            if _LOOPBACK.fullmatch(host):
+                return None, "localhost", port
+            target = links.get(host) or self.names.get(host)
+            if target and target != name:
+                return target, host, port
+            if _IP.fullmatch(host):
+                needs = self.needs[name]
+                only = needs[0] if len(needs) == 1 else None
+                return self._by_port(name, port) or only, None, port
+            if seen.symptom.kind == "name_not_found":
+                return None, host, port
+            if port is not None:
+                return self._by_port(name, port), host, port
+        if seen.symptom.kind in ("other", "bad_setting", "missing_file", "permission_denied"):
+            return None, None, None
+        # Without an address, the program's name may do.
+        programs = programs_named(seen.text)
+        matches = [
+            other
+            for other in self.services
+            if other != name and self.programs[other] and self.programs[other] in programs
+        ]
+        needed = [other for other in matches if other in self.needs[name]]
+        best = needed or matches
+        return (best[0] if len(best) == 1 else None), None, None
+
+    def _by_port(self, name: str, port: int | None) -> str | None:
+        """The only service, first among the needed ones, that uses a port."""
+        if port is None:
+            return None
+        meant = {
+            ref.target
+            for ref in self.references
+            if ref.source == name and ref.port == port and ref.target and ref.target != name
+        }
+        if len(meant) == 1:
+            return meant.pop()
+        others = [other for other in self.services if other != name and port in self._ports(other)]
+        needed = [other for other in others if other in self.needs[name]]
+        best = needed or others
+        return best[0] if len(best) == 1 else None
+
+    # --- What came first -------------------------------------------------------------------
+
+    def explanation(self) -> Explanation:
+        failures = self._failures()
+        self._add_client_mistakes(failures)
+        causes = {name: self._cause(found, failures) for name, found in failures.items()}
+        # A stopped service may only show up as the cause of another failure.
+        for cause in list(causes.values()):
+            if cause and cause not in failures:
+                failures[cause] = self._down(cause)
+                causes[cause] = None
+        blocked = self._blocked(failures)
+        result = Explanation(
+            self.project.name,
+            "nothing_found",
+            Counter(c.status for c in (*self._all_containers(),)),
+        )
+        roots = [found for name, found in failures.items() if causes[name] is None]
+        if not roots and failures:  # they only blame each other
+            roots = [min(failures.values(), key=self._order)]
+        if roots:
+            best = max(found.certainty for found in roots)
+            top = self._merge([f for f in roots if f.certainty == best])
+            result.others = [f for f in roots if f.certainty < best][:2]
+            result.first = top[:MAX_CANDIDATES]
+            result.outcome = "likely" if len(top) == 1 and best > 1 else "unclear"
+            if len(top) > MAX_CANDIDATES:
+                self.notes.append(
+                    "more services with errors: "
+                    + _listed([f.service for f in top[MAX_CANDIDATES:]])
+                )
+        if result.outcome == "likely":
+            first = result.first[0]
+            result.explanation, result.settings, result.hint = self._details(first)
+        result.affected = self._affected(result.first, failures, causes, blocked)
+        result.not_checked = self._not_checked(failures, blocked)
+        return result
+
+    def _all_containers(self) -> tuple[Container, ...]:
+        return (*self.snapshot.containers.values(), *self.snapshot.copies)
+
+    def _failures(self) -> dict[str, Failure]:
+        """The worst failure per service, over all its containers."""
+        failures: dict[str, Failure] = {}
+        for container in self._all_containers():
+            found = self._failure(container)
+            known = failures.get(container.service)
+            if found and (known is None or found.certainty > known.certainty):
+                failures[container.service] = found
+        return failures
+
+    def _add_client_mistakes(self, failures: dict[str, Failure]) -> None:
+        """Errors that only a server's log shows, blamed on the service that caused them."""
+        for server, seen_there in self.client_lines.items():
+            users = [name for name in self.services if server in self.needs[name]]
+            if any(name in failures for name in users) or server in failures:
+                continue  # they say it themselves
+            for seen in seen_there:
+                quoted = _quoted(seen.text)
+                recent = self._is_recent(server, seen)
+                # Without a user name, a health check with `pg_isready` logs in as root.
+                if not recent or seen.symptom.weight < 3 or quoted in (None, "root"):
+                    continue
+                clients = [name for name in users if self._mentions(name, str(quoted))]
+                line = clean_text(
+                    seen.text, self.project.known_secrets, around=seen.symptom.pattern
+                )
+                if len(clients) != 1:
+                    self.notes.append(
+                        f"{server} refuses a client that no setting points to, for example a "
+                        f"health check: {line[:160]}"
+                    )
+                    break
+                found = Failure(clients[0], None, 3, seen, line, since=seen.since, seen_in=server)
+                found.about = server
+                failures[clients[0]] = found
+                break
+
+    def _is_recent(self, server: str, seen: ErrorSeen) -> bool:
+        lines = self._run(self.snapshot.containers[server])
+        at = lines[seen.last].time if seen.last < len(lines) else None
+        return (
+            at is None
+            or (self.now - at).total_seconds() <= 2 * QUIET_SECONDS
+            or (seen.count >= OFTEN and (self.now - at).total_seconds() <= 10 * QUIET_SECONDS)
+        )
+
+    def _mentions(self, name: str, word: str) -> bool:
+        pattern = re.compile(rf"(?<![\w\-]){re.escape(word)}(?![\w\-])")
+        return any(pattern.search(v) for v in self.services[name].environment.values() if v)
+
+    def _cause(self, found: Failure, failures: dict[str, Failure]) -> str | None:
+        """The failed service that explains this failure, or None if it is one of its own."""
+        name = found.service
+        target = found.about
+        if found.kind in CONNECTION_KINDS:
+            if target:
+                return target if target in failures or not self._is_up(target) else None
+            if found.host:
+                return None  # a wrong name, or itself
+        elif found.kind in ("login_failed", "missing_database"):
+            if target and target in failures and failures[target].state:
+                return target
+            return self._failed_job(found, failures)
+        elif found.kind not in (None, "other"):
+            return None
+        # It does not say what it is about: something it needs that is down explains it.
+        down = [
+            failures[need]
+            for need in self.needs[name]
+            if need in failures and failures[need].state and self._before(failures[need], found)
+        ]
+        return min(down, key=self._order).service if down else None
+
+    def _failed_job(self, found: Failure, failures: dict[str, Failure]) -> str | None:
+        """A job, such as a migration, that failed before and uses the same database."""
+        if found.kind != "missing_database":
+            return None
+        return next(
+            (
+                job.service
+                for job in sorted(failures.values(), key=self._order)
+                if job.service != found.service
+                and job.state
+                and (
+                    job.service in self.needs[found.service]
+                    or found.about in self.needs[job.service]
+                    or set(self.needs[job.service]) & set(self.needs[found.service])
+                )
+                and self._before(job, found)
+            ),
+            None,
+        )
+
+    @staticmethod
+    def _before(one: Failure, other: Failure) -> bool:
+        return one.since is None or other.since is None or one.since <= other.since
+
+    @staticmethod
+    def _order(found: Failure) -> tuple[bool, datetime, str]:
+        return (found.since is None, found.since or datetime.max.replace(tzinfo=UTC), found.service)
+
+    def _down(self, name: str) -> Failure:
+        """A service that others miss, although it did not fail by itself."""
+        container = self.snapshot.containers.get(name)
+        if container is None:
+            return Failure(name, "it has no container", 3)
+        if container.status == "exited":
+            state = f"it is not running (it ended with exit code {container.exit_code})"
+        elif container.status == "created":
+            state = "it was created but never started"
+        else:
+            state = f"it is not running ({container.status})"
+        lines = self._run(container)
+        last = [clean_text(line.text, self.project.known_secrets) for line in lines[-2:]]
+        return Failure(name, state, 3, more=last, since=lines[-1].time if lines else None)
+
+    def _merge(self, roots: Sequence[Failure]) -> list[Failure]:
+        """One failure for services with the very same problem, such as one wrong host."""
+        merged: dict[tuple[object, ...], Failure] = {}
+        for found in sorted(roots, key=self._order):
+            same = (found.kind, found.host or found.about, found.port)
+            key = same if found.kind in CONNECTION_KINDS and same[1] else (found.service,)
+            merged.setdefault(key, found)
+        return list(merged.values())
+
+    def _blocked(self, failures: dict[str, Failure]) -> dict[str, str]:
+        """Services that wait to be started, and for which one."""
+        blocked = {}
+        for name, service in self.services.items():
+            container = self.snapshot.containers.get(name)
+            if name in failures or (container and container.status != "created"):
+                continue
+            for dependency in service.depends_on:
+                target = self.snapshot.containers.get(dependency.service)
+                if (
+                    dependency.service in failures
+                    or target is None
+                    or target.status == "created"
+                    or (dependency.condition == "service_healthy" and target.health != "healthy")
+                ):
+                    blocked[name] = dependency.service
+                    break
+        return blocked
+
+    def _affected(
+        self,
+        first: Sequence[Failure],
+        failures: dict[str, Failure],
+        causes: dict[str, str | None],
+        blocked: dict[str, str],
+    ) -> list[tuple[str, str]]:
+        named = {found.service for found in first}
+        affected = {}
+        for name, found in sorted(failures.items(), key=lambda item: self._order(item[1])):
+            if name in named:
+                continue
+            cause = causes[name]
+            title = TITLES[found.kind] if found.kind else found.state or "error"
+            if cause:
+                affected[name] = f"{title}, because of {cause}"
+            elif any(
+                (f.kind, f.host, f.about) == (found.kind, found.host, found.about) and f.kind
+                for f in first
+            ):
+                affected[name] = "has the same error"
+        for name, waits_for in blocked.items():
+            affected[name] = f"not started: it waits for {waits_for}"
+        for name in self.services:
+            if name not in affected and name not in named and name not in failures:
+                need = next((n for n in self.needs[name] if n in named), None)
+                if need:
+                    affected[name] = f"uses {need}, but shows no error of its own"
+        return list(affected.items())
+
+    # --- Explaining the first failure -----------------------------------------------------
+
+    def _details(self, found: Failure) -> tuple[str | None, list[str], str | None]:
+        """What it means in a sentence, the settings it is about, and what to do next."""
+        settings, finding = self._settings(found)
+        text, hint = self._meaning(found, has_setting=bool(settings))
+        if finding is not None:
+            text = finding.message
+            hint = finding.hint or hint
+        return text, settings, hint
+
+    def _settings(self, found: Failure) -> tuple[list[str], Finding | None]:
+        finding = self._matching_finding(found)
+        # The message says enough about two secrets that differ.
+        if finding and not any("secret_labels" in ref.path for ref in finding.evidence):
+            parts = [f"{format_ref(r)} = {r.excerpt}" for r in finding.evidence]
+            return [part for part in parts if not part.endswith("= {}")][:2], finding
+        references = [ref for ref in self.references if ref.source == found.service]
+        if found.kind in CONNECTION_KINDS or found.kind in ("login_failed", "missing_database"):
+            return [self._shown(ref) for ref in references if self._is_about(ref, found)][
+                :2
+            ], finding
+        if found.kind == "missing_variable" and found.error:
+            environment = self.services[found.service].environment
+            names = re.findall(r"\b[A-Z][A-Z0-9]*_?[A-Z0-9_]{2,}\b", found.error.text)
+            shown = []
+            for name in dict.fromkeys(names):
+                if name in environment:
+                    value = environment[name]
+                    shown.append(
+                        f"services.{found.service}.environment.{name} = "
+                        + ("(no value)" if value is None else '""' if value == "" else value)
+                    )
+                elif "_" in name:
+                    shown.append(f"services.{found.service}.environment has no {name}")
+            return shown[:2], None
+        if found.kind == "port_in_use":
+            ports = self.services[found.service].ports
+            text = found.line or ""
+            return [
+                f"services.{found.service}.ports: {port.published}:{port.target}"
+                for port in ports
+                if port.published and re.search(rf"\b{re.escape(port.published)}\b", text)
+            ][:1], None
+        return [], None
+
+    @staticmethod
+    def _shown(ref: HostReference) -> str:
+        port = f":{ref.port}" if ref.port else ""
+        return f"services.{ref.source}.environment.{ref.variable} points to {ref.host}{port}"
+
+    @staticmethod
+    def _is_about(ref: HostReference, found: Failure) -> bool:
+        if found.host:
+            loopback = found.host == "localhost" and _LOOPBACK.fullmatch(ref.host)
+            return (ref.host == found.host or bool(loopback)) and (
+                found.port in (None, ref.port) or ref.port is None
+            )
+        return found.about is not None and ref.target == found.about
+
+    def _matching_finding(self, found: Failure) -> Finding | None:
+        """The configuration problem that `validate` reports for the same thing."""
+        rules = {
+            "name_not_found": ("SD101", "SD102", "SD110"),
+            "connection_refused": ("SD103", "SD104", "SD112"),
+            "cannot_connect": ("SD101", "SD102", "SD103", "SD104"),
+            "timeout": ("SD102", "SD103"),
+            "login_failed": ("SD106",),
+            "missing_database": ("SD108",),
+            "missing_variable": ("SD107",),
+        }.get(found.kind or "", ())
+        variables = {
+            ref.variable
+            for ref in self.references
+            if ref.source == found.service and self._is_about(ref, found)
+        }
+        for finding in validate_project(self.project).findings:
+            if finding.rule_id not in rules or finding.service != found.service:
+                continue
+            named = {str(part) for ref in finding.evidence for part in ref.path}
+            if finding.rule_id == "SD107" or variables & named or not variables:
+                return finding
+        return None
+
+    def _meaning(self, found: Failure, *, has_setting: bool) -> tuple[str | None, str | None]:
+        name = found.service
+        where = f'"{found.host}"' if found.host else found.about or "another service"
+        source = (
+            None
+            if has_setting
+            else f"No variable of {name} in the Compose files has this address, so look in the "
+            "app's own configuration or code."
+        )
+        if found.kind in ("connection_refused", "cannot_connect") and found.host == "localhost":
+            service = self._by_port(name, found.port)
+            return (
+                f"{name} connects to localhost, which inside a container is the container itself.",
+                f"Use the service's name instead{f', for example {service}' if service else ''}."
+                + (f" {source}" if source else ""),
+            )
+        if found.kind == "name_not_found":
+            if found.about:
+                return (
+                    f"{name} cannot find {found.about}, although it is running.",
+                    "Check that both are in the same network.",
+                )
+            other = self._by_port(name, found.port)
+            hint = similar_name_hint(self.project, found.host or "") or (
+                f"{other} uses that port. Is it the one you mean?" if other else None
+            )
+            return (
+                f"No service in this project answers to {where}.",
+                " ".join(part for part in (hint, source) if part) or None,
+            )
+        if found.kind in ("connection_refused", "cannot_connect", "timeout"):
+            if found.about and self._was_too_early(found):
+                return (
+                    f"{found.about} was ready only after {name} had tried to reach it.",
+                    f"Give {found.about} a health check and let {name} wait for it "
+                    "(depends_on with condition: service_healthy), or let the app try again.",
+                )
+            if found.about:
+                port = f" on port {found.port}" if found.port else ""
+                return (
+                    f"{found.about} is running, but does not answer {name}{port}.",
+                    f"Check the port, and the address that {found.about} listens on."
+                    + (f" {source}" if source else ""),
+                )
+            return None, None
+        if found.kind == "login_failed":
+            return None, (
+                "Compare the user and password on both sides. A database keeps the password "
+                "that its data volume was created with."
+            )
+        if found.kind == "missing_database":
+            return None, "Create it, or correct the name. A data volume keeps its first setup."
+        if found.kind == "out_of_memory" or (found.state and "memory" in found.state):
+            return None, "Give the container or Docker more memory, or let the program use less."
+        return None, None
+
+    def _was_too_early(self, found: Failure) -> bool:
+        ready = self._ready_at(found.about or "")
+        return bool(ready and found.error and found.error.since and ready > found.error.since)
+
+    # --- What is not known -----------------------------------------------------------------
+
+    def _not_checked(self, failures: dict[str, Failure], blocked: dict[str, str]) -> list[str]:
+        notes = [
+            f"the log of {name}: {reason}"
+            for name, reason in sorted(self.snapshot.unread_logs.items())
+        ]
+        silent = [
+            c.service
+            for c in self._all_containers()
+            if c.id in self.logs and not self.logs[c.id] and c.status != "created"
+        ]
+        if silent:
+            notes.append(f"{_listed(silent)}: the log is empty")
+        for name, found in failures.items():
+            if found.state == "its health check fails" and found.error is None:
+                notes.append(f"why the health check of {name} fails: its output is not read")
+        gone = [
+            name
+            for name in self.services
+            if name not in self.snapshot.containers and name not in blocked and name not in failures
+        ]
+        if gone:
+            notes.append(f"{_listed(gone)}: no container")
+        idle = [
+            name
+            for name, c in self.snapshot.containers.items()
+            if c.status in ("created", "paused", "exited")
+            and name not in blocked
+            and name not in failures
+            and (c.status != "exited" or c.exit_code != 0)
+        ]
+        if idle:
+            notes.append(f"{_listed(idle)}: not running, and it does not look like a crash")
+        starting = [n for n, c in self.snapshot.containers.items() if c.starting]
+        if starting:
+            notes.append(f"{_listed(starting)}: still starting, so this may change")
+        full = [c.service for c in self._all_containers() if len(self.logs.get(c.id, ())) >= 990]
+        if full:
+            notes.append(f"{_listed(full)}: only the newest {LOG_LINES} lines of the log")
+        return [*notes, *self.notes, *_unknown_containers(self.snapshot)]
+
+
+def _unknown_containers(snapshot: Snapshot) -> list[str]:
+    if not snapshot.orphans:
+        return []
+    return [f"{_listed(snapshot.orphans)}: not in the Compose file, but has a container"]
+
+
+def _quoted(text: str) -> str | None:
+    match = re.search(r"(?:user|role|database|relation|login refused:)\s*[\"']([^\"']+)[\"']", text)
+    return match[1] if match else None
+
+
+def _listed(names: Sequence[str]) -> str:
+    unique = sorted(set(names))
+    more = f" and {len(unique) - 5} more" if len(unique) > 5 else ""
+    return ", ".join(unique[:5]) + more
+
+
+# --- The screen ---------------------------------------------------------------------------
+
+
+def format_explanation(result: Explanation) -> list[str]:
+    """At most `MAX_OUTPUT_LINES` lines. The caller escapes what cannot be printed."""
+    states = ", ".join(f"{count} {state}" for state, count in sorted(result.containers.items()))
+    lines = [f"Project: {result.project}" + (f"  (containers: {states})" if states else "")]
+    if result.outcome == "not_running":
+        lines += ["", "The project has no containers. Start it first: docker compose up -d"]
+    elif result.outcome == "nothing_found":
+        lines += ["", "No failure found in the containers' states and recent logs."]
+    elif result.outcome == "likely":
+        first = result.first[0]
+        lines += ["", f"Likely first failure: {_headline(first)}", *_evidence(first, more=2)]
+        if result.explanation:
+            lines.append(f"  meaning: {result.explanation}")
+        lines += [f"  setting: {setting}" for setting in result.settings]
+        if result.hint:
+            lines.append(f"  next: {result.hint}")
+        lines.append(f"  look at: docker compose logs {first.seen_in or first.service}")
+    else:
+        one = len(result.first) == 1
+        lines += [
+            "",
+            "Not clear what broke first. "
+            + ("This may be it:" if one else "These errors do not explain each other:"),
+        ]
+        for found in result.first:
+            lines += [f"- {_headline(found)}", *_evidence(found, more=1)]
+    if result.others:
+        lines += ["", "Also logged, but less clear"]
+        lines += [f"  {found.service}: {found.line}" for found in result.others]
+    if result.affected:
+        lines += ["", "Affected", *_short_list([f"{n}: {why}" for n, why in result.affected], 6)]
+    if result.not_checked:
+        lines += ["", "Couldn't check", *_short_list(result.not_checked, 5)]
+    return lines[:MAX_OUTPUT_LINES]
+
+
+def _headline(found: Failure) -> str:
+    title = TITLES[found.kind] if found.kind else None
+    parts = [part for part in (title, found.state) if part]
+    return f"{found.service} - {'; '.join(parts) or 'error'}"
+
+
+def _evidence(found: Failure, *, more: int) -> list[str]:
+    details = []
+    if found.since:
+        details.append(f"since {found.since:%H:%M:%S} UTC")
+    if found.error and found.error.count > 1:
+        details.append(f"{found.error.count} times")
+    if found.seen_in:
+        details.append(f"in the log of {found.seen_in}")
+    label = "log" + (f" ({', '.join(details)})" if details else "")
+    if found.state == "Docker could not start it":
+        label = "Docker says"
+    lines = [f"  {label}: {found.line}"] if found.line else []
+    return lines + [f"  also in the log: {text}" for text in found.more[:more]]
+
+
+def _short_list(entries: Sequence[str], limit: int) -> list[str]:
+    shown = [f"  {entry}" for entry in entries[:limit]]
+    left = len(entries) - limit
+    return shown + ([f"  and {left} more"] if left > 0 else [])
