@@ -1,0 +1,11 @@
+Project: shop  (containers: 1 created, 2 restarting, 3 running)
+
+Likely first failure: db - a setting was not accepted; it keeps restarting (9 times so far)
+  log (since 01:16:35 UTC, 9 times): 2026-12-25 01:17:01.769 UTC [1] FATAL: database files are incompatible with server
+  look at: docker compose logs db
+
+Affected
+  worker: host name not found, because of db
+  scheduler: host name not found, because of db
+  api: host name not found, because of db
+  web: not started: it waits for api

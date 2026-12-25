@@ -1,19 +1,49 @@
-# The project in the README's pictures: both services pass their health check,
-# but api looks for the database at localhost. Only read, never started.
+# The project in the README's picture. The database image went from 16 to 17,
+# but the data volume was made by 16. See run.sh.
 name: shop
 
+x-app: &app
+  build: ./app
+  restart: unless-stopped
+  environment: &env
+    DATABASE_URL: postgres://shop:SD_FAKE_SENTINEL_DEMO_PASSWORD@db:5432/shop
+    REDIS_URL: redis://cache:6379/0
+  depends_on: [db, cache]
+
 services:
+  web:
+    image: nginx:alpine
+    volumes: ["./web/default.conf:/etc/nginx/conf.d/default.conf:ro"]
+    depends_on:
+      api:
+        condition: service_healthy
+
   api:
-    image: example/api:1.0
-    environment:
-      DATABASE_URL: postgres://app:SD_FAKE_SENTINEL_DEMO_PASSWORD@localhost:5432/app
+    <<: *app
+    command: python api.py
     healthcheck:
-      test: ["CMD", "true"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8000/health"]
+      interval: 5s
+      retries: 3
+
+  worker:
+    <<: *app
+    command: python worker.py
+
+  scheduler:
+    <<: *app
+    command: python scheduler.py
+
+  cache:
+    image: redis:8-alpine
 
   db:
-    image: postgres:17-alpine
+    image: postgres:${POSTGRES_VERSION:-17}-alpine
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: app
+      POSTGRES_USER: shop
       POSTGRES_PASSWORD: SD_FAKE_SENTINEL_DEMO_PASSWORD
-    healthcheck:
-      test: ["CMD", "pg_isready"]
+    volumes: ["db-data:/var/lib/postgresql/data"]
+
+volumes:
+  db-data:

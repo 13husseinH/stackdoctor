@@ -7,11 +7,19 @@ this repository.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-25
+
 ### Added
 
 - Experimental: `stackdoctor why` shows on one screen what probably broke first in a
   running project, with the log line, the setting it is about and the services it
-  affects. It is read-only and offline, and the MCP server doesn't offer it.
+  affects. It needs a running project, is read-only and offline, and the MCP server doesn't
+  offer it. It was right in 12 of 15 and then 5 of 7 rebuilt real problems; in the second
+  test, plain logs did as well ([results](docs/accuracy.md#what-broke-first)) (#96).
+
+### Changed
+
+- Reading and redacting long logs with many repeated lines is faster (#96).
 
 ## [2.0.0] - 2026-12-23
 
@@ -384,7 +392,8 @@ See the [known issues of 1.1](https://github.com/13husseinH/stackdoctor/blob/v1.
 projects, and gpt-oss on Groq often failing to submit a no-problem answer,
 are left for after v1.0.
 
-[Unreleased]: https://github.com/13husseinH/stackdoctor/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/13husseinH/stackdoctor/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v2.1.0
 [2.0.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v2.0.0
 [1.1.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v1.1.0
 [1.0.1]: https://github.com/13husseinH/stackdoctor/releases/tag/v1.0.1

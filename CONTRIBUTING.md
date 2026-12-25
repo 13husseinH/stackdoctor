@@ -93,9 +93,9 @@ Ubuntu-only `Docker integration` workflow, which is not part of `ci-success`.
 ### README pictures
 
 `uv run python scripts/render_readme.py` draws the README's pictures
-(`docs/assets/readme/`). The terminal picture is a real `validate` run on
-`scripts/demo`. Keep the other files in `docs/assets/`: the PyPI pages of 1.1.0 and
-earlier show them.
+(`docs/assets/readme/`). The terminal picture shows `scripts/demo/output.txt`,
+the real output of `why` that `scripts/demo/run.sh` saves. Keep the other files in
+`docs/assets/`: the PyPI pages of 2.0.0 and earlier show them.
 
 If a live test fails because the Compose output changed (for example after a
 Docker upgrade), recapture the fixture as described in

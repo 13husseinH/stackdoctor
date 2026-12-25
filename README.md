@@ -15,47 +15,59 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/story-dark.svg">
-    <img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/story-light.svg" alt="Two pairs of containers, api and db, all healthy. With localhost:5432 api only reaches itself and the connection is broken. With db:5432 it works." width="760">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/why-story-dark.svg">
+    <img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/why-story-light.svg" alt="Five containers that all have a problem. db failed first. api, worker and scheduler have no database, and web waits for api. stackdoctor why says: look at db." width="760">
   </picture>
 </p>
 
-<p align="center">Every container says <strong>healthy</strong>, but the API can't reach its database.<br>StackDoctor looks for the reason in your Compose files.</p>
+<p align="center">Five services have a problem, but only <strong>one failed first</strong>.<br>StackDoctor looks for that one.</p>
 
 ## Try it
 
-In your project's folder, with [uv](https://docs.astral.sh/uv/) and Docker Compose:
+`why` needs a running project. Start yours, then run this in its folder, with [uv](https://docs.astral.sh/uv/) and Docker Compose:
+
+```bash
+uvx --from stackdoctor-cli stackdoctor why
+```
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/why-demo.svg" alt="Terminal output of stackdoctor why: the likely first failure is db, which keeps restarting. Its log says that the database files are incompatible with the server. Affected are worker, scheduler and api, which cannot find db, and web, which waits for api." width="760">
+</p>
+
+<p align="center">Real output of a <a href="https://github.com/13husseinH/stackdoctor/blob/main/scripts/demo/run.sh">demo project</a>: PostgreSQL went from 16 to 17, but its data volume is still from 16.</p>
+
+**`why` is experimental.** On rebuilt real problems it was right in 12 of 15 cases, then in 5 of 7, without a false alarm on the fixed versions. In the second test it only tied with reading the last 40 log lines, which also got 5 of 7. [Both tests, and what it missed](https://github.com/13husseinH/stackdoctor/blob/main/docs/accuracy.md#what-broke-first).
+
+Not running yet? `validate` checks the Compose files and starts nothing:
 
 ```bash
 uvx --from stackdoctor-cli stackdoctor validate
 ```
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/demo.svg" alt="Terminal output of stackdoctor validate: warning SD104, api connects to localhost. Hint: if you meant db, use db:5432. The evidence is the DATABASE_URL setting, with its password redacted." width="760">
-</p>
-
 <p align="center"><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/installation.md">Install it</a> on Linux, macOS or Windows</p>
 
 ## What it finds
 
+`validate` looks for these mistakes in your Compose files:
+
 <table align="center">
   <tr>
-    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-localhost.svg" alt="" width="40" height="40"><br><strong><code>localhost</code> in a container</strong><br>It means the container itself.</td>
     <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-host.svg" alt="" width="40" height="40"><br><strong>Wrong hostname</strong><br><code>postgress</code> instead of <code>postgres</code></td>
-  </tr>
-  <tr>
     <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-port.svg" alt="" width="40" height="40"><br><strong>Host port used inside</strong><br><code>db:5433</code> instead of <code>db:5432</code></td>
-    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-network.svg" alt="" width="40" height="40"><br><strong>No shared network</strong><br>The services cannot see each other.</td>
   </tr>
   <tr>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-network.svg" alt="" width="40" height="40"><br><strong>No shared network</strong><br>The services cannot see each other.</td>
     <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-login.svg" alt="" width="40" height="40"><br><strong>PostgreSQL login mismatch</strong><br>Different user, password or database.</td>
+  </tr>
+  <tr>
     <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-health.svg" alt="" width="40" height="40"><br><strong>Missing health check</strong><br>A service waits for one that does not exist.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-localhost.svg" alt="" width="40" height="40"><br><strong><code>localhost</code> in a container</strong><br>It means the container itself.</td>
   </tr>
 </table>
 
 <p align="center"><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#rules">All rules</a> · <a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/usage.md#what-it-checks-and-what-it-doesnt">What it doesn't check</a></p>
 
-<p align="center">It finds some problems, not most: <a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/accuracy.md">3 of 30 in the last test</a>, just before 2.0. A clean result doesn't prove that a project works.</p>
+<p align="center"><code>validate</code> finds some problems, not most: <a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/accuracy.md">3 of 30 in the last test</a>, just before 2.0. A clean result doesn't prove that a project works.</p>
 
 ## Why trust it
 
@@ -90,7 +102,7 @@ uvx --from stackdoctor-cli stackdoctor validate
   </tr>
   <tr>
     <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-docs.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/README.md">Documentation</a></strong><br>Every command, rule and limit.</td>
-    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-chart.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/accuracy.md">How well does it work?</a></strong><br>Results on 60 real problems.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-chart.svg" alt="" width="40" height="40"><br><strong><a href="https://github.com/13husseinH/stackdoctor/blob/main/docs/accuracy.md">How well does it work?</a></strong><br>Results on real problems.</td>
   </tr>
 </table>
 
