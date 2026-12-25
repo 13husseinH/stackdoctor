@@ -176,7 +176,8 @@ def test_why_says_that_another_program_has_the_port(project: Project) -> None:
         project.write(a={})
         assert project.up().returncode == 0
         project.write(a={}, b={"ports": [f"127.0.0.1:{port}:80"]})
-        assert project.up().returncode != 0
+        # A new container: on Linux, Docker starts the one that failed without any network.
+        assert project.docker("compose", "up", "-d", "--force-recreate", "b").returncode != 0
         text = "\n".join(format_explanation(explain(discover(project.directory))))
 
     assert "b - port already in use" in alone
