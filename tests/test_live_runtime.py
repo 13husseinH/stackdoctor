@@ -108,7 +108,9 @@ def test_a_port_that_docker_publishes_twice_is_checked_once() -> None:
         snapshot = collect(project)
         report = validate_project(project, live=snapshot)
     finally:
-        subprocess.run(["docker", "rm", "-f", name], check=True, capture_output=True, timeout=60)
+        subprocess.run(
+            ["docker", "rm", "-f", "-v", name], check=True, capture_output=True, timeout=60
+        )
 
     check_report(report)
     assert snapshot.containers["web"].published

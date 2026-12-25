@@ -7,11 +7,12 @@ the MCP server and the exit codes. First [install it](installation.md).
 |---|---|---|
 | `stackdoctor scan` | Discovers services, ports, networks, dependencies and environment | Docker CLI |
 | `stackdoctor validate` | Checks the configuration for integration problems; `--live` also checks the running containers | Docker CLI (and a running project for `--live`) |
-| `stackdoctor mcp` | Serves the same tools to MCP clients such as Claude or HolmesGPT | Docker CLI |
+| `stackdoctor why` | Experimental: shows what probably broke first in a running project | Docker CLI and a running project |
+| `stackdoctor mcp` | Serves `scan` and `validate` to MCP clients such as Claude or HolmesGPT | Docker CLI |
 | [GitHub Action](github-action.md) | Runs `validate` in a workflow, with annotations and a job summary | A Linux runner |
 
-All of them are read-only and have `--help`. `scan` and `validate` take the project
-directory as an optional argument (default: the current directory); `mcp` takes the
+All of them are read-only and have `--help`. `scan`, `validate` and `why`
+take the project directory as an optional argument (default: the current directory); `mcp` takes the
 allowed roots instead.
 
 `stackdoctor diagnose` was [removed in 2.0](benchmark.md).
@@ -209,9 +210,52 @@ service's networks, with short-lived, hardened probe containers that receive
 no credentials. See [live-checks.md](live-checks.md) for what is collected
 and the limits.
 
+## What broke first
+
+`stackdoctor why` is experimental: its output and its behavior can change.
+
+```bash
+stackdoctor why                 # project in the current directory
+stackdoctor why path/to/project
+```
+
+It reads the state and the newest 1,000 log lines of every container of the project, also
+of those that are running or healthy, and shows at most 40 lines:
+
+- **The likely first failure**, with its log line, the setting it is about, and what to
+  check next. An error that follows from a failure in another service is listed
+  under "Affected". The connections come from `depends_on`, the
+  environment variables and the host names in the log lines.
+- **"Not clear"**, with at most three candidates, if several errors don't explain each other
+  or if none is specific.
+- **What couldn't be checked**, for example a log that Docker cannot read.
+
+It also looks for the cause on the other side of a failed connection. A login that fails
+because a setup script in the database container had an error is shown as a failure of the
+database, and so is a database that does not exist. A container that Docker could not start
+counts as a failure. Docker Desktop gives no reason when a host port is in use, so `why`
+tries the published ports of a container that was never started. That can also be a container
+that you only created, with `docker compose create`.
+
+It leaves out errors that are over: when the program says later that it reached the same
+server, when a newer run of the container works, or when an app stopped retrying after the
+server became ready. It cannot see a problem that no log line and no container state shows,
+and an optional feature that logs an error can look like a failure.
+
+It is read-only (`docker ps`, `docker context inspect`, `docker inspect` with
+[selected fields](live-checks.md#what-is-collected) and `docker logs`) and offline. The
+only connections it opens are to those ports, at `127.0.0.1` or `::1`, without sending anything. Log lines
+are untrusted text: they are never run, terminal codes are removed, and recognized secrets
+are hidden, with [the same limits](live-checks.md#what-is-collected) as the error lines of
+`--live`. Read the output before you share it. The MCP server doesn't offer this command,
+because its results go to an AI app.
+
+The exit code is 0 whatever it finds, 3 if the project could not be read, and 4 if Docker
+could not be reached.
+
 ## What leaves your machine
 
-`scan`, `validate` and `--live` send nothing: no telemetry, no AI, no account. They run
+`scan`, `validate`, `--live` and `why` send nothing: no telemetry, no AI, no account. They run
 your own `docker compose` and `docker`. Four things can still use the network:
 
 - **Compose itself**, if your project includes files from a Git repository or a registry.

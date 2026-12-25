@@ -6,6 +6,7 @@ they start their own small projects, which only sleep, and remove them.
 
 import json
 import secrets
+import socket
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -19,6 +20,7 @@ from stackdoctor.evidence import check_report
 from stackdoctor.live import collect
 from stackdoctor.models import ValidationReport
 from stackdoctor.validation import validate_project
+from stackdoctor.why import explain, format_explanation
 
 pytestmark = pytest.mark.runtime
 
@@ -26,6 +28,8 @@ SLEEP = {
     "image": POSTGRES_IMAGE,
     "entrypoint": ["sleep", "120"],
     "init": True,
+    # Instead of the image's unnamed volume, which `down` leaves when a container was replaced.
+    "tmpfs": ["/var/lib/postgresql/data"],
     "labels": {TEST_LABEL: "runtime"},
 }
 
@@ -159,3 +163,24 @@ def test_starts_that_wait_or_were_not_asked_for(project: Project) -> None:
         ("SD202", "db"),
         ("SD201", "web"),
     ]
+
+
+def test_why_says_that_another_program_has_the_port(project: Project) -> None:
+    """Docker on Linux keeps the reason. Docker Desktop does not, so the port is tried."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        port = server.getsockname()[1]
+        project.write(b={"ports": [f"127.0.0.1:{port}:80"]})
+        assert project.up().returncode != 0
+        alone = "\n".join(format_explanation(explain(discover(project.directory))))
+        # Compose may not start `a` at all if `b` fails in the same `up`.
+        project.write(a={})
+        assert project.up().returncode == 0
+        project.write(a={}, b={"ports": [f"127.0.0.1:{port}:80"]})
+        # A new container: on Linux, Docker starts the one that failed without any network.
+        assert project.docker("compose", "up", "-d", "--force-recreate", "b").returncode != 0
+        text = "\n".join(format_explanation(explain(discover(project.directory))))
+
+    assert "b - port already in use" in alone
+    assert "Likely first failure: b - port already in use" in text
+    assert "address already in use" in text
+    assert f"services.b.ports: {port}:80" in text

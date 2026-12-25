@@ -41,6 +41,7 @@ from stackdoctor.validation import (
     result_line,
     validate_project,
 )
+from stackdoctor.why import explain, format_explanation
 
 app = typer.Typer(
     name="stackdoctor",
@@ -330,6 +331,37 @@ def validate(
         raise typer.Exit(code=EXIT_LIVE_UNAVAILABLE)
     if fails(report, fail_on):
         raise typer.Exit(code=EXIT_FINDINGS)
+
+
+@app.command()
+def why(
+    path: ProjectPath = Path("."),
+    files: ComposeFiles = None,
+    timeout: Timeout = DEFAULT_TIMEOUT_SECONDS,
+    live_timeout: Annotated[
+        float,
+        typer.Option(
+            min=1.0,
+            max=MAX_TIMEOUT_SECONDS,
+            help="Total seconds allowed for reading the containers and their logs.",
+        ),
+    ] = DEFAULT_BUDGET_SECONDS,
+) -> None:
+    """Experimental: show what probably broke first in a running project.
+
+    Read-only and offline. Reads the state and the newest log lines of all of the
+    project's containers, and shows the likely first failure with its evidence.
+    Recognized secrets are hidden. Exits with 0 whatever it finds, 3 if the project could
+    not be discovered, and 4 if Docker could not be reached.
+    """
+    project = _discover_or_exit(path, files, timeout)
+    try:
+        result = explain(project, timeout=timeout, budget=live_timeout)
+    except LiveUnavailableError as error:
+        _print_error(str(error))
+        raise typer.Exit(code=EXIT_LIVE_UNAVAILABLE) from None
+    for line in format_explanation(result):
+        typer.echo(_printable(line))
 
 
 # `--help` is not special here: it gets the same message as everything else.

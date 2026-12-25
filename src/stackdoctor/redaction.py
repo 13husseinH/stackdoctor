@@ -22,7 +22,7 @@ import os
 import re
 import string
 import unicodedata
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple, Self
 from urllib.parse import quote, unquote
@@ -182,7 +182,8 @@ _ORDINARY_VALUE = re.compile(r"[a-z]{1,12}|\d+|[A-Za-z][A-Za-z0-9+.\-]*://.*", r
 
 def is_sensitive_key(key: str) -> bool:
     """Whether a variable or field with this name can hold a secret."""
-    return _is_always_sensitive(key) or _is_sensitive_unless_url(key)
+    segments = _segments(key)
+    return _is_always_sensitive(segments) or _is_sensitive_unless_url(segments)
 
 
 def _segments(key: str) -> list[str]:
@@ -192,16 +193,14 @@ def _segments(key: str) -> list[str]:
     return [word for word in words if word]
 
 
-def _is_sensitive_unless_url(key: str) -> bool:
-    segments = _segments(key)
+def _is_sensitive_unless_url(segments: Sequence[str]) -> bool:
     compact = "".join(segments)
     return any(word in compact for word in _SENSITIVE_UNLESS_URL_SUBSTRINGS) or any(
         word in _SENSITIVE_UNLESS_URL_SEGMENTS for word in segments
     )
 
 
-def _is_always_sensitive(key: str) -> bool:
-    segments = _segments(key)
+def _is_always_sensitive(segments: Sequence[str]) -> bool:
     compact = "".join(segments)
     if any(word in compact for word in _SENSITIVE_SUBSTRINGS):
         return True
@@ -403,6 +402,7 @@ def _key_values(text: str, urls: Iterable[_Url]) -> Iterator[_Span]:
     """The values of sensitive keys, except what looks like a key in a URL's login or host."""
     skipped = iter(urls)
     url = next(skipped, None)
+    sensitive: dict[str, bool] = {}  # a log repeats the same few words
     position = 0
     while match := _KEY_SEPARATOR.search(text, position):
         position = match.end()
@@ -411,7 +411,10 @@ def _key_values(text: str, urls: Iterable[_Url]) -> Iterator[_Span]:
         if url is not None and url.start <= match.start():
             position = url.end
             continue
-        if not is_sensitive_key(match["key"]):
+        key = match["key"]
+        if key not in sensitive:
+            sensitive[key] = is_sensitive_key(key)
+        if not sensitive[key]:
             continue
         if match["sep"] is None:
             is_option = text.startswith("--", max(match.start() - 2, 0))
@@ -519,6 +522,8 @@ _TERMINAL_CODE = re.compile(
 
 def plain_text(text: str) -> str:
     """Without terminal codes and invisible characters. Other control characters become spaces."""
+    if text.isprintable():
+        return text
     text = _TERMINAL_CODE.sub("", text)
     return "".join(
         char if char.isprintable() else "" if unicodedata.category(char) == "Cf" else " "
@@ -666,7 +671,7 @@ def redact_environment(environment: Mapping[str, str | None]) -> dict[str, str |
         if value is None or value == "":
             redacted[key] = value
         elif is_sensitive_key(key):
-            address = None if _is_always_sensitive(key) else _address_only(value)
+            address = None if _is_always_sensitive(_segments(key)) else _address_only(value)
             redacted[key] = address or REDACTED
         else:
             redacted[key] = redact_text(value, one_value=True)
