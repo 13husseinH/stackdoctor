@@ -1,17 +1,15 @@
 """Draw the README's pictures into docs/assets/readme/.
 
 All of them share the logo's idea: a working connection has a heartbeat, a
-broken one is a flat line. The terminal picture shows the output of a real
-`stackdoctor validate` run on scripts/demo, so this needs the Docker CLI with
-Compose. Run it again after changing that output:
+broken one is a flat line. The terminal picture shows scripts/demo/output.txt, the
+output of a real `stackdoctor why` that scripts/demo/run.sh saved. Run this again
+after changing it:
 
     uv run python scripts/render_readme.py
 
 Pictures come in a light and a dark version. PyPI always shows the light one.
 """
 
-import subprocess
-import sys
 import textwrap
 from dataclasses import dataclass
 from html import escape
@@ -87,34 +85,41 @@ def banner(theme: Theme) -> str:
     return svg(840, 178, "StackDoctor. Healthy containers. Broken connections?", body, MOTION)
 
 
-def container(theme: Theme, x: int, y: int, name: str) -> str:
+def container(theme: Theme, x: int, y: int, name: str, state: str, *, first: bool = False) -> str:
+    edge = theme.bad if first else theme.ink
     return f"""
   <g transform="translate({x} {y})">
-    <rect width="216" height="112" rx="16" fill="{theme.panel}" stroke="{theme.ink}" stroke-width="4"/>
-    <text class="mono" x="24" y="49" font-size="34" font-weight="700" fill="{theme.ink}">{name}</text>
-    <circle class="led" cx="34" cy="80" r="8" fill="{theme.good}"/>
-    <text x="52" y="89" font-size="27" fill="{theme.good}">healthy</text>
+    <rect width="216" height="92" rx="16" fill="{theme.panel}" stroke="{edge}" stroke-width="4"/>
+    <text class="mono" x="22" y="40" font-size="31" font-weight="700" fill="{theme.ink}">{name}</text>
+    <circle class="led" cx="31" cy="65" r="8" fill="{theme.bad}"/>
+    <text x="48" y="74" font-size="26" fill="{theme.bad}">{state}</text>
   </g>"""
 
 
 def story(theme: Theme) -> str:
     line = 'fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"'
-    beat = "M250 252H338l12-12 12 12h14l15-34 20 68 16-34h16l12-10 12 10H590"
-    body = f"""{container(theme, 26, 20, "api")}{container(theme, 598, 20, "db")}
-  <text class="mono" x="420" y="38" font-size="28" font-weight="600" text-anchor="middle" fill="{theme.bad}">localhost:5432</text>
-  <path d="M250 76H392" {line} stroke="{theme.bad}"/>
-  <path d="M452 76H590" {line} stroke="{theme.line}" stroke-dasharray="1 15"/>
-  <g class="cross"><path d="M408 62l28 28m0-28l-28 28" {line} stroke="{theme.bad}"/></g>
-  <text x="420" y="131" font-size="27" text-anchor="middle" fill="{theme.bad}">that is api itself</text>
-{container(theme, 26, 196, "api")}{container(theme, 598, 196, "db")}
-  <text class="mono" x="420" y="206" font-size="28" font-weight="600" text-anchor="middle" fill="{theme.good}">db:5432</text>
-  <path d="{beat}" {line} stroke="{theme.good}" opacity=".45"/>
-  <path class="run" d="{beat}" pathLength="100" {line} stroke="{theme.good}"/>
-  <text x="420" y="312" font-size="27" text-anchor="middle" fill="{theme.good}">connected</text>"""
+    paths = (
+        "M250 165H264q12 0 12-12V74q0-12 12-12H300",
+        "M250 165H300",
+        "M250 165H264q12 0 12 12V256q0 12 12 12H300",
+        "M536 62H590",
+    )
+    links = "".join(f'\n  <path d="{path}" {line} stroke="{theme.bad}"/>' for path in paths)
+    boxes = (
+        container(theme, 26, 119, "db", "failed first", first=True)
+        + container(theme, 312, 16, "api", "no db")
+        + container(theme, 312, 119, "worker", "no db")
+        + container(theme, 312, 222, "scheduler", "no db")
+        + container(theme, 598, 16, "web", "waits for api")
+    )
+    body = f"""{boxes}{links}
+  <text class="mono" x="706" y="184" font-size="24" font-weight="600" text-anchor="middle" fill="{theme.ink}">stackdoctor why</text>
+  <text x="706" y="236" font-size="34" font-weight="700" text-anchor="middle" fill="{theme.good}">look at db</text>
+  <path class="run" d="M598 276H652l12-12 12 12h10l12-26 16 52 12-26h14l10-8 10 8H814" pathLength="100" {line} stroke="{theme.good}"/>
+  <path d="M598 276H652l12-12 12 12h10l12-26 16 52 12-26h14l10-8 10 8H814" {line} stroke="{theme.good}" opacity=".45"/>"""
     title = (
-        "Two pairs of containers, api and db, all marked healthy. In the first pair api looks "
-        "for the database at localhost:5432, which is api itself, and the line between them is "
-        "broken. In the second pair it uses db:5432 and the line has a heartbeat."
+        "Five containers that all have a problem. db failed first. api, worker and scheduler "
+        "have no database, and web waits for api. stackdoctor why says: look at db."
     )
     return svg(840, 330, title, body, MOTION)
 
@@ -183,20 +188,10 @@ def steps(theme: Theme) -> str:
     return svg(840, 170, title, "\n".join(parts))
 
 
-def run_demo() -> list[str]:
-    """The real output, wrapped at word boundaries as in a narrow terminal."""
-    result = subprocess.run(
-        [sys.executable, "-m", "stackdoctor", "validate"],
-        cwd=DEMO,
-        capture_output=True,
-        encoding="utf-8",
-        check=False,
-    )
-    # The finding is a warning, so the exit code is 0.
-    if result.returncode != 0 or "SD104" not in result.stdout:
-        raise SystemExit(f"unexpected result (exit {result.returncode}):\n{result.stderr}")
+def demo_output() -> list[str]:
+    """The saved output, wrapped at word boundaries as in a narrow terminal."""
     lines: list[str] = []
-    for line in result.stdout.rstrip("\n").splitlines():
+    for line in (DEMO / "output.txt").read_text(encoding="utf-8").rstrip("\n").splitlines():
         indent = " " * (len(line) - len(line.lstrip()))
         lines += textwrap.wrap(line, COLUMNS, subsequent_indent=indent, break_on_hyphens=False) or [
             ""
@@ -206,7 +201,7 @@ def run_demo() -> list[str]:
 
 def terminal(output: list[str]) -> str:
     size, height, char = 21, 31, 12.65
-    command = "stackdoctor validate"
+    command = "stackdoctor why"
     width, bottom = 840, 84 + (len(output) + 2) * height
     typing = 1.4
     rows = [
@@ -238,16 +233,16 @@ def terminal(output: list[str]) -> str:
     .show { animation: show .01s linear both; }
     @keyframes show { from { opacity: 0; } to { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { .show { animation: none; } }"""
-    title = "Terminal: stackdoctor validate. " + " ".join(" ".join(output).split())
+    title = "Terminal: stackdoctor why. " + " ".join(" ".join(output).split())
     return svg(width, bottom, title, "\n".join(rows), style)
 
 
 def main() -> None:
     OUTPUT.mkdir(parents=True, exist_ok=True)
     pictures = {f"icon-{name}": icon(name) for name in ICONS}
-    pictures["demo"] = terminal(run_demo())
+    pictures["why-demo"] = terminal(demo_output())
     for theme in THEMES:
-        for name, draw in (("banner", banner), ("story", story), ("steps", steps)):
+        for name, draw in (("banner", banner), ("why-story", story), ("steps", steps)):
             pictures[f"{name}-{theme.name}"] = draw(theme)
     for name, picture in pictures.items():
         (OUTPUT / f"{name}.svg").write_text(picture, encoding="utf-8", newline="\n")

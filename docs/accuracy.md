@@ -1,10 +1,14 @@
 # How well does it work?
 
-StackDoctor finds a small part of real Compose problems. Most of them have a cause it
+There are two kinds of tests here: for `validate` and `--live`, and for the experimental
+[`why`](#what-broke-first). They used different problems and rules, so their numbers cannot be
+compared.
+
+`validate` finds a small part of real Compose problems. Most of them have a cause it
 cannot see, or need a check it does not have. It is built to say "couldn't check"
 rather than guess, but it can still be wrong. Both are measured here.
 
-## Real problems
+## Real problems, with `validate`
 
 It was run on 60 problems that people had reported on GitHub and Stack Overflow, each
 with a confirmed fix, in two rounds of 30. StackDoctor checked each project twice: broken and fixed.
@@ -54,7 +58,7 @@ it found no connection to check, and said so.
 
 ## Limits of these numbers
 
-- 60 cases are few, so read the numbers as rough.
+- They are only about `validate` and `--live`. 60 cases are few, so read the numbers as rough.
 - The cases were found by searching for 20 common error messages, mostly about
   connections and logins. Other kinds of Compose problems were not tested.
 - One person, who knew the rules, chose, grouped and scored the cases.
@@ -64,6 +68,47 @@ it found no connection to check, and said so.
 - The cases for `--live` were rebuilt with stand-in apps, and missing files were replaced
   by empty ones.
 - The cases contain other people's code, so they are not published here.
+
+## What broke first
+
+[`stackdoctor why`](usage.md#what-broke-first) is experimental. It was tested twice on other
+problems from GitHub and Stack Overflow with a known fix, rebuilt as small projects. The right
+service and log line were written down before any tool ran, and the code was frozen before the
+cases were chosen. Each tool ran once per case.
+
+| Test | `why` | Last 40 lines of `docker compose logs` | compose-pulse 0.5.0 | False alarms of `why` |
+|---|---|---|---|---|
+| First, [`e434e51`](https://github.com/13husseinH/stackdoctor/commit/e434e51) | 12 of 15 | 6 of 15 | 4 of 15 | 0 of 15 fixed versions |
+| Second, [`5d3d019`](https://github.com/13husseinH/stackdoctor/commit/5d3d019), as in 2.1.0 | 5 of 7 | 5 of 7 | 2 of 7 | 0 of 7 fixed versions |
+
+`why` and compose-pulse had to show the right log line and name the right service. `why` could also
+say "Not clear" and list the right one among at most three, as in two of its five passes in the
+second test. The logs only had to contain the right line: they don't say which one it is.
+
+**In the second test `why` only tied with the logs.** It passed the rule for that test, at least
+5 of 7 and no false alarm, with nothing to spare.
+
+**Missed in the first test:** a setup script that failed inside the database container, a missing
+database, and a host port in use. The code was then changed for these, so the first 15 cases are no
+fair test of 2.1.0.
+
+**Missed in the second test:**
+
+- The setup scripts of a database did not exist. `why` blamed the app that later missed a table
+  ([#97](https://github.com/13husseinH/stackdoctor/issues/97)).
+- php-fpm listened only on 127.0.0.1. `why` showed the right line, but named nginx
+  ([#98](https://github.com/13husseinH/stackdoctor/issues/98)).
+
+**Dropped from the second test:** it was planned with 10 cases, 7 of them to pass, and shortened to 7
+before any tool ran on a new case. The first 7 working ones in a fixed order were used. A PHP
+database error was dropped because no container logs it, and no usable case was found for running
+out of memory.
+
+**Limits:** the samples are small. The cases are rebuilt, with stand-ins for the apps, not the original
+projects. The same author wrote the command, chose and rebuilt the cases, and scored them. Problems
+that no container logs were left out, and `why` cannot see them.
+
+## A clean result
 
 A clean result means that StackDoctor's [rules](usage.md#rules) found nothing. It does not
 mean that the project works. The report says how many connections were checked, and which

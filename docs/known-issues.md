@@ -59,3 +59,16 @@ secrets, with equality labels instead of values.
 - **Why it is left:** hiding these would also hide many ordinary values.
 - **Avoiding it:** percent-encode special characters in URL passwords, as the
   URL standard requires, or use a separate `*_PASSWORD` variable.
+
+## What `why` gets wrong
+
+- **A setup script that doesn't exist, then a missing table:** the app is blamed instead of the
+  database ([#97](https://github.com/13husseinH/stackdoctor/issues/97)).
+- **A server that listens only on 127.0.0.1:** the client is named instead of the server
+  ([#98](https://github.com/13husseinH/stackdoctor/issues/98)).
+- **A second start after a busy host port, on Linux:** Docker 29.4 then starts the same container
+  without any network and reports success, so `why` sees a running container.
+  `docker compose up -d --force-recreate` shows the error again.
+
+- **Why it is left:** the command is experimental. Changing it needs new test cases, because the
+  measured results belong to the code as it is.

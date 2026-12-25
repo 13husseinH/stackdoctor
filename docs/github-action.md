@@ -29,13 +29,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: 13husseinH/stackdoctor@v2.0.0
+      - uses: 13husseinH/stackdoctor@v2.1.0
         with:
           path: deploy            # the directory with compose.yaml
 ```
 
 **Pin a release tag or, better, a full commit SHA**, for example
-`13husseinH/stackdoctor@<commit-sha> # v2.0.0`. There is no moving `v1`
+`13husseinH/stackdoctor@<commit-sha> # v2.1.0`. There is no moving `v1`
 tag. A commit SHA cannot be moved by anyone, so the code you reviewed is the
 code that runs.
 
@@ -72,7 +72,7 @@ Start the project first; the action only looks at it:
 ```yaml
       - name: Start the stack
         run: docker compose --project-directory deploy up -d --wait
-      - uses: 13husseinH/stackdoctor@v2.0.0
+      - uses: 13husseinH/stackdoctor@v2.1.0
         with:
           path: deploy
           live: "true"
