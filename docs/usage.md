@@ -184,6 +184,7 @@ that fails at runtime.
 | SD110 | An address, number or boolean with quotes that became part of the value (`- PORT="80"`) | warning |
 | SD111 | `$$NAME` in a health check that runs without a shell (`["CMD", ...]`) | warning |
 | SD112 | A service in another one's network (`network_mode: service:...`) that has `ports` of its own, or that others call by its own name | error |
+| SD113 | The `postgres` image from version 18 with a volume at `/var/lib/postgresql/data`, where it does not start | error |
 
 Each one is documented with its runtime symptom and the limits of its
 detection in [fault-scenarios.md](fault-scenarios.md). All but SD110 and SD111

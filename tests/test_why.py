@@ -462,6 +462,19 @@ def test_data_from_another_version_is_not_called_a_wrong_setting(line: str) -> N
     assert "api: connection refused, because of db" in text
 
 
+def test_postgres_18_with_a_volume_at_the_old_path_says_where_it_belongs() -> None:
+    line = "Error: in 18+, these Docker images are configured to store database data in a"
+    data = {"type": "volume", "source": "data", "target": "/var/lib/postgresql/data"}
+    db = {"status": "restarting", "exit_code": 1, "restart_count": 5, "log": log((3, line))}
+    docker = Docker(api={"log": log((61, REFUSED))}, db=db)
+
+    text = shown(project(api=APP, db={**DB, "image": "postgres:18", "volumes": [data]}), docker)
+
+    assert "Likely first failure: db - a setting was not accepted" in text
+    assert "setting: services.db.image = postgres:18" in text
+    assert "next: For a new volume, mount it at /var/lib/postgresql." in text
+
+
 def test_a_database_that_the_app_then_created_is_no_failure() -> None:
     lines = [(20, f"Error: {AUTHOR}"), (21, "Created database 'author'"), (22, "listening on 80")]
 

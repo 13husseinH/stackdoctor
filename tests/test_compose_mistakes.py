@@ -1,4 +1,4 @@
-"""SD109 to SD112: host ports, quotes, `$$VAR` and shared networks."""
+"""SD109 to SD113: host ports, quotes, `$$VAR`, shared networks and PostgreSQL 18."""
 
 import time
 from typing import Any
@@ -315,3 +315,71 @@ def test_a_sharer_out_of_reach_is_reported_once() -> None:
     report = validate_project(parse_compose_config({"name": "demo", "services": services}))
 
     assert [f.rule_id for f in report.findings] == ["SD102"]
+
+
+# --- SD113: PostgreSQL 18 or later with a volume at the old path -------------------------------
+
+OLD_PATH = "/var/lib/postgresql/data"
+
+
+def postgres(tag: str = ":18", *targets: str, **more: Any) -> dict[str, Any]:
+    volumes = [
+        {"type": "volume", "source": f"v{index}", "target": target}
+        for index, target in enumerate(targets or [OLD_PATH])
+    ]
+    login = {"POSTGRES_PASSWORD": SECRET, **more.pop("environment", {})}
+    return {"image": f"postgres{tag}", "environment": login, "volumes": volumes, **more}
+
+
+@pytest.mark.parametrize(
+    "db",
+    [
+        postgres(":18"),
+        postgres(":18.1-alpine"),
+        postgres(":19beta1"),
+        postgres(":18@sha256:" + "0" * 64),
+        postgres(":18", OLD_PATH + "/"),
+        postgres(":18", image="registry.example:5000/library/postgres:18"),
+        postgres(":18", command=["-c", "shared_buffers=256MB"]),
+        postgres(":18", volumes=None, tmpfs=[f"{OLD_PATH}:size=64m"]),
+        postgres(":18", volumes=None, tmpfs=OLD_PATH),
+    ],
+)
+def test_postgres_18_refuses_a_volume_at_the_old_path(db: dict[str, Any]) -> None:
+    [finding] = findings("SD113", db=db)
+
+    assert finding.severity is Severity.ERROR
+    assert finding.service == "db"
+    assert OLD_PATH in finding.message
+    # Moving the mount of a volume with data does not upgrade it.
+    assert "make a backup first" in (finding.hint or "")
+    assert [ref.path for ref in finding.evidence] == [
+        ("services", "db", "image"),
+        ("services", "db", "mounts_old_postgres_path"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "db",
+    [
+        postgres(":17"),
+        postgres(":9.6"),
+        postgres(""),  # any version, perhaps an old one that was pulled long ago
+        postgres(":latest"),
+        postgres(":alpine3.23"),
+        postgres(":18", "/var/lib/postgresql"),
+        postgres(":18", "/var/lib/postgresql/18/docker"),
+        postgres(":18", "/var/lib/postgresql", OLD_PATH),  # the first may already have data
+        postgres(":18", "/var/lib/postgresql/data-old"),
+        postgres(":18", environment={"PGDATA": OLD_PATH}),
+        postgres(":18", environment={"PGDATA": f"{OLD_PATH}/pgdata"}),
+        postgres(":18", image="postgis/postgis:18-3.6"),
+        postgres(":18", image="example/postgres:18"),
+        postgres(":18", build={"context": "."}),
+        postgres(":18", entrypoint=["sh", "/start.sh"]),
+        postgres(":18", scale=0),
+        postgres(":18", volumes=None),
+    ],
+)
+def test_postgres_volumes_that_can_work(db: dict[str, Any]) -> None:
+    assert findings("SD113", db=db) == []
