@@ -88,6 +88,9 @@ second test. The logs only had to contain the right line: they don't say which o
 **In the second test `why` only tied with the logs.** It passed the rule for that test, at least
 5 of 7 and no false alarm, with nothing to spare.
 
+**Version 2.2.0 was not tested again.** It changes how `why` reads failed setup scripts, data from
+another database version and refused logins, so these numbers describe the code before it.
+
 **Missed in the first test:** a setup script that failed inside the database container, a missing
 database, and a host port in use. The code was then changed for these, so the first 15 cases are no
 fair test of 2.1.0.
@@ -95,7 +98,7 @@ fair test of 2.1.0.
 **Missed in the second test:**
 
 - The setup scripts of a database did not exist. `why` blamed the app that later missed a table
-  ([#97](https://github.com/13husseinH/stackdoctor/issues/97), fixed after 2.1.0).
+  ([#97](https://github.com/13husseinH/stackdoctor/issues/97), fixed in 2.2.0).
 - php-fpm listened only on 127.0.0.1. `why` showed the right line, but named nginx
   ([#98](https://github.com/13husseinH/stackdoctor/issues/98)).
 

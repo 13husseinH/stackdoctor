@@ -36,7 +36,7 @@ uvx --from stackdoctor-cli stackdoctor why
 
 <p align="center">Real output of a <a href="https://github.com/13husseinH/stackdoctor/blob/main/scripts/demo/run.sh">demo project</a>: PostgreSQL went from 16 to 17, but its data volume is still from 16.</p>
 
-**`why` is experimental.** On rebuilt real problems it was right in 12 of 15 cases, then in 5 of 7, without a false alarm on the fixed versions. In the second test it only tied with reading the last 40 log lines, which also got 5 of 7. [Both tests, and what it missed](https://github.com/13husseinH/stackdoctor/blob/main/docs/accuracy.md#what-broke-first).
+**`why` is experimental.** On rebuilt real problems it was right in 12 of 15 cases, then in 5 of 7, without a false alarm on the fixed versions. In the second test it only tied with reading the last 40 log lines, which also got 5 of 7. Both tests were before 2.2.0, which changes some of its answers. [The results, and what it missed](https://github.com/13husseinH/stackdoctor/blob/main/docs/accuracy.md#what-broke-first).
 
 Not running yet? `validate` checks the Compose files and starts nothing:
 
@@ -57,7 +57,7 @@ uvx --from stackdoctor-cli stackdoctor validate
   </tr>
   <tr>
     <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-network.svg" alt="" width="40" height="40"><br><strong>No shared network</strong><br>The services cannot see each other.</td>
-    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-login.svg" alt="" width="40" height="40"><br><strong>PostgreSQL login mismatch</strong><br>Different user, password or database.</td>
+    <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-login.svg" alt="" width="40" height="40"><br><strong>Login mismatch</strong><br>PostgreSQL, MySQL, MariaDB or RabbitMQ.</td>
   </tr>
   <tr>
     <td width="420" valign="top"><img src="https://raw.githubusercontent.com/13husseinH/stackdoctor/main/docs/assets/readme/icon-health.svg" alt="" width="40" height="40"><br><strong>Missing health check</strong><br>A service waits for one that does not exist.</td>

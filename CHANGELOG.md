@@ -7,20 +7,28 @@ this repository.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-28
+
+A project that passed with 2.1.0 can now fail, because of new errors from SD106, SD113 and SD115.
+
 ### Added
 
 - SD113, an error: the `postgres` image from version 18 with a volume at
-  `/var/lib/postgresql/data`, where it does not start. A project that passed can now fail (#104).
+  `/var/lib/postgresql/data`, where it does not start (#104).
 - SD114, a warning: the `mysql` or `mariadb` image without a root password. With an empty volume,
   it does not start (#105).
 - SD115: a login that the `mysql`, `mariadb` or `rabbitmq` image does not accept. A different
-  password is an error, so a project that passed can now fail. An unknown user is a warning.
-  Logins to customized servers are listed as not checked (`customized_server`).
+  password is an error, an unknown user a warning. Logins to customized servers are listed as
+  not checked, with the new reason `customized_server` in the JSON report (#108).
+
+### Changed
+
+- `why` names the settings that differ when MySQL, MariaDB or RabbitMQ refuses a login (#108).
 
 ### Fixed
 
 - SD106 and SD108 also compare logins in URLs that name a driver, such as
-  `postgresql+asyncpg://`. A project that passed can now fail (#107).
+  `postgresql+asyncpg://` (#107).
 - `why` names the database, not the app, when a table is missing because the database's setup
   script doesn't exist, and says how to correct it, also for MySQL and MariaDB (#97).
 - `why` says that the data is from another version when a database refuses the volume of
@@ -411,7 +419,8 @@ See the [known issues of 1.1](https://github.com/13husseinH/stackdoctor/blob/v1.
 projects, and gpt-oss on Groq often failing to submit a no-problem answer,
 are left for after v1.0.
 
-[Unreleased]: https://github.com/13husseinH/stackdoctor/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/13husseinH/stackdoctor/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v2.2.0
 [2.1.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v2.1.0
 [2.0.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v2.0.0
 [1.1.0]: https://github.com/13husseinH/stackdoctor/releases/tag/v1.1.0
