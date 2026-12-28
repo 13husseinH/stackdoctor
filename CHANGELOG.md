@@ -16,6 +16,8 @@ this repository.
 
 ### Fixed
 
+- SD106 and SD108 also compare logins in URLs that name a driver, such as
+  `postgresql+asyncpg://`. A project that passed can now fail.
 - `why` names the database, not the app, when a table is missing because the database's setup
   script doesn't exist, and says how to correct it, also for MySQL and MariaDB (#97).
 - `why` says that the data is from another version when a database refuses the volume of

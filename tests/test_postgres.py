@@ -90,6 +90,12 @@ def test_label_field_only_accepts_labels() -> None:
         ({"DATABASE_URL": f"postgres://app:{PW_B}@db:5432/app"}, [("SD106", "error", "api")]),
         ({"DATABASE_URL": f"postgresql://app:{PW_A}@db:5432/app"}, []),
         ({"DB_HOST": "db", "DB_USER": "app", "DB_PASSWORD": PW_B}, [("SD106", "error", "api")]),
+        # A URL for SQLAlchemy also names the driver.
+        (
+            {"DATABASE_URL": f"postgresql+asyncpg://app:{PW_B}@db:5432/app"},
+            [("SD106", "error", "api")],
+        ),
+        ({"DATABASE_URL": f"postgresql+asyncpg://app:{PW_A}@db:5432/app"}, []),
         ({"db_host": "db:5432", "db_user": "app", "db_passwd": PW_A}, []),
         ({"DATABASE_URL": "postgres://app@db:5432/app"}, []),  # no password to compare
         ({"DB_HOST": "db", "DB_USER": "app"}, []),
