@@ -456,7 +456,11 @@ _NO_DATABASE = re.compile(
 _SETUP_FILE = re.compile(r"/docker-entrypoint-(?:initdb|startdb)\.d/")
 _SETUP_STEP = re.compile(rf"\b(?:running|sourcing|executing) {_SETUP_FILE.pattern}")
 # Docker makes an empty folder for a mounted file that does not exist.
-_NO_SETUP_FILE = re.compile(rf"{_SETUP_FILE.pattern}[^:]+: (?:error: .{{1,60}}: )?Is a directory")
+_NO_SETUP_FILE = re.compile(
+    rf"{_SETUP_FILE.pattern}[^:]+: (?:error: .{{1,60}}: )?Is a directory"
+    # MySQL and MariaDB do not name the file.
+    r"|^ERROR: Can't (?:initialize batch_readline|read from a directory 'stdin')"
+)
 _SETUP_DONE = re.compile(r"\binit process (?:complete|done)\b")
 # The server's own JSON lines, what it says about a client (a health check, or itself when
 # it stops), and what a script may repeat without harm.

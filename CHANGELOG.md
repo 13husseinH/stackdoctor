@@ -17,7 +17,7 @@ this repository.
 ### Fixed
 
 - `why` names the database, not the app, when a table is missing because the database's setup
-  script doesn't exist, and says how to correct it (#97).
+  script doesn't exist, and says how to correct it, also for MySQL and MariaDB (#97).
 - `why` says that the data is from another version when a database refuses the volume of
   another major version, not that a setting was not accepted (#100).
 

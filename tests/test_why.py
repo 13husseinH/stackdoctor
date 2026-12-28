@@ -371,6 +371,35 @@ def test_a_setup_script_that_does_not_exist_explains_a_missing_table(setup: str)
     assert "api: missing database or table, because of db" in text
 
 
+@pytest.mark.parametrize(
+    ("image", "setup"),
+    [
+        (
+            "mysql:8.4",
+            "ERROR: Can't initialize batch_readline - may be the input source is a directory or a "
+            "block device.",
+        ),
+        ("mariadb:11.8", "ERROR: Can't read from a directory 'stdin'"),
+    ],
+)
+def test_a_missing_setup_script_of_mysql_gets_the_same_advice(image: str, setup: str) -> None:
+    runs = "[Note] [Entrypoint]: running /docker-entrypoint-initdb.d/01-schema.sql"
+    no_table = "ERROR 1146 (42S02) at line 1: Table 'shop.users' doesn't exist"
+    login = {"MYSQL_ROOT_PASSWORD": SECRET}
+    docker = Docker(
+        api={"log": log((61, no_table))}, db={"log": log((3, runs), (4, setup), (31, READY))}
+    )
+    compose = project(
+        api={"image": "x/api", "environment": {"DB_HOST": "db"}},
+        db={"image": image, "environment": login},
+    )
+
+    text = shown(compose, docker)
+
+    assert "Likely first failure: db - missing file or program; a setup script failed" in text
+    assert "Docker makes an empty folder for a file that does not exist" in text
+
+
 def test_a_missing_table_without_a_failed_script_stays_with_the_app() -> None:
     """The app never ran its migrations."""
     server = log((3, RUNS), (4, "CREATE EXTENSION"), (5, DONE), (6, READY), (61, NO_TABLE))
