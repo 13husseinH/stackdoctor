@@ -62,8 +62,6 @@ secrets, with equality labels instead of values.
 
 ## What `why` gets wrong
 
-- **A setup script that doesn't exist, then a missing table:** the app is blamed instead of the
-  database ([#97](https://github.com/13husseinH/stackdoctor/issues/97)).
 - **A server that listens only on 127.0.0.1:** the client is named instead of the server
   ([#98](https://github.com/13husseinH/stackdoctor/issues/98)).
 - **A second start after a busy host port, on Linux:** Docker 29.4 then starts the same container

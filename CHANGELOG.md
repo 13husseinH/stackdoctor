@@ -7,6 +7,11 @@ this repository.
 
 ## [Unreleased]
 
+### Fixed
+
+- `why` names the database, not the app, when a table is missing because the database's setup
+  script doesn't exist, and says how to correct it (#97).
+
 ## [2.1.0] - 2026-12-25
 
 ### Added
