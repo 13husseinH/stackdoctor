@@ -12,12 +12,15 @@ this repository.
 - SD113, an error: the `postgres` image from version 18 with a volume at
   `/var/lib/postgresql/data`, where it does not start. A project that passed can now fail (#104).
 - SD114, a warning: the `mysql` or `mariadb` image without a root password. With an empty volume,
-  it does not start.
+  it does not start (#105).
+- SD115: a login that the `mysql`, `mariadb` or `rabbitmq` image does not accept. A different
+  password is an error, so a project that passed can now fail. An unknown user is a warning.
+  Logins to customized servers are listed as not checked (`customized_server`).
 
 ### Fixed
 
 - SD106 and SD108 also compare logins in URLs that name a driver, such as
-  `postgresql+asyncpg://`. A project that passed can now fail.
+  `postgresql+asyncpg://`. A project that passed can now fail (#107).
 - `why` names the database, not the app, when a table is missing because the database's setup
   script doesn't exist, and says how to correct it, also for MySQL and MariaDB (#97).
 - `why` says that the data is from another version when a database refuses the volume of

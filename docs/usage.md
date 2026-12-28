@@ -145,7 +145,8 @@ and when the project has `jobs` or `pre_start` steps, which are not read yet.
 **Strict checks against an old copy of the JSON Schema fail.** The schema allows
 no unknown fields or values. A copy from 1.0.1 or earlier rejects `unchecked`,
 `unchecked_count`, `checked` and `notices`, and one from 1.1.0 rejects the reasons
-`shared_variable` and `custom_dns` and the notice `remote_docker`. Update the copy.
+`shared_variable` and `custom_dns` and the notice `remote_docker`. One from 2.1.0 rejects
+the reason `customized_server`. Update the copy.
 
 ### What it checks, and what it doesn't
 
@@ -154,12 +155,12 @@ lists of Kafka brokers, and `*_HOST`, `*_ADDR` or `*_ADDRESS` variables. It read
 `*_SERVER`, `*_BROKER` and `*_HOSTNAME` only with a matching login, and judges only
 those whose name says that it is a database, a mail server or a broker (`DB_SERVER`).
 
-It checks hosts, networks, ports, health check conditions and PostgreSQL logins.
-It also checks host ports that are used twice, quotes in values, `$$NAME` in health
-checks, and shared networks. "No problems found" covers only these. It does not see:
+It checks hosts, networks, ports, health check conditions, and logins to
+PostgreSQL, MySQL, MariaDB and RabbitMQ. It also checks host ports that are used twice,
+quotes in values, `$$NAME` in health checks, and shared networks. "No problems found" covers only these. It does not see:
 
 - addresses in other settings (`PGHOST`), commands or configuration files,
-- wrong logins for other databases, such as MySQL,
+- wrong logins for other servers, such as MongoDB or Redis,
 - a wrong login in a connection string (`Username=...;Password=...`) or next to a
   `*_SERVER` variable.
 
@@ -186,6 +187,7 @@ that fails at runtime.
 | SD112 | A service in another one's network (`network_mode: service:...`) that has `ports` of its own, or that others call by its own name | error |
 | SD113 | The `postgres` image from version 18 with a volume at `/var/lib/postgresql/data`, where it does not start | error |
 | SD114 | The `mysql` or `mariadb` image without a root password (for example from an unset variable) | warning |
+| SD115 | A client whose user or password differs from what the `mysql`, `mariadb` or `rabbitmq` image creates | error (warning) |
 
 Each one is documented with its runtime symptom and the limits of its
 detection in [fault-scenarios.md](fault-scenarios.md). All but SD110 and SD111

@@ -32,6 +32,9 @@ MYSQL_IMAGE = "mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36
 MARIADB_IMAGE = (
     "mariadb:11.8@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8"
 )
+RABBITMQ_IMAGE = (
+    "rabbitmq:4-alpine@sha256:7238c0fb55d0f18f338b675113e8d09222a2bf9749cd3bccc74e88a8fae99151"
+)
 SLEEP = {
     "image": POSTGRES_IMAGE,
     "entrypoint": ["sleep", "120"],
@@ -129,6 +132,50 @@ def test_mysql_and_mariadb_without_a_root_password(project: Project, image: str)
 
     assert "password option is not specified" in project.docker("compose", "logs", "db").stdout
     assert {f.rule_id for f in project.report().findings} == {"SD114", "SD201"}
+
+
+@pytest.mark.parametrize("server", ["mysql", "mariadb", "rabbitmq"])
+def test_logins_that_the_server_rejects(project: Project, server: str) -> None:
+    right, wrong = (f"SD_FAKE_SENTINEL_{secrets.token_hex(4)}" for _ in range(2))
+    if server == "rabbitmq":
+        image, port = RABBITMQ_IMAGE, "5672"
+        environment = {"RABBITMQ_DEFAULT_USER": "shop", "RABBITMQ_DEFAULT_PASS": right}
+        ready = ["CMD", "rabbitmq-diagnostics", "-q", "check_port_listener", port]
+    else:
+        image, port = (MYSQL_IMAGE if server == "mysql" else MARIADB_IMAGE), "3306"
+        names = {"ROOT_PASSWORD": f"{right}-root", "USER": "shop", "PASSWORD": right}
+        environment = {f"{server.upper()}_{name}": value for name, value in names.items()}
+        # During the first start, the server only listens on its socket.
+        admin = "mysqladmin" if server == "mysql" else "mariadb-admin"
+        ready = ["CMD", admin, "ping", "-h", "127.0.0.1", "--silent"]
+
+    def client(user: str, password: str) -> dict[str, Any]:
+        return {"environment": {"SRV_HOST": "srv", "SRV_USER": user, "SRV_PASSWORD": password}}
+
+    logins = {"good": ("shop", right), "user": ("guest", right), "password": ("shop", wrong)}
+    project.write(
+        srv={
+            "image": image,
+            "entrypoint": None,
+            "tmpfs": [],
+            "environment": environment,
+            "healthcheck": {"test": ready, "interval": "2s", "timeout": "20s", "retries": 60},
+        },
+        **{name: client(*login) for name, login in logins.items()},
+    )
+    assert project.docker("compose", "up", "-d", "--wait").returncode == 0
+
+    def works(user: str, password: str) -> bool:
+        login = (
+            ["rabbitmqctl", "authenticate_user", user, password]
+            if server == "rabbitmq"
+            else [server, "-h", "srv", f"-u{user}", f"-p{password}", "-e", "select 1"]
+        )
+        return project.docker("compose", "exec", "-T", "srv", *login).returncode == 0
+
+    assert {name for name, login in logins.items() if works(*login)} == {"good"}
+    findings = {(f.rule_id, f.service, f.severity.value) for f in project.report().findings}
+    assert findings == {("SD115", "user", "warning"), ("SD115", "password", "error")}
 
 
 def test_ports_in_a_shared_network(project: Project) -> None:

@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from stackdoctor import rules as rules_module
 from stackdoctor.evidence import check_report, config_item
 from stackdoctor.live import Snapshot, dns_answers, live_findings, live_notices
+from stackdoctor.logins import unchecked_server_logins
 from stackdoctor.models import (
     ComposeProject,
     LiveSummary,
@@ -58,7 +59,11 @@ def validate_project(
     answered = dns_answers(live) if live is not None else frozenset()
     unchecked = tuple(
         item
-        for item in (*unchecked_connections(project), *unchecked_logins(project))
+        for item in (
+            *unchecked_connections(project),
+            *unchecked_logins(project),
+            *unchecked_server_logins(project),
+        )
         if not (item.reason == "external_network" and (item.service, item.host) in answered)
     )
     report = ValidationReport(

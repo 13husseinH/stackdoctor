@@ -70,7 +70,10 @@ _CONFIG_JSON = ("config", "--format", "json")
 # What Compose allows as a profile name.
 _PROFILE_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
 _INIT_SCRIPTS = "/docker-entrypoint-initdb.d/"
-_SERVERS = ("postgres", "mysqld", "mariadbd")
+_SERVERS = ("postgres", "mysqld", "mariadbd", "rabbitmq-server")
+# `--init-file=x.sql` in a `mysqld` command. MySQL accepts `_` for `-`.
+_INIT_FILE = re.compile(r"--init[-_]file(?:=|$)")
+_RABBITMQ_FOLDER = "/etc/rabbitmq"
 _POSTGRES_FOLDER = "/var/lib/postgresql"
 # `-p 5433`, `-c port=5433` or `--port=5433` in a `postgres` command.
 _POSTGRES_PORT = re.compile(r"(?:^| )(?:-p ?|(?:-c ?|--)port ?= ?)(\d{1,5})(?= |$)")
@@ -475,6 +478,7 @@ def _parse_service(name: str, spec: Mapping[str, Any], secret_labels: dict[str, 
             secret_labels=secret_labels,
             hidden_addresses=hidden_addresses(environment),
             has_init_scripts=_has_init_scripts(spec),
+            mounts_rabbitmq_config=_mounts_rabbitmq_config(spec),
             mounts_old_postgres_path=_mounts_old_postgres_path(spec),
             scale=_scale(spec),
             quoted_variables=quoted_variables(environment),
@@ -513,14 +517,31 @@ def _one_or_more(value: object) -> list[str]:
 
 
 def _has_init_scripts(spec: Mapping[str, Any]) -> bool:
-    """Whether something is mounted where the postgres image looks for scripts."""
+    """Whether scripts are mounted where database images look for them, or given to `mysqld`."""
+    command = spec.get("command")
+    words = command if isinstance(command, list) else []
+    return any(f"{target}/".startswith(_INIT_SCRIPTS) for target in _file_targets(spec)) or any(
+        _INIT_FILE.match(str(word)) for word in words
+    )
+
+
+def _mounts_rabbitmq_config(spec: Mapping[str, Any]) -> bool:
+    """Whether files of the rabbitmq image are replaced that can set its users."""
+    return any(
+        f"{target}/".startswith(f"{_RABBITMQ_FOLDER}/")
+        and target != f"{_RABBITMQ_FOLDER}/enabled_plugins"
+        for target in _file_targets(spec)
+    )
+
+
+def _file_targets(spec: Mapping[str, Any]) -> Iterable[str]:
+    """Where files and folders are mounted."""
     for key in ("volumes", "configs", "secrets"):
         mounts = spec.get(key)
         for mount in mounts if isinstance(mounts, list) else []:
             target = mount.get("target") if isinstance(mount, dict) else None
-            if isinstance(target, str) and f"{target}/".startswith(_INIT_SCRIPTS):
-                return True
-    return False
+            if isinstance(target, str):
+                yield target
 
 
 def _mounts_old_postgres_path(spec: Mapping[str, Any]) -> bool:

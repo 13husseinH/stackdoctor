@@ -1,0 +1,30 @@
+# SD115: where a variable is not set, the clients and the servers have other defaults.
+name: stackdoctor-check-rejected-login
+
+services:
+  orders:
+    image: example/orders:1.0
+    environment:
+      # SD_FIXTURE_UNSET_BROKER_USER and ..._PASSWORD are deliberately never set.
+      RABBITMQ_URL: "amqp://${SD_FIXTURE_UNSET_BROKER_USER:-guest}:${SD_FIXTURE_UNSET_BROKER_PASSWORD:-SD_FAKE_SENTINEL_CHECK_1151}@rabbitmq:5672/"
+      DB_HOST: db
+      DB_USER: shop
+      DB_PASSWORD: SD_FAKE_SENTINEL_CHECK_1152
+  mailer:
+    image: example/mailer:1.0
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: shop
+      RABBITMQ_PASSWORD: SD_FAKE_SENTINEL_CHECK_1153
+  rabbitmq:
+    image: rabbitmq:4-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${SD_FIXTURE_UNSET_BROKER_USER:-shop}
+      RABBITMQ_DEFAULT_PASS: ${SD_FIXTURE_UNSET_BROKER_PASSWORD:-SD_FAKE_SENTINEL_CHECK_1153}
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: SD_FAKE_SENTINEL_CHECK_1154
+      MYSQL_DATABASE: shop
+      MYSQL_USER: shop
+      MYSQL_PASSWORD: SD_FAKE_SENTINEL_CHECK_1155

@@ -5,14 +5,12 @@ to do about the password of root. MariaDB also reads the names that MySQL uses, 
 other way round.
 """
 
-import re
 from collections.abc import Iterable
 
+from stackdoctor.clients import official_image
 from stackdoctor.evidence import make_evidence
 from stackdoctor.models import ComposeProject, Finding, Service, Severity
 
-# The official images, also through a mirror of Docker Hub.
-_OFFICIAL_IMAGE = re.compile(r"^(?:docker\.io/|(?:.+/)?library/)?(mysql|mariadb)(?:[:@]|$)")
 _MYSQL_SETTINGS = (
     "MYSQL_ROOT_PASSWORD",
     "MYSQL_ROOT_PASSWORD_FILE",
@@ -36,13 +34,18 @@ _SETTINGS = {
 def missing_root_password(project: ComposeProject) -> Iterable[Finding]:
     """SD114: the mysql or mariadb image has no root password and no alternative."""
     for service in project.services:
-        image = _OFFICIAL_IMAGE.match(service.image or "")
-        if image is None or service.has_build or service.runs_other_program or service.scale == 0:
+        image = official_image(service) or ""
+        if (
+            image not in _SETTINGS
+            or service.has_build
+            or service.runs_other_program
+            or service.scale == 0
+        ):
             continue
-        settings = _SETTINGS[image[1]]
+        settings = _SETTINGS[image]
         if any(service.environment.get(name) for name in settings):
             continue
-        yield _finding(project, service, image[1], settings)
+        yield _finding(project, service, image, settings)
 
 
 def _finding(

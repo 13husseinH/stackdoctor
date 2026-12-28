@@ -7,7 +7,7 @@ detects each one statically, from the discovered configuration, and every
 finding cites the configuration it is based on.
 
 Each scenario has a fixture under `tests/fixtures/compose/faults/<name>/` (SD109
-to SD114: `tests/fixtures/checks/<name>/`):
+to SD115: `tests/fixtures/checks/<name>/`):
 
 - `compose.yaml`: the broken project, with fake `SD_FAKE_SENTINEL_` credentials;
 - `config.json`: its `docker compose config --format json` output, captured
@@ -35,6 +35,7 @@ below (see [Runtime confirmation](#runtime-confirmation)).
 | SD112 | A service in another one's network | `shared-network` | error |
 | SD113 | PostgreSQL 18 or later with a volume at the old path | `postgres-18-volume` | error |
 | SD114 | MySQL or MariaDB without a root password | `mysql-no-root-password` | warning |
+| SD115 | A login that MySQL, MariaDB or RabbitMQ rejects | `rejected-login` | error (warning for an unknown user) |
 
 ## SD101: Unknown host
 
@@ -320,8 +321,29 @@ nothing else. Empty values and `*_FILE` paths get no label.
 - **Severity.** Warning: an already-initialized data volume starts without it.
 - **Evidence.** The empty variable, or the environment without it.
 
-The fixtures of SD109 to SD114 are in `tests/fixtures/checks/`.
-`tests/test_starts_runtime.py` confirms SD109 and SD112 to SD114 on a real Docker.
+## SD115: Rejected login
+
+- **Configuration.** `rabbitmq` creates the user `shop`, but the default in the URL of `orders`
+  is `guest`. Its password for `db` also differs from `MYSQL_PASSWORD`.
+- **Runtime symptom.** The server refuses the login: "Access denied for user" (MySQL and
+  MariaDB) or "invalid credentials" (RabbitMQ).
+- **Why Compose accepts it.** Compose does not know that the values are related.
+- **Detection.** Clients are found as for PostgreSQL, in `mysql://` and `amqp://` URLs or next to
+  a `*_HOST` variable. Passwords are compared by their labels. What the official images create:
+  - MySQL and MariaDB: `root`, and `MYSQL_USER` if `MYSQL_PASSWORD` is set too. For MariaDB, the
+    `MARIADB_` names win over the `MYSQL_` ones;
+  - RabbitMQ: one user. Its name and password are `guest` where they are not set.
+- **Severity.** Error for another password, warning for an unknown user, which an earlier setup
+  may have created.
+- **Evidence.** Both labels, or both user settings.
+- **Limits.** Not compared: a client without a user, a password from a file or a hash, a random
+  root password, and a root that may not log in from everywhere. RabbitMQ's virtual hosts and
+  the databases of MySQL are not checked. A login that does not match is listed as one that
+  couldn't be checked (`customized_server`) if the server has its own build, entrypoint or
+  program, or its own RabbitMQ configuration. For an unknown user, init scripts count too.
+
+The fixtures of SD109 to SD115 are in `tests/fixtures/checks/`.
+`tests/test_starts_runtime.py` confirms SD109 and SD112 to SD115 on a real Docker.
 
 ## Runtime confirmation
 
