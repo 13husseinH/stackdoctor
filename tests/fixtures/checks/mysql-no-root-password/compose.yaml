@@ -1,0 +1,12 @@
+# SD114: the variable for the root password is not set, so the image does not start.
+name: stackdoctor-check-mysql-no-root-password
+
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: shop
+      MYSQL_USER: shop
+      MYSQL_PASSWORD: SD_FAKE_SENTINEL_CHECK_1401
+      # SD_FIXTURE_UNSET_ROOT_PASSWORD is deliberately never set.
+      MYSQL_ROOT_PASSWORD: ${SD_FIXTURE_UNSET_ROOT_PASSWORD:-}

@@ -117,7 +117,7 @@ class Service(_Model):
     hidden_addresses: tuple[str, ...] = ()
     # What the PostgreSQL rules need to know about settings that are not kept:
     # files mounted into /docker-entrypoint-initdb.d, a command or entrypoint that
-    # starts something else than `postgres`, and the port in a `postgres` command.
+    # starts something else than the database server, and the port in a `postgres` command.
     has_init_scripts: bool = False
     # Whether its only PostgreSQL volume is at /var/lib/postgresql/data, where images
     # before version 18 keep the data.

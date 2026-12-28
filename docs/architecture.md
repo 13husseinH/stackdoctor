@@ -6,7 +6,7 @@ These parts exist:
 - **Compose discovery and secret redaction** (sections 1 and 4) back
   `stackdoctor scan`.
 - **Dependency mapping and configuration validation** (sections 1 and 5) back
-  `stackdoctor validate`, with thirteen fault scenarios (see
+  `stackdoctor validate`, with fourteen fault scenarios (see
   [`fault-scenarios.md`](fault-scenarios.md)).
 - **PostgreSQL configuration rules** (SD106-SD108), comparing secrets through
   equality labels (section 4).

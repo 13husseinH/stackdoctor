@@ -68,7 +68,10 @@ def test_the_name_works_for_one_of_them() -> None:
         project(
             app=service(env, "shop_mysql", links=["shop_mysql:mysql"]),
             proxy=service(env, "app"),
-            shop_mysql={"image": "mysql:9", "environment": env},
+            shop_mysql={
+                "image": "mysql:9",
+                "environment": {**env, "MYSQL_RANDOM_ROOT_PASSWORD": "1"},
+            },
             # Even if it needs the database, its own address may be another variable.
             admin=service(env, "shop_mysql"),
         )

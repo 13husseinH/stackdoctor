@@ -7,7 +7,7 @@ detects each one statically, from the discovered configuration, and every
 finding cites the configuration it is based on.
 
 Each scenario has a fixture under `tests/fixtures/compose/faults/<name>/` (SD109
-to SD113: `tests/fixtures/checks/<name>/`):
+to SD114: `tests/fixtures/checks/<name>/`):
 
 - `compose.yaml`: the broken project, with fake `SD_FAKE_SENTINEL_` credentials;
 - `config.json`: its `docker compose config --format json` output, captured
@@ -34,6 +34,7 @@ below (see [Runtime confirmation](#runtime-confirmation)).
 | SD111 | `$$NAME` in a health check without a shell | `variable-without-shell` | warning |
 | SD112 | A service in another one's network | `shared-network` | error |
 | SD113 | PostgreSQL 18 or later with a volume at the old path | `postgres-18-volume` | error |
+| SD114 | MySQL or MariaDB without a root password | `mysql-no-root-password` | warning |
 
 ## SD101: Unknown host
 
@@ -304,8 +305,23 @@ nothing else. Empty values and `*_FILE` paths get no label.
 - **Hint.** `/var/lib/postgresql` is right for a new volume. Data of an older version needs a
   backup and an upgrade, not only another path.
 
-The fixtures of SD109 to SD113 are in `tests/fixtures/checks/`.
-`tests/test_starts_runtime.py` confirms SD109, SD112 and SD113 on a real Docker.
+## SD114: No MySQL or MariaDB root password
+
+- **Configuration.** `db` runs `mysql` or `mariadb`, and `MYSQL_ROOT_PASSWORD` is missing, or
+  empty because it comes from a variable that is not set. A `MYSQL_USER` with a password is
+  not enough.
+- **Runtime symptom.** With an empty data directory, the container exits: "Database is
+  uninitialized and password option is not specified".
+- **Why Compose accepts it.** An empty or missing variable is valid Compose.
+- **Detection.** The official image without any of the settings it accepts instead: a
+  password, its `_FILE`, a random or an empty one, or for MariaDB a hash. MariaDB reads the
+  `MYSQL_` names too, but MySQL does not read the `MARIADB_` ones. Not reported: an own build,
+  entrypoint or program (such as a `mysql` client), and `scale: 0`.
+- **Severity.** Warning: an already-initialized data volume starts without it.
+- **Evidence.** The empty variable, or the environment without it.
+
+The fixtures of SD109 to SD114 are in `tests/fixtures/checks/`.
+`tests/test_starts_runtime.py` confirms SD109 and SD112 to SD114 on a real Docker.
 
 ## Runtime confirmation
 

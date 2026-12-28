@@ -70,6 +70,7 @@ _CONFIG_JSON = ("config", "--format", "json")
 # What Compose allows as a profile name.
 _PROFILE_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
 _INIT_SCRIPTS = "/docker-entrypoint-initdb.d/"
+_SERVERS = ("postgres", "mysqld", "mariadbd")
 _POSTGRES_FOLDER = "/var/lib/postgresql"
 # `-p 5433`, `-c port=5433` or `--port=5433` in a `postgres` command.
 _POSTGRES_PORT = re.compile(r"(?:^| )(?:-p ?|(?:-c ?|--)port ?= ?)(\d{1,5})(?= |$)")
@@ -536,11 +537,11 @@ def _mounts_old_postgres_path(spec: Mapping[str, Any]) -> bool:
 
 
 def _command_facts(spec: Mapping[str, Any]) -> dict[str, Any]:
-    """What the PostgreSQL rules need from the command, which itself is not kept."""
+    """What the database rules need from the command, which itself is not kept."""
     command = spec.get("command")
     words = [str(word) for word in command] if isinstance(command, list) else []
-    # The image's entrypoint adds `postgres` in front of options.
-    is_server = not words or words[0] == "postgres" or words[0].startswith("-")
+    # The entrypoints of the images add the server's name in front of options.
+    is_server = not words or words[0] in _SERVERS or words[0].startswith("-")
     port = _POSTGRES_PORT.search(" ".join(words)) if is_server else None
     return {
         "runs_other_program": bool(spec.get("entrypoint")) or not is_server,

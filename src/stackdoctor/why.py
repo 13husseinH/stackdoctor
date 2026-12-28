@@ -1207,7 +1207,7 @@ class _Analysis:
             "timeout": ("SD102", "SD103"),
             "login_failed": ("SD106",),
             "missing_database": ("SD108",),
-            "missing_variable": ("SD107",),
+            "missing_variable": ("SD107", "SD114"),
             "bad_setting": ("SD113",),
         }.get(found.kind or "", ())
         variables = {
@@ -1219,7 +1219,7 @@ class _Analysis:
             if finding.rule_id not in rules or finding.service != found.service:
                 continue
             named = {str(part) for ref in finding.evidence for part in ref.path}
-            if finding.rule_id == "SD107" or variables & named or not variables:
+            if finding.rule_id in ("SD107", "SD114") or variables & named or not variables:
                 return finding
         return None
 

@@ -10,7 +10,9 @@ this repository.
 ### Added
 
 - SD113, an error: the `postgres` image from version 18 with a volume at
-  `/var/lib/postgresql/data`, where it does not start. A project that passed can now fail.
+  `/var/lib/postgresql/data`, where it does not start. A project that passed can now fail (#104).
+- SD114, a warning: the `mysql` or `mariadb` image without a root password. With an empty volume,
+  it does not start.
 
 ### Fixed
 
