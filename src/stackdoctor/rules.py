@@ -31,6 +31,7 @@ from stackdoctor.models import (
     Service,
     Severity,
 )
+from stackdoctor.mysql import missing_root_password
 from stackdoctor.postgres import (
     POSTGRES_DEFAULT_PORT,
     container_ports,
@@ -509,6 +510,7 @@ ALL_RULES: tuple[Rule, ...] = (
     localhost_reference,
     healthy_without_healthcheck,
     *POSTGRES_RULES,
+    missing_root_password,
     host_port_used_twice,
     quotes_in_value,
     variable_without_shell,

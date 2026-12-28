@@ -475,6 +475,17 @@ def test_postgres_18_with_a_volume_at_the_old_path_says_where_it_belongs() -> No
     assert "next: For a new volume, mount it at /var/lib/postgresql." in text
 
 
+def test_mysql_without_a_root_password_says_which_setting() -> None:
+    line = "[ERROR] [Entrypoint]: Database is uninitialized and password option is not specified"
+    db = {"status": "restarting", "exit_code": 1, "restart_count": 5, "log": log((3, line))}
+    compose = project(db={"image": "mysql:8.4", "environment": {"MYSQL_DATABASE": "shop"}})
+
+    text = shown(compose, Docker(db=db))
+
+    assert "Likely first failure: db - missing variable or setting" in text
+    assert "next: Set MYSQL_ROOT_PASSWORD" in text
+
+
 def test_a_database_that_the_app_then_created_is_no_failure() -> None:
     lines = [(20, f"Error: {AUTHOR}"), (21, "Created database 'author'"), (22, "listening on 80")]
 

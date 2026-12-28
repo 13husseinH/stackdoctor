@@ -11,3 +11,5 @@ services:
       - TITLE="My shop"
   mysql:
     image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: SD_FAKE_SENTINEL_CHECK_1102

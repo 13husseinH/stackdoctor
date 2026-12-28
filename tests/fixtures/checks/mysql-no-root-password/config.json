@@ -1,0 +1,25 @@
+{
+  "name": "stackdoctor-check-mysql-no-root-password",
+  "networks": {
+    "default": {
+      "name": "stackdoctor-check-mysql-no-root-password_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_DATABASE": "shop",
+        "MYSQL_PASSWORD": "SD_FAKE_SENTINEL_CHECK_1401",
+        "MYSQL_ROOT_PASSWORD": "",
+        "MYSQL_USER": "shop"
+      },
+      "image": "mysql:8.4",
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}

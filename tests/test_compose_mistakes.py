@@ -1,4 +1,4 @@
-"""SD109 to SD113: host ports, quotes, `$$VAR`, shared networks and PostgreSQL 18."""
+"""SD109 to SD114: host ports, quotes, `$$VAR`, shared networks and database images."""
 
 import time
 from typing import Any
@@ -383,3 +383,72 @@ def test_postgres_18_refuses_a_volume_at_the_old_path(db: dict[str, Any]) -> Non
 )
 def test_postgres_volumes_that_can_work(db: dict[str, Any]) -> None:
     assert findings("SD113", db=db) == []
+
+
+# --- SD114: MySQL and MariaDB without a root password -----------------------------------------
+
+
+def mysql(image: str = "mysql:8.4", **environment: str | None) -> dict[str, Any]:
+    return {"image": image, "environment": environment}
+
+
+@pytest.mark.parametrize(
+    ("db", "variable"),
+    [
+        (mysql(), "MYSQL_ROOT_PASSWORD"),
+        (mysql("mysql"), "MYSQL_ROOT_PASSWORD"),
+        (mysql("mariadb:11.8"), "MARIADB_ROOT_PASSWORD"),
+        (mysql("registry.example:5000/library/mysql:8"), "MYSQL_ROOT_PASSWORD"),
+        (mysql(MYSQL_USER="app", MYSQL_PASSWORD=SECRET), "MYSQL_ROOT_PASSWORD"),
+        (mysql(MYSQL_ALLOW_EMPTY_PASSWORD=""), "MYSQL_ROOT_PASSWORD"),
+        (mysql(MARIADB_ROOT_PASSWORD=SECRET), "MYSQL_ROOT_PASSWORD"),  # only MariaDB reads it
+        ({**mysql(), "command": ["--max-connections=50"]}, "MYSQL_ROOT_PASSWORD"),
+        ({**mysql(), "command": ["mysqld", "--max-connections=50"]}, "MYSQL_ROOT_PASSWORD"),
+        ({**mysql("mariadb"), "command": ["mariadbd", "--skip-log-bin"]}, "MARIADB_ROOT_PASSWORD"),
+    ],
+)
+def test_mysql_without_a_root_password(db: dict[str, Any], variable: str) -> None:
+    [finding] = findings("SD114", db=db)
+
+    assert finding.severity is Severity.WARNING  # a volume with data starts without it
+    assert finding.service == "db"
+    assert finding.title == "db has no root password"
+    assert finding.message.startswith(f"{variable} is not set on db.")
+    assert variable in (finding.hint or "")
+    assert [ref.path for ref in finding.evidence] == [("services", "db", "environment")]
+
+
+@pytest.mark.parametrize("value", ["", None])
+def test_mysql_with_a_root_password_from_a_variable_that_is_not_set(value: str | None) -> None:
+    [finding] = findings("SD114", db=mysql(MYSQL_ROOT_PASSWORD=value))
+
+    assert finding.title == f"db has {'no' if value is None else 'an empty'} root password"
+    assert [ref.path for ref in finding.evidence] == [
+        ("services", "db", "environment", "MYSQL_ROOT_PASSWORD")
+    ]
+
+
+@pytest.mark.parametrize(
+    "db",
+    [
+        mysql(MYSQL_ROOT_PASSWORD=SECRET),
+        mysql(MYSQL_ROOT_PASSWORD_FILE="/run/secrets/root"),
+        mysql(MYSQL_ALLOW_EMPTY_PASSWORD="yes"),
+        mysql(MYSQL_RANDOM_ROOT_PASSWORD="1"),
+        mysql("mariadb", MYSQL_ROOT_PASSWORD=SECRET),
+        mysql("mariadb", MARIADB_ROOT_PASSWORD=SECRET),
+        mysql("mariadb", MARIADB_ROOT_PASSWORD_HASH=f"*{SECRET}"),
+        mysql("mariadb", MARIADB_ALLOW_EMPTY_ROOT_PASSWORD="1"),
+        mysql("mariadb", MARIADB_RANDOM_ROOT_PASSWORD="1"),
+        mysql("bitnami/mysql"),
+        mysql("example/mariadb:1"),
+        mysql("mysql/mysql-server"),
+        mysql("prom/mysqld-exporter"),
+        {**mysql(), "build": {"context": "."}},
+        {**mysql(), "entrypoint": ["sh", "/start.sh"]},
+        {**mysql(), "command": ["mysql", "-h", "db"]},  # a client
+        {**mysql(), "scale": 0},
+    ],
+)
+def test_mysql_services_that_can_start(db: dict[str, Any]) -> None:
+    assert findings("SD114", db=db) == []

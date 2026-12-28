@@ -47,6 +47,9 @@
     "stock": {
       "command": null,
       "entrypoint": null,
+      "environment": {
+        "MYSQL_ROOT_PASSWORD": "SD_FAKE_SENTINEL_CHECK_1092"
+      },
       "image": "mysql:8.4",
       "networks": {
         "default": null

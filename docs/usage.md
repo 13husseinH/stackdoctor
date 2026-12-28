@@ -185,6 +185,7 @@ that fails at runtime.
 | SD111 | `$$NAME` in a health check that runs without a shell (`["CMD", ...]`) | warning |
 | SD112 | A service in another one's network (`network_mode: service:...`) that has `ports` of its own, or that others call by its own name | error |
 | SD113 | The `postgres` image from version 18 with a volume at `/var/lib/postgresql/data`, where it does not start | error |
+| SD114 | The `mysql` or `mariadb` image without a root password (for example from an unset variable) | warning |
 
 Each one is documented with its runtime symptom and the limits of its
 detection in [fault-scenarios.md](fault-scenarios.md). All but SD110 and SD111

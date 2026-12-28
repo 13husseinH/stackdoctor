@@ -217,7 +217,9 @@ def test_a_password_with_spaces_is_hidden_completely() -> None:
 
 def test_localhost_in_a_connection_string() -> None:
     env = {"ConnectionStrings__Main": "Server=localhost;Database=x;Password=Fake-1801"}
-    report = validate_project(project(env, db={"image": "mysql:9"}))
+    report = validate_project(
+        project(env, db={"image": "mysql:9", "environment": {"MYSQL_RANDOM_ROOT_PASSWORD": "1"}})
+    )
 
     assert [f.rule_id for f in report.findings] == ["SD104"]
     assert "Fake-1801" not in report.model_dump_json()

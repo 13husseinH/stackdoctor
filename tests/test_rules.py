@@ -76,7 +76,7 @@ def test_fixture_findings_match_expected(compose_dir: Path) -> None:
 def test_all_rules_are_registered_once() -> None:
     names = [rule.__name__ for rule in rules.ALL_RULES]
 
-    assert len(names) == len(set(names)) == 13
+    assert len(names) == len(set(names)) == 14
 
 
 # --- SD101 unknown host ---------------------------------------------------------------------

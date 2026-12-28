@@ -290,6 +290,10 @@ def test_without_any_network_its_dns_does_not_matter() -> None:
 def test_a_known_service_is_still_checked() -> None:
     project = compose(
         api={"environment": {"DB_URL": "postgres://db:5433/app"}, "dns": ["10.0.0.1"]},
-        db={"image": "mysql", "ports": [{"target": 3306, "published": "5433"}]},
+        db={
+            "image": "mysql",
+            "environment": {"MYSQL_RANDOM_ROOT_PASSWORD": "1"},
+            "ports": [{"target": 3306, "published": "5433"}],
+        },
     )
     assert [finding.rule_id for finding in validate_project(project).findings] == ["SD103"]

@@ -24,9 +24,13 @@ from stackdoctor.why import explain, format_explanation
 
 pytestmark = pytest.mark.runtime
 
-# postgres:18-alpine (multi-arch index), looked up as in `runtime_harness`.
+# Multi-arch indexes, looked up as in `runtime_harness`.
 POSTGRES_18_IMAGE = (
     "postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5"
+)
+MYSQL_IMAGE = "mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea"
+MARIADB_IMAGE = (
+    "mariadb:11.8@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8"
 )
 SLEEP = {
     "image": POSTGRES_IMAGE,
@@ -115,6 +119,16 @@ def test_postgres_18_and_the_path_of_its_volume(project: Project, path: str, sta
     assert ("(unused mount/volume)" in log) is not starts
     rules = {f.rule_id for f in project.report().findings}
     assert rules == (set() if starts else {"SD113", "SD201"})
+
+
+@pytest.mark.parametrize("image", [MYSQL_IMAGE, MARIADB_IMAGE])
+def test_mysql_and_mariadb_without_a_root_password(project: Project, image: str) -> None:
+    project.write(db={"image": image, "entrypoint": None, "tmpfs": []})
+    assert project.up().returncode == 0
+    project.docker("wait", f"{project.name}-db-1")
+
+    assert "password option is not specified" in project.docker("compose", "logs", "db").stdout
+    assert {f.rule_id for f in project.report().findings} == {"SD114", "SD201"}
 
 
 def test_ports_in_a_shared_network(project: Project) -> None:

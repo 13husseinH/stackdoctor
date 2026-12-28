@@ -1,0 +1,17 @@
+{
+  "findings": [
+    {
+      "rule_id": "SD114",
+      "severity": "warning",
+      "service": "db",
+      "evidence": [
+        [
+          "services",
+          "db",
+          "environment",
+          "MYSQL_ROOT_PASSWORD"
+        ]
+      ]
+    }
+  ]
+}
