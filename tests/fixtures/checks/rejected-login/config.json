@@ -1,0 +1,64 @@
+{
+  "name": "stackdoctor-check-rejected-login",
+  "networks": {
+    "default": {
+      "name": "stackdoctor-check-rejected-login_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "MYSQL_DATABASE": "shop",
+        "MYSQL_PASSWORD": "SD_FAKE_SENTINEL_CHECK_1155",
+        "MYSQL_ROOT_PASSWORD": "SD_FAKE_SENTINEL_CHECK_1154",
+        "MYSQL_USER": "shop"
+      },
+      "image": "mysql:8.4",
+      "networks": {
+        "default": null
+      }
+    },
+    "mailer": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "RABBITMQ_HOST": "rabbitmq",
+        "RABBITMQ_PASSWORD": "SD_FAKE_SENTINEL_CHECK_1153",
+        "RABBITMQ_USER": "shop"
+      },
+      "image": "example/mailer:1.0",
+      "networks": {
+        "default": null
+      }
+    },
+    "orders": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "DB_HOST": "db",
+        "DB_PASSWORD": "SD_FAKE_SENTINEL_CHECK_1152",
+        "DB_USER": "shop",
+        "RABBITMQ_URL": "amqp://guest:SD_FAKE_SENTINEL_CHECK_1151@rabbitmq:5672/"
+      },
+      "image": "example/orders:1.0",
+      "networks": {
+        "default": null
+      }
+    },
+    "rabbitmq": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "RABBITMQ_DEFAULT_PASS": "SD_FAKE_SENTINEL_CHECK_1153",
+        "RABBITMQ_DEFAULT_USER": "shop"
+      },
+      "image": "rabbitmq:4-alpine",
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}

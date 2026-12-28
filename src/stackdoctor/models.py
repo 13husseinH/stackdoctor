@@ -115,13 +115,16 @@ class Service(_Model):
     secret_labels: dict[str, str] = Field(default_factory=dict)
     # Variables holding an address that redaction hides, so it is not checked.
     hidden_addresses: tuple[str, ...] = ()
-    # What the PostgreSQL rules need to know about settings that are not kept:
-    # files mounted into /docker-entrypoint-initdb.d, a command or entrypoint that
-    # starts something else than the database server, and the port in a `postgres` command.
+    # What the database rules need to know about settings that are not kept:
+    # files mounted into /docker-entrypoint-initdb.d or given to `mysqld`, a command or
+    # entrypoint that starts something else than the server, and the port in a `postgres`
+    # command.
     has_init_scripts: bool = False
     # Whether its only PostgreSQL volume is at /var/lib/postgresql/data, where images
     # before version 18 keep the data.
     mounts_old_postgres_path: bool = False
+    # Whether files in /etc/rabbitmq can set other users than its variables do.
+    mounts_rabbitmq_config: bool = False
     runs_other_program: bool = False
     command_port: int | None = None
     # How many containers the project asks for. None if it does not say.
@@ -194,6 +197,7 @@ UncheckedReason = Literal[
     "hidden_address",
     "empty_host",
     "customized_postgres",
+    "customized_server",
     "shared_variable",
     "custom_dns",
 ]
@@ -322,7 +326,7 @@ class UncheckedConnection(_Model):
     variable: str
     host: str | None  # None if redaction hides it, empty if the address has none
     port: int | None = None
-    rule_id: Literal["SD101", "SD102", "SD104", "SD106", "SD108"]
+    rule_id: Literal["SD101", "SD102", "SD104", "SD106", "SD108", "SD115"]
     reason: UncheckedReason
     message: str
     hint: str | None = None

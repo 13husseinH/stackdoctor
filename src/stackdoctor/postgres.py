@@ -29,12 +29,15 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-from stackdoctor.dependencies import (
-    PASSWORD_SUFFIXES,
-    USER_SUFFIXES,
-    declared_ports,
-    find_host_references,
+from stackdoctor import clients
+from stackdoctor.clients import (
+    Client,
+    client_evidence,
+    official_image,
+    password_evidence,
+    server_evidence,
 )
+from stackdoctor.dependencies import declared_ports, find_host_references
 from stackdoctor.evidence import make_evidence
 from stackdoctor.models import (
     ComposeProject,
@@ -49,15 +52,10 @@ POSTGRES_IMAGE = re.compile(r"(^|/)postgres([:@]|$)")
 DEFAULT_USER = "postgres"
 POSTGRES_DEFAULT_PORT = 5432
 
-# The official image, also through a mirror of Docker Hub. Images that only have
-# the same name may create other users and databases.
-_OFFICIAL_IMAGE = re.compile(r"^(?:docker\.io/|(?:.+/)?library/)?postgres([:@]|$)")
 _MAJOR_VERSION = re.compile(r"(?:^|/)postgres:(\d+)")
 # Every server has these.
 _BUILT_IN_DATABASES = frozenset({"postgres", "template1"})
 _URL_SCHEMES = frozenset({"postgres", "postgresql"})
-_HOST_SUFFIX = re.compile(r"_(?:HOST|ADDR|ADDRESS)$", re.IGNORECASE)
-_DATABASE_SUFFIXES = ("NAME", "DB", "DATABASE", "DBNAME")
 
 
 def is_postgres(service: Service) -> bool:
@@ -83,28 +81,11 @@ def customization(service: Service) -> tuple[str, str] | None:
     """
     if service.has_build:
         return "has_build", "builds its own image"
-    if not _OFFICIAL_IMAGE.match(service.image or ""):
+    if official_image(service) != "postgres":
         return "image", "uses an image that is not the official postgres image"
     if service.runs_other_program:
         return "runs_other_program", "has its own command or entrypoint"
     return None
-
-
-@dataclass(frozen=True)
-class Client:
-    """How one service connects to one PostgreSQL service."""
-
-    source: str
-    target: str
-    via: str  # the URL or *_HOST variable
-    host: str
-    port: int | None
-    user: str | None
-    user_variable: str | None  # None when the user is part of the URL
-    password_variable: str | None
-    password_label: str | None
-    database: str | None
-    database_variable: str | None
 
 
 @dataclass(frozen=True)
@@ -143,57 +124,8 @@ class Server:
 
 def find_clients(project: ComposeProject) -> list[Client]:
     """Every connection from a service to a PostgreSQL service."""
-    services = {service.name: service for service in project.services}
-    clients = []
-    for ref in find_host_references(project.services):
-        target = services.get(ref.target or "")
-        if target is None or ref.target == ref.source or not is_postgres(target):
-            continue
-        source = services[ref.source]
-        value = source.environment.get(ref.variable) or ""
-        # SQLAlchemy adds the driver, as in `postgresql+asyncpg`.
-        scheme = (ref.scheme or "").partition("+")[0]
-        if scheme in _URL_SCHEMES and not value.lower().startswith("jdbc:"):
-            # A label belongs to the first URL of a value.
-            has_label = ref.variable in source.secret_labels and value.count("://") == 1
-            clients.append(
-                Client(
-                    source=ref.source,
-                    target=target.name,
-                    via=ref.variable,
-                    host=ref.host,
-                    port=ref.port,
-                    user=ref.user,
-                    user_variable=None,
-                    password_variable=ref.variable if has_label else None,
-                    password_label=source.secret_labels[ref.variable] if has_label else None,
-                    database=ref.database,
-                    database_variable=None,
-                )
-            )
-        elif ref.scheme is None and _HOST_SUFFIX.search(ref.variable):
-            prefix = _HOST_SUFFIX.sub("", ref.variable)
-            user_variable = _sibling(source, prefix, USER_SUFFIXES)
-            database_variable = _sibling(source, prefix, _DATABASE_SUFFIXES)
-            password_variable = _sibling(source, prefix, PASSWORD_SUFFIXES)
-            clients.append(
-                Client(
-                    source=ref.source,
-                    target=target.name,
-                    via=ref.variable,
-                    host=ref.host,
-                    port=ref.port,
-                    user=source.environment.get(user_variable) if user_variable else None,
-                    user_variable=user_variable,
-                    password_variable=password_variable,
-                    password_label=source.secret_labels.get(password_variable or ""),
-                    database=source.environment.get(database_variable)
-                    if database_variable
-                    else None,
-                    database_variable=database_variable,
-                )
-            )
-    return list(dict.fromkeys(clients))
+    servers = {service.name for service in project.services if is_postgres(service)}
+    return clients.find_clients(project, servers, _URL_SCHEMES)
 
 
 @dataclass(frozen=True)
@@ -245,8 +177,8 @@ def credential_mismatch(project: ComposeProject) -> Iterable[Finding]:
                 service=client.source,
                 hint=f'Use the user "{server.user}", or set POSTGRES_USER on {client.target}.',
                 evidence=(
-                    _client_evidence(project, client, client.user_variable),
-                    _server_evidence(project, server, "POSTGRES_USER"),
+                    client_evidence(project, client, client.user_variable),
+                    server_evidence(project, server.service, "POSTGRES_USER"),
                 ),
             )
             continue
@@ -276,7 +208,7 @@ def credential_mismatch(project: ComposeProject) -> Iterable[Finding]:
                     else f" Ignore this if {client.source} logs in as another user."
                 )
             ),
-            evidence=_password_evidence(project, client),
+            evidence=password_evidence(project, client, "POSTGRES_PASSWORD"),
         )
 
 
@@ -340,8 +272,8 @@ def database_mismatch(project: ComposeProject) -> Iterable[Finding]:
             service=client.source,
             hint=(f'Use the database "{server.database}", or set POSTGRES_DB on {client.target}.'),
             evidence=(
-                _client_evidence(project, client, client.database_variable),
-                _server_evidence(project, server, "POSTGRES_DB"),
+                client_evidence(project, client, client.database_variable),
+                server_evidence(project, server.service, "POSTGRES_DB"),
             ),
         )
 
@@ -397,14 +329,14 @@ def unchecked_logins(project: ComposeProject) -> Iterable[UncheckedConnection]:
         evidence: tuple[EvidenceRef, ...]
         if _is_other_user(client, server):
             what = f'logs in to {client.target} as "{client.user}"'
-            evidence = (_client_evidence(project, client, client.user_variable),)
+            evidence = (client_evidence(project, client, client.user_variable),)
         elif _is_other_database(client, server):
             rule_id = "SD108"
             what = f'uses the database "{client.database}" on {client.target}'
-            evidence = (_client_evidence(project, client, client.database_variable),)
+            evidence = (client_evidence(project, client, client.database_variable),)
         else:
             what = f"uses a different password than POSTGRES_PASSWORD on {client.target}"
-            evidence = _password_evidence(project, client)
+            evidence = password_evidence(project, client, "POSTGRES_PASSWORD")
         yield UncheckedConnection(
             service=client.source,
             variable=client.via,
@@ -485,32 +417,3 @@ def _unjudged(client: Client, server: Server) -> tuple[str, str] | None:
 
 def _quoted_user(server: Server) -> str:
     return "the user in POSTGRES_USER_FILE" if server.user is None else f'"{server.user}"'
-
-
-def _sibling(service: Service, prefix: str, suffixes: tuple[str, ...]) -> str | None:
-    """The `<prefix>_<suffix>` variable of the service, in any case."""
-    wanted = {f"{prefix}_{suffix}".upper() for suffix in suffixes}
-    return next((name for name in sorted(service.environment) if name.upper() in wanted), None)
-
-
-def _client_evidence(project: ComposeProject, client: Client, variable: str | None) -> EvidenceRef:
-    # The value is in the URL itself, or in the sibling variable.
-    return make_evidence(project, "services", client.source, "environment", variable or client.via)
-
-
-def _password_evidence(project: ComposeProject, client: Client) -> tuple[EvidenceRef, ...]:
-    # The labels, never the values.
-    variable = client.password_variable or client.via
-    return (
-        make_evidence(project, "services", client.source, "secret_labels", variable),
-        make_evidence(project, "services", client.target, "secret_labels", "POSTGRES_PASSWORD"),
-    )
-
-
-def _server_evidence(project: ComposeProject, server: Server, variable: str) -> EvidenceRef:
-    # The default applies when the variable is not set; cite the whole
-    # environment, which shows that it is missing.
-    name = server.service.name
-    if server.has(variable):
-        return make_evidence(project, "services", name, "environment", variable)
-    return make_evidence(project, "services", name, "environment")

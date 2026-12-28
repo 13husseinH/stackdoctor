@@ -6,10 +6,10 @@ These parts exist:
 - **Compose discovery and secret redaction** (sections 1 and 4) back
   `stackdoctor scan`.
 - **Dependency mapping and configuration validation** (sections 1 and 5) back
-  `stackdoctor validate`, with fourteen fault scenarios (see
+  `stackdoctor validate`, with fifteen fault scenarios (see
   [`fault-scenarios.md`](fault-scenarios.md)).
-- **PostgreSQL configuration rules** (SD106-SD108), comparing secrets through
-  equality labels (section 4).
+- **Login rules** for PostgreSQL (SD106-SD108), and for MySQL, MariaDB and RabbitMQ
+  (SD115), comparing secrets through equality labels (section 4).
 - **Live checks** (`validate --live`, section 1): read-only container
   inspection, host port checks and PostgreSQL log events, plus hardened probe
   containers with `--probe` (section 6).

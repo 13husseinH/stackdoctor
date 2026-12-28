@@ -1205,7 +1205,7 @@ class _Analysis:
             "connection_refused": ("SD103", "SD104", "SD112"),
             "cannot_connect": ("SD101", "SD102", "SD103", "SD104"),
             "timeout": ("SD102", "SD103"),
-            "login_failed": ("SD106",),
+            "login_failed": ("SD106", "SD115"),
             "missing_database": ("SD108",),
             "missing_variable": ("SD107", "SD114"),
             "bad_setting": ("SD113",),

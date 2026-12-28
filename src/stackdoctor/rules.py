@@ -23,6 +23,7 @@ from stackdoctor.dependencies import (
     network_owner,
 )
 from stackdoctor.evidence import make_evidence
+from stackdoctor.logins import rejected_login
 from stackdoctor.models import (
     ComposeProject,
     EvidenceRef,
@@ -511,6 +512,7 @@ ALL_RULES: tuple[Rule, ...] = (
     healthy_without_healthcheck,
     *POSTGRES_RULES,
     missing_root_password,
+    rejected_login,
     host_port_used_twice,
     quotes_in_value,
     variable_without_shell,

@@ -1,0 +1,42 @@
+{
+  "findings": [
+    {
+      "rule_id": "SD115",
+      "severity": "error",
+      "service": "orders",
+      "evidence": [
+        [
+          "services",
+          "orders",
+          "secret_labels",
+          "DB_PASSWORD"
+        ],
+        [
+          "services",
+          "db",
+          "secret_labels",
+          "MYSQL_PASSWORD"
+        ]
+      ]
+    },
+    {
+      "rule_id": "SD115",
+      "severity": "warning",
+      "service": "orders",
+      "evidence": [
+        [
+          "services",
+          "orders",
+          "environment",
+          "RABBITMQ_URL"
+        ],
+        [
+          "services",
+          "rabbitmq",
+          "environment",
+          "RABBITMQ_DEFAULT_USER"
+        ]
+      ]
+    }
+  ]
+}

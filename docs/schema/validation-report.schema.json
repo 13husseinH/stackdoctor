@@ -445,6 +445,7 @@
             "hidden_address",
             "empty_host",
             "customized_postgres",
+            "customized_server",
             "shared_variable",
             "custom_dns"
           ],
@@ -457,7 +458,8 @@
             "SD102",
             "SD104",
             "SD106",
-            "SD108"
+            "SD108",
+            "SD115"
           ],
           "title": "Rule Id",
           "type": "string"
