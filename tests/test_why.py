@@ -345,6 +345,52 @@ def test_a_setup_script_that_stopped_compose_explains_what_never_started() -> No
 DONE = "PostgreSQL init process complete; ready for start up."
 
 
+MISSING_SCRIPTS = [
+    "psql:/docker-entrypoint-initdb.d/01-schema.sql: error: could not read from input file: "
+    "Is a directory",
+    "/usr/local/bin/docker-entrypoint.sh: line 185: /docker-entrypoint-initdb.d/01-init.sh: "
+    "Is a directory",
+]
+NO_TABLE = 'ERROR:  relation "users" does not exist'
+
+
+@pytest.mark.parametrize("setup", MISSING_SCRIPTS)
+def test_a_setup_script_that_does_not_exist_explains_a_missing_table(setup: str) -> None:
+    """Docker makes an empty folder for a file that is not there, and the server stops at it."""
+    server = log((3, RUNS), (4, setup), (31, READY), (61, NO_TABLE))
+    docker = Docker(
+        api={"started_at": stamp(60), "log": log((61, NO_TABLE))},
+        db={"started_at": stamp(30), "restart_count": 1, "log": server},
+    )
+
+    text = shown(project(api=APP, db=DB), docker)
+
+    assert "Likely first failure: db - missing file or program; a setup script failed" in text
+    assert f"log (since 10:00:04 UTC): {setup}" in text
+    assert "Docker makes an empty folder for a file that does not exist" in text
+    assert "api: missing database or table, because of db" in text
+
+
+def test_a_missing_table_without_a_failed_script_stays_with_the_app() -> None:
+    """The app never ran its migrations."""
+    server = log((3, RUNS), (4, "CREATE EXTENSION"), (5, DONE), (6, READY), (61, NO_TABLE))
+    docker = Docker(api={"log": log((61, NO_TABLE))}, db={"log": server})
+
+    text = shown(project(api=APP, db=DB), docker)
+
+    assert "Likely first failure: api - missing database or table" in text
+
+
+@pytest.mark.parametrize("setup", MISSING_SCRIPTS)
+def test_a_database_that_stays_down_after_a_missing_script(setup: str) -> None:
+    db = {"status": "exited", "exit_code": 2, "log": log((3, RUNS), (4, setup))}
+
+    text = shown(project(api=APP, db=DB), Docker(api={"log": log((61, REFUSED))}, db=db))
+
+    assert "Likely first failure: db - " in text
+    assert setup in text
+
+
 @pytest.mark.parametrize(
     "line",
     [

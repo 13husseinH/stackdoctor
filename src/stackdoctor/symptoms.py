@@ -446,6 +446,8 @@ _NO_DATABASE = re.compile(
 )
 _SETUP_FILE = re.compile(r"/docker-entrypoint-(?:initdb|startdb)\.d/")
 _SETUP_STEP = re.compile(rf"\b(?:running|sourcing|executing) {_SETUP_FILE.pattern}")
+# Docker makes an empty folder for a mounted file that does not exist.
+_NO_SETUP_FILE = re.compile(rf"{_SETUP_FILE.pattern}[^:]+: (?:error: .{{1,60}}: )?Is a directory")
 _SETUP_DONE = re.compile(r"\binit process (?:complete|done)\b")
 # The server's own JSON lines, what it says about a client (a health check, or itself when
 # it stops), and what a script may repeat without harm.
@@ -621,10 +623,17 @@ def says_setup_is_done(line: str) -> bool:
     return bool(_SETUP_DONE.search(line))
 
 
+def says_script_is_missing(line: str) -> bool:
+    """Whether a server found an empty folder in place of a setup script."""
+    return bool(_NO_SETUP_FILE.search(line))
+
+
 def setup_error(line: str, *, in_setup: bool) -> Symptom | None:
     """What went wrong in a script that a server runs on its first start, or None."""
     if not in_setup and not _SETUP_FILE.search(line):
         return None
+    if says_script_is_missing(line):
+        return Symptom("missing_file", 3, marked=True, minor=False, pattern=_NO_SETUP_FILE)
     symptom = recognize(line)
     if symptom is None or symptom.minor or _NOT_FROM_SCRIPT.search(line):
         return None

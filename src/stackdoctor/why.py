@@ -79,6 +79,7 @@ from stackdoctor.symptoms import (
     says_it_gave_up,
     says_it_retries,
     says_it_works,
+    says_script_is_missing,
     says_setup_is_done,
     setup_error,
 )
@@ -1218,9 +1219,16 @@ class _Analysis:
     def _meaning(self, found: Failure, *, has_setting: bool) -> tuple[str | None, str | None]:
         name = found.service
         if found.state == _SETUP_FAILED:
+            missing = found.error is not None and says_script_is_missing(found.error.text)
             return (
                 f"{name} runs, but may lack what the script should have made for {found.client}.",
-                "Correct the script and add the missing part by hand: it does not run again on a "
+                (
+                    "Check the script's path in volumes: Docker makes an empty folder for a file "
+                    "that does not exist. Then "
+                    if missing
+                    else "Correct the script and "
+                )
+                + "add the missing part by hand: it does not run again on a "
                 "data volume that is not empty. Deleting the volume also deletes its data.",
             )
         where = f'"{found.host}"' if found.host else found.about or "another service"
