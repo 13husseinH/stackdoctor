@@ -1,0 +1,35 @@
+{
+  "name": "stackdoctor-check-postgres-18-volume",
+  "networks": {
+    "default": {
+      "name": "stackdoctor-check-postgres-18-volume_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "environment": {
+        "POSTGRES_PASSWORD": "SD_FAKE_SENTINEL_CHECK_1301"
+      },
+      "image": "postgres:18-alpine",
+      "networks": {
+        "default": null
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "db-data",
+          "target": "/var/lib/postgresql/data",
+          "volume": {}
+        }
+      ]
+    }
+  },
+  "volumes": {
+    "db-data": {
+      "name": "stackdoctor-check-postgres-18-volume_db-data"
+    }
+  }
+}

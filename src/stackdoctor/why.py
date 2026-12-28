@@ -1208,6 +1208,7 @@ class _Analysis:
             "login_failed": ("SD106",),
             "missing_database": ("SD108",),
             "missing_variable": ("SD107",),
+            "bad_setting": ("SD113",),
         }.get(found.kind or "", ())
         variables = {
             ref.variable

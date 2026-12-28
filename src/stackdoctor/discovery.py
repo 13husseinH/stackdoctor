@@ -70,6 +70,7 @@ _CONFIG_JSON = ("config", "--format", "json")
 # What Compose allows as a profile name.
 _PROFILE_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
 _INIT_SCRIPTS = "/docker-entrypoint-initdb.d/"
+_POSTGRES_FOLDER = "/var/lib/postgresql"
 # `-p 5433`, `-c port=5433` or `--port=5433` in a `postgres` command.
 _POSTGRES_PORT = re.compile(r"(?:^| )(?:-p ?|(?:-c ?|--)port ?= ?)(\d{1,5})(?= |$)")
 # `The "NAME" variable is not set.`, a warning that Compose prints on success.
@@ -473,6 +474,7 @@ def _parse_service(name: str, spec: Mapping[str, Any], secret_labels: dict[str, 
             secret_labels=secret_labels,
             hidden_addresses=hidden_addresses(environment),
             has_init_scripts=_has_init_scripts(spec),
+            mounts_old_postgres_path=_mounts_old_postgres_path(spec),
             scale=_scale(spec),
             quoted_variables=quoted_variables(environment),
             **_command_facts(spec),
@@ -518,6 +520,19 @@ def _has_init_scripts(spec: Mapping[str, Any]) -> bool:
             if isinstance(target, str) and f"{target}/".startswith(_INIT_SCRIPTS):
                 return True
     return False
+
+
+def _mounts_old_postgres_path(spec: Mapping[str, Any]) -> bool:
+    """Whether the old data folder of the postgres image is mounted, and nothing next to it."""
+    mounts = spec.get("volumes")
+    targets = [
+        str(mount.get("target")).rstrip("/")
+        for mount in (mounts if isinstance(mounts, list) else [])
+        if isinstance(mount, dict)
+    ]
+    targets += [mount.partition(":")[0].rstrip("/") for mount in _one_or_more(spec.get("tmpfs"))]
+    inside = {path for path in targets if f"{path}/".startswith(f"{_POSTGRES_FOLDER}/")}
+    return inside == {f"{_POSTGRES_FOLDER}/data"}
 
 
 def _command_facts(spec: Mapping[str, Any]) -> dict[str, Any]:

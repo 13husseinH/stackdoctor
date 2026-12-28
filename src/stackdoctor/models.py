@@ -119,6 +119,9 @@ class Service(_Model):
     # files mounted into /docker-entrypoint-initdb.d, a command or entrypoint that
     # starts something else than `postgres`, and the port in a `postgres` command.
     has_init_scripts: bool = False
+    # Whether its only PostgreSQL volume is at /var/lib/postgresql/data, where images
+    # before version 18 keep the data.
+    mounts_old_postgres_path: bool = False
     runs_other_program: bool = False
     command_port: int | None = None
     # How many containers the project asks for. None if it does not say.

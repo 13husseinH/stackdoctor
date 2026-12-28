@@ -1,0 +1,21 @@
+{
+  "findings": [
+    {
+      "rule_id": "SD113",
+      "severity": "error",
+      "service": "db",
+      "evidence": [
+        [
+          "services",
+          "db",
+          "image"
+        ],
+        [
+          "services",
+          "db",
+          "mounts_old_postgres_path"
+        ]
+      ]
+    }
+  ]
+}

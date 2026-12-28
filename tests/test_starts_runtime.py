@@ -24,6 +24,10 @@ from stackdoctor.why import explain, format_explanation
 
 pytestmark = pytest.mark.runtime
 
+# postgres:18-alpine (multi-arch index), looked up as in `runtime_harness`.
+POSTGRES_18_IMAGE = (
+    "postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5"
+)
 SLEEP = {
     "image": POSTGRES_IMAGE,
     "entrypoint": ["sleep", "120"],
@@ -86,6 +90,31 @@ def test_the_same_host_port_twice(project: Project) -> None:
     assert findings["SD201"].title == "b never started"
     assert f"{port} failed: port is already allocated" in findings["SD201"].message
     assert f"publish={port}" in (findings["SD201"].hint or "")
+
+
+@pytest.mark.parametrize(
+    ("path", "starts"), [("/var/lib/postgresql/data", False), ("/var/lib/postgresql", True)]
+)
+def test_postgres_18_and_the_path_of_its_volume(project: Project, path: str, starts: bool) -> None:
+    project.write(
+        db={
+            "image": POSTGRES_18_IMAGE,
+            "entrypoint": None,
+            "tmpfs": [path],
+            "environment": {"POSTGRES_PASSWORD": f"SD_FAKE_SENTINEL_{secrets.token_hex(4)}"},
+            "healthcheck": {
+                "test": ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
+                "interval": "1s",
+                "retries": 60,
+            },
+        }
+    )
+
+    assert (project.docker("compose", "up", "-d", "--wait").returncode == 0) is starts
+    log = project.docker("compose", "logs", "db").stdout
+    assert ("(unused mount/volume)" in log) is not starts
+    rules = {f.rule_id for f in project.report().findings}
+    assert rules == (set() if starts else {"SD113", "SD201"})
 
 
 def test_ports_in_a_shared_network(project: Project) -> None:

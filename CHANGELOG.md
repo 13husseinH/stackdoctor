@@ -7,6 +7,11 @@ this repository.
 
 ## [Unreleased]
 
+### Added
+
+- SD113, an error: the `postgres` image from version 18 with a volume at
+  `/var/lib/postgresql/data`, where it does not start. A project that passed can now fail.
+
 ### Fixed
 
 - `why` names the database, not the app, when a table is missing because the database's setup

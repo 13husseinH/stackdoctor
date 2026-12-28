@@ -7,7 +7,7 @@ detects each one statically, from the discovered configuration, and every
 finding cites the configuration it is based on.
 
 Each scenario has a fixture under `tests/fixtures/compose/faults/<name>/` (SD109
-to SD112: `tests/fixtures/checks/<name>/`):
+to SD113: `tests/fixtures/checks/<name>/`):
 
 - `compose.yaml`: the broken project, with fake `SD_FAKE_SENTINEL_` credentials;
 - `config.json`: its `docker compose config --format json` output, captured
@@ -33,6 +33,7 @@ below (see [Runtime confirmation](#runtime-confirmation)).
 | SD110 | Quotes in a value | `quotes-in-value` | warning |
 | SD111 | `$$NAME` in a health check without a shell | `variable-without-shell` | warning |
 | SD112 | A service in another one's network | `shared-network` | error |
+| SD113 | PostgreSQL 18 or later with a volume at the old path | `postgres-18-volume` | error |
 
 ## SD101: Unknown host
 
@@ -286,8 +287,25 @@ nothing else. Empty values and `*_FILE` paths get no label.
 - **Severity.** Error.
 - **Evidence.** The network mode, and the ports or the variable.
 
-The fixtures of SD109 to SD112 are in `tests/fixtures/checks/`.
-`tests/test_starts_runtime.py` confirms SD109 and SD112 on a real Docker.
+## SD113: PostgreSQL 18 or later with a volume at the old path
+
+- **Configuration.** `db` runs `postgres:18` with a volume at `/var/lib/postgresql/data`,
+  as most examples for older versions have it.
+- **Runtime symptom.** The container exits, also with an empty volume: "in 18+, these Docker
+  images are configured to store database data in a format which is compatible with
+  pg_ctlcluster". It lists the path as an "unused mount/volume".
+- **Why Compose accepts it.** Compose does not know what an image expects at a path.
+- **Detection.** The official image, with 18 or more in its tag, and a volume, bind mount or
+  `tmpfs` at that path. Not reported: a tag without a version (`postgres`, `latest`), because
+  Docker may have an older one; `PGDATA`, with which the path works; another mount at or below
+  `/var/lib/postgresql`; an own build, entrypoint or program; and `scale: 0`.
+- **Severity.** Error.
+- **Evidence.** The image, and that the path is mounted. Other mounts are not kept.
+- **Hint.** `/var/lib/postgresql` is right for a new volume. Data of an older version needs a
+  backup and an upgrade, not only another path.
+
+The fixtures of SD109 to SD113 are in `tests/fixtures/checks/`.
+`tests/test_starts_runtime.py` confirms SD109, SD112 and SD113 on a real Docker.
 
 ## Runtime confirmation
 

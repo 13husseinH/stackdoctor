@@ -1,4 +1,4 @@
-"""PostgreSQL configuration rules (SD106-SD108).
+"""PostgreSQL configuration rules (SD106-SD108 and SD113).
 
 They model the official `postgres` image: on first start, with an empty data
 directory, its entrypoint creates the superuser ``POSTGRES_USER`` (default
@@ -52,6 +52,7 @@ POSTGRES_DEFAULT_PORT = 5432
 # The official image, also through a mirror of Docker Hub. Images that only have
 # the same name may create other users and databases.
 _OFFICIAL_IMAGE = re.compile(r"^(?:docker\.io/|(?:.+/)?library/)?postgres([:@]|$)")
+_MAJOR_VERSION = re.compile(r"(?:^|/)postgres:(\d+)")
 # Every server has these.
 _BUILT_IN_DATABASES = frozenset({"postgres", "template1"})
 _URL_SCHEMES = frozenset({"postgres", "postgresql"})
@@ -343,6 +344,41 @@ def database_mismatch(project: ComposeProject) -> Iterable[Finding]:
         )
 
 
+# --- SD113 -------------------------------------------------------------------------
+
+
+def volume_at_old_path(project: ComposeProject) -> Iterable[Finding]:
+    """SD113: PostgreSQL 18 or later with a volume where older images keep the data."""
+    for service in project.services:
+        version = _MAJOR_VERSION.search(service.image or "")
+        if version is None or int(version[1]) < 18 or customization(service):
+            continue  # without a version in the tag, it may be an older one
+        if not service.mounts_old_postgres_path or service.scale == 0:
+            continue
+        if "PGDATA" in service.environment:
+            continue
+        yield Finding(
+            rule_id="SD113",
+            severity=Severity.ERROR,
+            title=f"PostgreSQL {version[1]} does not start with this volume",
+            message=(
+                f"{service.name} has a volume at /var/lib/postgresql/data. From version 18, the "
+                "postgres image keeps its data in another folder, and stops when something is "
+                "mounted at the old one."
+            ),
+            service=service.name,
+            hint=(
+                "For a new volume, mount it at /var/lib/postgresql. If it already has data from "
+                "an older version, go back to that version and make a backup first: another path "
+                "does not upgrade the data."
+            ),
+            evidence=(
+                make_evidence(project, "services", service.name, "image"),
+                make_evidence(project, "services", service.name, "mounts_old_postgres_path"),
+            ),
+        )
+
+
 # --- What is not judged ------------------------------------------------------------
 
 
@@ -392,7 +428,12 @@ def unjudged_servers(project: ComposeProject) -> tuple[str, ...]:
     )
 
 
-RULES = (credential_mismatch, missing_superuser_password, database_mismatch)
+RULES = (
+    credential_mismatch,
+    missing_superuser_password,
+    database_mismatch,
+    volume_at_old_path,
+)
 
 
 # --- Helpers -----------------------------------------------------------------------
