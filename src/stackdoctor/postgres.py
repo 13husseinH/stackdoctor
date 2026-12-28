@@ -151,7 +151,9 @@ def find_clients(project: ComposeProject) -> list[Client]:
             continue
         source = services[ref.source]
         value = source.environment.get(ref.variable) or ""
-        if ref.scheme in _URL_SCHEMES and not value.lower().startswith("jdbc:"):
+        # SQLAlchemy adds the driver, as in `postgresql+asyncpg`.
+        scheme = (ref.scheme or "").partition("+")[0]
+        if scheme in _URL_SCHEMES and not value.lower().startswith("jdbc:"):
             # A label belongs to the first URL of a value.
             has_label = ref.variable in source.secret_labels and value.count("://") == 1
             clients.append(
