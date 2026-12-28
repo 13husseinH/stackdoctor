@@ -443,6 +443,25 @@ def test_a_later_error_of_the_database_does_not_hide_the_missing_one() -> None:
     assert 'database "author" does not exist' in text
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "2026-12-24 10:00:03.000 UTC [1] FATAL:  database files are incompatible with server",
+        "[ERROR] InnoDB: Unsupported redo log format. The redo log was created with MySQL 8.4.0",
+    ],
+)
+def test_data_from_another_version_is_not_called_a_wrong_setting(line: str) -> None:
+    """The volume is from before the image got another major version."""
+    db = {"status": "restarting", "exit_code": 1, "restart_count": 5, "log": log((3, line))}
+    docker = Docker(api={"log": log((61, REFUSED))}, db=db)
+
+    text = shown(project(api=APP, db=DB), docker)
+
+    assert "Likely first failure: db - its data is from another version; it keeps" in text
+    assert "next: Go back to the version that made the data, and make a backup." in text
+    assert "api: connection refused, because of db" in text
+
+
 def test_a_database_that_the_app_then_created_is_no_failure() -> None:
     lines = [(20, f"Error: {AUTHOR}"), (21, "Created database 'author'"), (22, "listening on 80")]
 

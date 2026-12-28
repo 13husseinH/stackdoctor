@@ -27,6 +27,7 @@ Kind = Literal[
     "permission_denied",
     "port_in_use",
     "out_of_memory",
+    "other_version",
     "bad_setting",
     "other",
 ]
@@ -43,6 +44,7 @@ TITLES: dict[Kind, str] = {
     "permission_denied": "permission denied",
     "port_in_use": "port already in use",
     "out_of_memory": "out of memory",
+    "other_version": "its data is from another version",
     "bad_setting": "a setting was not accepted",
     "other": "error",
 }
@@ -266,6 +268,14 @@ _SYMPTOMS: tuple[tuple[Kind, int, re.Pattern[str]], ...] = (
         ),
     ),
     (
+        "other_version",
+        3,
+        _any(
+            r"database files are incompatible with server",
+            r"unsupported (?:redo|undo) log format",
+        ),
+    ),
+    (
         "bad_setting",
         3,
         _any(
@@ -278,8 +288,7 @@ _SYMPTOMS: tuple[tuple[Kind, int, re.Pattern[str]], ...] = (
             r"(?:config(?:uration)?|yaml|json|toml|ini|settings?)(?: file)? (?:parse|parsing|syntax"
             r"|validation)? ?(?:error|is invalid)",
             r"\b(?:yaml|toml|json)\b.{0,40}(?:unmarshal|parse|parsing|scanner|decode)",
-            r"database files are incompatible with server",
-            r"unsupported (?:redo log|undo log|file) format",
+            r"unsupported file format",
             r"data directory .{0,120}(?:has wrong ownership|has invalid permissions"
             r"|exists but is not empty)",
             r"in 18\+, these docker images are configured to store database data",
