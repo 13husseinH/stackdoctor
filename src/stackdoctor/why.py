@@ -733,7 +733,13 @@ class _Analysis:
                 return None, host, port
             if port is not None:
                 return self._by_port(name, port), host, port
-        if seen.symptom.kind in ("other", "bad_setting", "missing_file", "permission_denied"):
+        if seen.symptom.kind in (
+            "other",
+            "other_version",
+            "bad_setting",
+            "missing_file",
+            "permission_denied",
+        ):
             return None, None, None
         # Without an address, the program's name may do.
         programs = programs_named(seen.text)
@@ -1289,6 +1295,11 @@ class _Analysis:
             )
         if found.kind == "missing_database":
             return None, "Create it, or correct the name. A data volume keeps its first setup."
+        if found.kind == "other_version":
+            return None, (
+                "Go back to the version that made the data, and make a backup. Then upgrade the "
+                "data as the documentation of the database says."
+            )
         if found.kind == "out_of_memory" or (found.state and "memory" in found.state):
             return None, "Give the container or Docker more memory, or let the program use less."
         return None, None

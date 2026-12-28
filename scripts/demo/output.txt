@@ -1,7 +1,8 @@
 Project: shop  (containers: 1 created, 2 restarting, 3 running)
 
-Likely first failure: db - a setting was not accepted; it keeps restarting (9 times so far)
-  log (since 01:16:35 UTC, 9 times): 2026-12-25 01:17:01.769 UTC [1] FATAL: database files are incompatible with server
+Likely first failure: db - its data is from another version; it keeps restarting (9 times so far)
+  log (since 05:46:23 UTC, 9 times): 2026-12-28 05:46:49.346 UTC [1] FATAL: database files are incompatible with server
+  next: Go back to the version that made the data, and make a backup. Then upgrade the data as the documentation of the database says.
   look at: docker compose logs db
 
 Affected

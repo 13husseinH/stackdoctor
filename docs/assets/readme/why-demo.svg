@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 580" width="840" height="580" role="img" aria-labelledby="title">
-  <title id="title">Terminal: stackdoctor why. Project: shop (containers: 1 created, 2 restarting, 3 running) Likely first failure: db - a setting was not accepted; it keeps restarting (9 times so far) log (since 01:16:35 UTC, 9 times): 2026-12-25 01:17:01.769 UTC [1] FATAL: database files are incompatible with server look at: docker compose logs db Affected worker: host name not found, because of db scheduler: host name not found, because of db api: host name not found, because of db web: not started: it waits for api</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 673" width="840" height="673" role="img" aria-labelledby="title">
+  <title id="title">Terminal: stackdoctor why. Project: shop (containers: 1 created, 2 restarting, 3 running) Likely first failure: db - its data is from another version; it keeps restarting (9 times so far) log (since 05:46:23 UTC, 9 times): 2026-12-28 05:46:49.346 UTC [1] FATAL: database files are incompatible with server next: Go back to the version that made the data, and make a backup. Then upgrade the data as the documentation of the database says. look at: docker compose logs db Affected worker: host name not found, because of db scheduler: host name not found, because of db api: host name not found, because of db web: not started: it waits for api</title>
   <style>
     text { font-family: ui-sans-serif,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; }
     .mono { font-family: ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace; }
@@ -7,7 +7,7 @@
     @keyframes show { from { opacity: 0; } to { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { .show { animation: none; } }
   </style>
-  <rect x="1.5" y="1.5" width="837" height="577" rx="16" fill="#111827" stroke="#3b475a" stroke-width="3"/>
+  <rect x="1.5" y="1.5" width="837" height="670" rx="16" fill="#111827" stroke="#3b475a" stroke-width="3"/>
   <circle cx="34" cy="32" r="8" fill="#f87171"/>
   <circle cx="60" cy="32" r="8" fill="#fbbf24"/>
   <circle cx="86" cy="32" r="8" fill="#34d399"/>
@@ -28,14 +28,17 @@
   <text class="mono show" style="animation-delay:1.71s" x="230.4" y="82" font-size="21" font-weight="700" fill="#fff">y</text>
   <text class="mono show" style="animation-delay:2.30s" xml:space="preserve" x="28" y="121" font-size="21" fill="#e2e8f0">Project: shop  (containers: 1 created, 2 restarting, 3</text>
   <text class="mono show" style="animation-delay:2.42s" xml:space="preserve" x="28" y="152" font-size="21" fill="#e2e8f0">running)</text>
-  <text class="mono show" style="animation-delay:2.66s" xml:space="preserve" x="28" y="214" font-size="21" fill="#e2e8f0">Likely first failure: db - a setting was not accepted; it</text>
-  <text class="mono show" style="animation-delay:2.78s" xml:space="preserve" x="28" y="245" font-size="21" fill="#e2e8f0">keeps restarting (9 times so far)</text>
-  <text class="mono show" style="animation-delay:2.90s" xml:space="preserve" x="28" y="276" font-size="21" fill="#e2e8f0">  log (since 01:16:35 UTC, 9 times): 2026-12-25 01:17:01.769</text>
+  <text class="mono show" style="animation-delay:2.66s" xml:space="preserve" x="28" y="214" font-size="21" fill="#e2e8f0">Likely first failure: db - its data is from another version;</text>
+  <text class="mono show" style="animation-delay:2.78s" xml:space="preserve" x="28" y="245" font-size="21" fill="#e2e8f0">it keeps restarting (9 times so far)</text>
+  <text class="mono show" style="animation-delay:2.90s" xml:space="preserve" x="28" y="276" font-size="21" fill="#e2e8f0">  log (since 05:46:23 UTC, 9 times): 2026-12-28 05:46:49.346</text>
   <text class="mono show" style="animation-delay:3.02s" xml:space="preserve" x="28" y="307" font-size="21" fill="#e2e8f0">  UTC [1] FATAL: database files are incompatible with server</text>
-  <text class="mono show" style="animation-delay:3.14s" xml:space="preserve" x="28" y="338" font-size="21" fill="#e2e8f0">  look at: docker compose logs db</text>
-  <text class="mono show" style="animation-delay:3.38s" xml:space="preserve" x="28" y="400" font-size="21" fill="#e2e8f0">Affected</text>
-  <text class="mono show" style="animation-delay:3.50s" xml:space="preserve" x="28" y="431" font-size="21" fill="#e2e8f0">  worker: host name not found, because of db</text>
-  <text class="mono show" style="animation-delay:3.62s" xml:space="preserve" x="28" y="462" font-size="21" fill="#e2e8f0">  scheduler: host name not found, because of db</text>
-  <text class="mono show" style="animation-delay:3.74s" xml:space="preserve" x="28" y="493" font-size="21" fill="#e2e8f0">  api: host name not found, because of db</text>
-  <text class="mono show" style="animation-delay:3.86s" xml:space="preserve" x="28" y="524" font-size="21" fill="#e2e8f0">  web: not started: it waits for api</text>
+  <text class="mono show" style="animation-delay:3.14s" xml:space="preserve" x="28" y="338" font-size="21" fill="#e2e8f0">  next: Go back to the version that made the data, and make a</text>
+  <text class="mono show" style="animation-delay:3.26s" xml:space="preserve" x="28" y="369" font-size="21" fill="#e2e8f0">  backup. Then upgrade the data as the documentation of the</text>
+  <text class="mono show" style="animation-delay:3.38s" xml:space="preserve" x="28" y="400" font-size="21" fill="#e2e8f0">  database says.</text>
+  <text class="mono show" style="animation-delay:3.50s" xml:space="preserve" x="28" y="431" font-size="21" fill="#e2e8f0">  look at: docker compose logs db</text>
+  <text class="mono show" style="animation-delay:3.74s" xml:space="preserve" x="28" y="493" font-size="21" fill="#e2e8f0">Affected</text>
+  <text class="mono show" style="animation-delay:3.86s" xml:space="preserve" x="28" y="524" font-size="21" fill="#e2e8f0">  worker: host name not found, because of db</text>
+  <text class="mono show" style="animation-delay:3.98s" xml:space="preserve" x="28" y="555" font-size="21" fill="#e2e8f0">  scheduler: host name not found, because of db</text>
+  <text class="mono show" style="animation-delay:4.10s" xml:space="preserve" x="28" y="586" font-size="21" fill="#e2e8f0">  api: host name not found, because of db</text>
+  <text class="mono show" style="animation-delay:4.22s" xml:space="preserve" x="28" y="617" font-size="21" fill="#e2e8f0">  web: not started: it waits for api</text>
 </svg>
