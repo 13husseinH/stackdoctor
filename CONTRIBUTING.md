@@ -237,7 +237,9 @@ chore: update development tooling
    `Docker integration` and `Action self-test` workflows also run. They need
    Docker, so they are not part of `ci-success`, but a failure there should be
    investigated before merging.
-4. Keep PRs focused. Unrelated changes belong in separate PRs.
+4. CodeRabbit may comment on the PR. Its review is optional: fix what is right,
+   and say briefly why you leave the rest.
+5. Keep PRs focused. Unrelated changes belong in separate PRs.
 
 ## Security
 

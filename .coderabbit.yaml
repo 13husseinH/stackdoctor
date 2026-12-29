@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit reviews pull requests and comments on them. It does not commit, and
+# does not write in the PR description. Its rules come from AGENTS.md.
+reviews:
+  high_level_summary: false
+  path_filters:
+    - "!benchmarks/results/**" # recorded results, never edited
+    - "!uv.lock"
+  path_instructions:
+    - path: "src/stackdoctor/**"
+      instructions: >-
+        A false error costs more than a missed problem. Look for valid Compose
+        projects that would now get a finding, and for secrets that could reach
+        the output.
+    - path: "tests/fixtures/**"
+      instructions: >-
+        Most of these projects are broken on purpose, and their credentials are
+        fake. Do not report those faults or credentials.
+  # These could add commits to a pull request.
+  finishing_touches:
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+    simplify:
+      enabled: false
+    unit_tests:
+      enabled: false
+  pre_merge_checks:
+    docstrings:
+      mode: "off" # the project sets no docstring quota

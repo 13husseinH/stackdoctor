@@ -38,6 +38,9 @@ in `pyproject.toml` and [CHANGELOG.md](CHANGELOG.md).
 - **Never credit an AI tool or agent** in commits, PRs, branch names, comments
   or docs: no "Generated with" lines, AI co-authors or session links. Naming
   AI apps that StackDoctor works with is fine. A commit hook checks this.
+- CodeRabbit may comment on PRs, but not commit (`.coderabbit.yaml`). Check each
+  comment against the code. Make a fix as a commit of your own, never with
+  "Commit suggestion", which credits CodeRabbit.
 - Commit with the owner's GitHub noreply email.
 - Never commit API keys, and never ask for one in chat.
 - Stage files deliberately and review the diff for secrets.
