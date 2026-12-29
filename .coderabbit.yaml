@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit reviews pull requests, and adds a summary to their description. On
+# request it also fixes its comments and writes unit tests. Its rules come from
+# AGENTS.md.
+reviews:
+  high_level_summary: true
+  path_filters:
+    - "!benchmarks/results/**" # recorded results, never edited
+    - "!uv.lock"
+  path_instructions:
+    - path: "src/stackdoctor/**"
+      instructions: >-
+        A false error costs more than a missed problem. Look for valid Compose
+        projects that would now get a finding, and for secrets that could reach
+        the output.
+    - path: "tests/fixtures/**"
+      instructions: >-
+        Most of these projects are broken on purpose, and their credentials are
+        fake. Do not report those faults or credentials.
+  finishing_touches:
+    autofix:
+      enabled: true
+    unit_tests:
+      enabled: true
+    # A wrong fix of these two is easy to miss.
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+  pre_merge_checks:
+    docstrings:
+      mode: "off" # the project sets no docstring quota
+code_generation:
+  unit_tests:
+    path_instructions:
+      - path: "**"
+        instructions: >-
+          Take the expected result from how Docker Compose and the images behave,
+          not from what the code returns now. If the two differ, say so. Use only
+          fake credentials.
