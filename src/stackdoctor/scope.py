@@ -94,7 +94,8 @@ def _notices(project: ComposeProject, judged: int) -> Iterator[Notice]:
     if not project.services:
         yield Notice(
             kind="no_services",
-            message="The project has no active services, so nothing was checked.",
+            message="The project has no active services, so "
+            + ("only .env files were checked." if judged else "nothing was checked."),
         )
     elif not judged and not checked_connections(project):
         yield Notice(

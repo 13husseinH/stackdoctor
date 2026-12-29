@@ -106,7 +106,7 @@ warning SD116  db  worker/.env uses port 5432, but db is on 5433
 It finds `.env`, `.env.example`, `.env.local` and similar names, up to four folders deep, and lists
 the files it read. It leaves out:
 
-- names for production, staging or CI, and old copies;
+- names for production, staging or CI, old copies, and templates such as `.env.hbs`;
 - links, hidden folders and folders such as `node_modules`;
 - a folder with a Compose file of its own, which is another project.
 
@@ -119,8 +119,9 @@ It compares ports of PostgreSQL, MySQL, MariaDB, Redis, MongoDB and RabbitMQ, an
 but Redis and MongoDB, not user or database names. It only reads the files. Passwords are never shown.
 
 Compose fills in its own file from a `.env`, so an example is compared with Compose as the example
-next to the Compose file sets it up (`--env-file`), not with your own settings. What it could not
-read or compare is in a note.
+next to the Compose file sets it up (`--env-file`), not with your own settings. A note names the
+files and values it could not read, and the files it could not compare. An address of a server that
+the project does not have gets no note.
 
 ### Connections it couldn't check
 

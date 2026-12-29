@@ -21,7 +21,7 @@ from stackdoctor.validation import validate_project
 PW_A = "SD_FAKE_SENTINEL_APPENV_A_1161"
 PW_B = "SD_FAKE_SENTINEL_APPENV_B_1162"
 
-POSTGRES = {
+POSTGRES: dict[str, Any] = {
     "image": "postgres:17",
     "environment": {"POSTGRES_USER": "shop", "POSTGRES_PASSWORD": PW_A},
     "ports": ["5432:5432"],
@@ -262,6 +262,25 @@ def test_what_is_not_a_wrong_port(services: dict[str, Any], settings: str, tmp_p
     assert found(report) == []
 
 
+@pytest.mark.parametrize("settings", [url(password=PW_B), url(5433)], ids=["password", "port"])
+def test_a_server_on_another_address_of_the_computer(settings: str, tmp_path: Path) -> None:
+    """On `localhost`, another server can use the same port."""
+    server = {**POSTGRES, "ports": ["192.168.1.5:5432:5432"]}
+
+    report, _ = check(tmp_path, {"db": server}, {"api/.env": settings})
+
+    assert found(report) == []
+
+
+@pytest.mark.parametrize("host_ip", ["127.0.0.1", "0.0.0.0", "::", "::1"])
+def test_a_server_on_localhost(host_ip: str, tmp_path: Path) -> None:
+    server = {**POSTGRES, "ports": [f"{host_ip}:5432:5432"]}
+
+    report, _ = check(tmp_path, {"db": server}, {"api/.env": url(password=PW_B)})
+
+    assert found(report) == [OTHER_PASSWORD]
+
+
 def test_a_port_for_udp_is_another_one(tmp_path: Path) -> None:
     services = {"db": POSTGRES, "dns": {"image": "example/dns", "ports": ["5433:53/udp"]}}
 
@@ -274,7 +293,7 @@ def test_a_port_for_udp_is_another_one(tmp_path: Path) -> None:
     "more",
     [
         {"command": ["postgres", "-p", "5433"]},
-        {"environment": {**POSTGRES["environment"], "PGPORT": "5433"}},  # type: ignore[dict-item]
+        {"environment": {**POSTGRES["environment"], "PGPORT": "5433"}},
     ],
 )
 def test_a_server_with_another_port_inside(more: dict[str, Any], tmp_path: Path) -> None:
@@ -384,6 +403,54 @@ def test_a_secret_from_the_environment_is_hidden_everywhere(
     report, _ = check(tmp_path, {"cache": redis}, {".env": settings})  # looks for the secret
 
     assert len(found(report)) == 1
+
+
+def test_a_warning_in_one_setup_is_no_error_in_another(tmp_path: Path) -> None:
+    """The app runs in Compose too, but only with the settings of the other file."""
+    api = {"image": "example/api", "depends_on": {"db": {}}, "scale": "${APP_SCALE:-0}"}
+    files = {".env.local": "APP_SCALE=1\n", "api/.env.local": url(password=PW_B)}
+
+    report, _ = check(tmp_path, {"db": POSTGRES, "api": api}, files)
+
+    assert found(report) == [
+        ("SD117", "warning", "api/.env.local has a different password than db")
+    ]
+
+
+def test_a_literal_dollar_is_the_same_password(tmp_path: Path) -> None:
+    """Compose prints `$$` for the `$` of a value."""
+    environment = {"POSTGRES_USER": "shop", "POSTGRES_PASSWORD": f"{PW_A}$$x"}
+    settings = url(password=f"{PW_A}$x").replace("=", "='", 1).replace("\n", "'\n")
+
+    report, result = check(
+        tmp_path, {"db": {**POSTGRES, "environment": environment}}, {"api/.env": settings}
+    )
+
+    assert result.addresses == 1
+    assert found(report) == []
+
+
+def test_a_password_of_the_file_is_hidden_everywhere(tmp_path: Path) -> None:
+    settings = f"DB_PASSWORD={PW_B}\n{url(5433, PW_B)}".replace("/shop", f"/{PW_B}")
+
+    report, _ = check(tmp_path, {"db": POSTGRES}, {"api/.env": settings})  # looks for it
+
+    assert found(report) == [OTHER_PORT]
+
+
+@pytest.mark.parametrize(
+    ("folder", "server"),
+    [("shop-console", "db"), ("api", "shop-console-db")],
+    ids=["file", "server"],
+)
+def test_a_name_that_is_also_a_hidden_value(folder: str, server: str, tmp_path: Path) -> None:
+    """Such a value looks like a secret, but the name is no secret."""
+    settings = f"SESSION_KEY_PREFIX=shop-console\n{url(5433)}"
+
+    report, _ = check(tmp_path, {server: POSTGRES}, {f"{folder}/.env": settings})
+
+    title = f"{folder}/.env uses port 5433, but {server} is on 5432"
+    assert found(report) == [("SD116", "warning", title)]
 
 
 def test_a_password_for_tests_is_only_a_warning(tmp_path: Path) -> None:
@@ -584,6 +651,19 @@ def test_which_files_are_found(tmp_path: Path) -> None:
     assert find_env_files(tmp_path) == tuple(wanted)
 
 
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param({"api/compose.dev.yaml": "", "api/.env": ""}, id="other Compose file"),
+        pytest.param({"templates/.env.example.hbs": ""}, id="template of a generator"),
+    ],
+)
+def test_files_of_another_project_are_left_out(files: dict[str, str], tmp_path: Path) -> None:
+    write(tmp_path, files)
+
+    assert find_env_files(tmp_path) == ()
+
+
 def test_links_are_not_followed(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     write(outside, {".env": url()})
@@ -661,6 +741,19 @@ def test_no_time_left(tmp_path: Path) -> None:
     assert [notice.names for notice in result.notices] == [(".env",)]
 
 
+def test_a_project_with_only_inactive_services_was_checked(tmp_path: Path) -> None:
+    write(tmp_path, {"api/.env": url(5433)})
+    result = check_app_env(tmp_path, runner=FakeCompose({"db": POSTGRES}))
+
+    report = validate_project(
+        parse_compose_config({"name": "demo", "services": {}}), app_env=result
+    )
+
+    assert found(report) == [OTHER_PORT]
+    assert not any("nothing was checked" in notice.message for notice in report.notices)
+    assert any("no active services" in notice.message for notice in report.notices)
+
+
 def test_services_of_two_profiles_may_share_a_name(tmp_path: Path) -> None:
     compose = FakeCompose({"db": POSTGRES})
     compose.is_inconsistent = True
@@ -720,6 +813,23 @@ def test_values_that_are_read(text: str, values: dict[str, str]) -> None:
 )
 def test_values_that_readers_disagree_on_are_left_out(text: str) -> None:
     assert read_env(text) == ({}, ("A",))
+
+
+def test_a_quote_inside_does_not_end_a_long_value() -> None:
+    text = 'TEXT="a \\"quoted\\" word\nDATABASE_URL=postgres://a:b@localhost/x\n"\nA=1\n'
+
+    assert read_env(text) == ({"A": "1"}, ("TEXT",))
+
+
+def test_values_cannot_grow_without_end() -> None:
+    lines = ["A0=abcdefgh", *(f"A{n}=${{A{n - 1}}}${{A{n - 1}}}" for n in range(1, 40))]
+
+    values, unread = read_env("\n".join([*lines, "B=1"]))
+
+    assert values["A1"] == "abcdefgh" * 2
+    assert values["B"] == "1"
+    assert "A39" in unread
+    assert sum(map(len, values.values())) <= 1_000_000
 
 
 def test_an_address_that_could_not_be_read_is_named(tmp_path: Path) -> None:

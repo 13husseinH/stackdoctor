@@ -18,9 +18,10 @@ import os
 import re
 import time
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from stackdoctor import logins, postgres
 from stackdoctor.clients import official_image, read_client
@@ -48,6 +49,7 @@ from stackdoctor.redaction import sensitive_environment_values, url_passwords
 
 MAX_FILES = 30
 MAX_BYTES = 100_000
+MAX_EXPANDED = 2 * MAX_BYTES  # characters of all values of a file, with variables filled in
 MAX_DEPTH = 4  # folders below the project directory
 MAX_FOLDERS = 5000
 
@@ -56,10 +58,11 @@ MAX_FOLDERS = 5000
 _ENV_FILE = re.compile(r"\.env(?:\.[\w.\-]+)?")
 _FOR_TESTS = frozenset({"test", "testing", "e2e", "integration"})
 _EXAMPLE = frozenset({"example", "sample", "template", "dist", "tpl"})
-# Settings for other computers, and old copies.
+# Settings for other computers, old copies, and templates that a generator fills in.
 _NOT_LOCAL = frozenset(
     {"production", "prod", "preprod", "staging", "stage", "uat", "ci", "vault"}
     | {"bak", "backup", "old", "orig", "save", "swp"}
+    | {"hbs", "mustache", "j2", "jinja", "jinja2", "njk", "ejs", "erb", "liquid"}
 )
 _SKIPPED_FOLDERS = frozenset(
     {"node_modules", "vendor", "venv", "env", "dist", "build", "target", "__pycache__"}
@@ -101,7 +104,7 @@ def _search(directory: Path, bases: Iterable[str]) -> _Search:
             files, folders = _entries(directory / folder)
             paths = {name: Path(folder, name).as_posix() for name in files}
             found.compose_files += [paths[n] for n in files if _COMPOSE_FILE.fullmatch(n)]
-            has_project = any(_DEFAULT_COMPOSE_FILE.fullmatch(name) for name in files)
+            has_project = any(_COMPOSE_FILE.fullmatch(name) for name in files)
             if has_project and folder != "." and folder not in own:
                 continue
             found.env_files += [paths[name] for name in files if _is_local(name)]
@@ -142,6 +145,8 @@ def _is_example(file: str) -> bool:
 # --- Reading a file ---------------------------------------------------------------------
 
 _LINE = re.compile(r"\s*(?:export\s+)?([A-Za-z_][\w.\-]*)[ \t]*=(.*)")
+# Text up to the quote that ends it, which has no backslash before it.
+_CLOSED = {quote: re.compile(rf"(?:[^\\{quote}]|\\.)*{quote}") for quote in ("'", '"', "`")}
 _VARIABLE = re.compile(r"\$\{(\w+)(?:(:?-)([^{}$]*))?\}|\$([A-Za-z_]\w*)")
 
 
@@ -155,6 +160,7 @@ def read_env(text: str) -> tuple[dict[str, str], tuple[str, ...]]:
     values: dict[str, str | None] = {}
     lines = re.split(r"\r\n|\n|\r", text.removeprefix("\ufeff"))
     index = 0
+    room = MAX_EXPANDED
     while index < len(lines):
         match = _LINE.fullmatch(lines[index])
         index += 1
@@ -162,19 +168,21 @@ def read_env(text: str) -> tuple[dict[str, str], tuple[str, ...]]:
             continue
         raw = match[2].strip()
         quote = raw[:1]
-        if quote in ("'", '"', "`") and quote not in raw[1:]:
+        if quote in _CLOSED and not _CLOSED[quote].match(raw, 1):
             # The value goes on until a line with the other quote, if there is one.
             values[match[1]] = None
             rest = range(index, len(lines))
-            index = next((n + 1 for n in rest if quote in lines[n]), index)
+            index = next((n + 1 for n in rest if _CLOSED[quote].match(lines[n])), index)
             continue
         values.pop(match[1], None)
-        values[match[1]] = _value(raw, values)
+        value = _value(raw, values, room)
+        room -= len(value or "")
+        values[match[1]] = value
     read = {name: value for name, value in values.items() if value is not None}
     return read, tuple(name for name in values if name not in read)
 
 
-def _value(raw: str, known: Mapping[str, str | None]) -> str | None:
+def _value(raw: str, known: Mapping[str, str | None], room: int) -> str | None:
     quote = raw[:1]
     if quote in ("'", '"', "`"):
         value, _, rest = raw[1:].partition(quote)
@@ -182,22 +190,23 @@ def _value(raw: str, known: Mapping[str, str | None]) -> str | None:
             return None
         if quote == "'":
             return value
-        return None if "\\" in value else _expand(value, known)
+        return None if "\\" in value else _expand(value, known, room)
     value = re.split(r"\s#", f" {raw}", maxsplit=1)[0].strip()
-    return None if re.search(r"""[#\\"'`]""", value) else _expand(value, known)
+    return None if re.search(r"""[#\\"'`]""", value) else _expand(value, known, room)
 
 
-def _expand(value: str, known: Mapping[str, str | None]) -> str | None:
-    """The value with its variables filled in, or None if one of them is not known."""
+def _expand(value: str, known: Mapping[str, str | None], room: int) -> str | None:
+    """The value with its variables filled in. None if one is not known, or it gets too long."""
     unknown = "$" in _VARIABLE.sub("", value)
 
     def fill(match: re.Match[str]) -> str:
-        nonlocal unknown
+        nonlocal unknown, room
         name, operator, default = match[1] or match[4], match[2], match[3]
         found = known.get(name)
         if operator and (name not in known or (operator == ":-" and found == "")):
             return default
-        if found is None:
+        room -= len(found or "")
+        if found is None or room < 0:
             unknown = True
             return ""
         return found
@@ -336,7 +345,7 @@ class _File:
     @property
     def service(self) -> str:
         # With a space, it cannot be the name of a real service.
-        return f"file {self.name}"
+        return "the file"
 
 
 @dataclass(frozen=True)
@@ -551,10 +560,16 @@ class _Check:
     def _parse(self, data: Any, file: _File | None = None) -> ComposeProject:
         """Compose's output, redacted, with the settings of the file as one more service."""
         root = data or {"name": "none", "services": {}}
+        secrets = [*self.known_secrets]
         if file is not None:
-            extra = {file.service: {"environment": file.values}}
-            root = {**root, "services": {**root["services"], **extra}}
-        return parse_compose_config(root, known_secrets=self.known_secrets)
+            # Compose prints `$$` for a `$`.
+            values = {name: value.replace("$", "$$") for name, value in file.values.items()}
+            root = {**root, "services": {**root["services"], file.service: {"environment": values}}}
+            in_urls = [password for value in values.values() for password in url_passwords(value)]
+            hidden = [*sensitive_environment_values(values), *in_urls, *map(unquote, in_urls)]
+            # A name of a service is no secret, and the rules need it whole.
+            secrets += [value for value in hidden if not any(value in s for s in root["services"])]
+        return parse_compose_config(root, known_secrets=secrets)
 
     def _compare(
         self, file: _File, setups: Sequence[_Setup]
@@ -562,11 +577,15 @@ class _Check:
         """How many addresses were compared, and the problems that all setups have."""
         results = [self._problems(file, setup) for setup in setups]
         compared = {variable for judged, _ in results for variable in judged}
-        problems = [
-            problem
-            for key, problem in results[0][1].items()
-            if all(key in others for _, others in results[1:])
-        ]
+        problems: list[_Problem] = []
+        for key, problem in results[0][1].items():
+            same = [found[key] for _, found in results if key in found]
+            if len(same) < len(results):
+                continue
+            doubts = [p.doubt for p in same if isinstance(p, _WrongPassword) and p.doubt]
+            if isinstance(problem, _WrongPassword) and doubts:
+                problem = replace(problem, doubt=doubts[0])
+            problems.append(problem)
         if not problems:
             return len(compared), None, []
         project = self._parse(setups[0].data, file)
@@ -715,8 +734,13 @@ def _published_range(port: PortMapping) -> range | None:
     return range(int(first), int(last if last.isdigit() else first) + 1)
 
 
+def _is_on_localhost(port: PortMapping) -> bool:
+    return port.host_ip in (None, "", "0.0.0.0", "::", "127.0.0.1", "::1")
+
+
 def _publishes(service: Service, port: int) -> bool:
-    ranges = (_published_range(p) for p in service.ports if p.protocol == "tcp")
+    on_localhost = (p for p in service.ports if p.protocol == "tcp" and _is_on_localhost(p))
+    ranges = (_published_range(p) for p in on_localhost)
     return any(found is not None and port in found for found in ranges)
 
 
@@ -729,7 +753,7 @@ def _host_ports(service: Service, kind: _Kind) -> tuple[int, ...] | None:
         pgport = service.environment.get("PGPORT") or ""
         own |= {int(pgport)} if pgport.isdigit() else set()
     tcp = [port for port in service.ports if port.protocol == "tcp"]
-    found = [_published_range(port) for port in tcp if port.target in own]
+    found = [_published_range(p) for p in tcp if p.target in own and _is_on_localhost(p)]
     # Next to a fixed port, a random one does not matter: no file can name it.
     fixed = [ports for ports in found if ports is not None]
     if (tcp and not fixed) or any(len(ports) > 1 for ports in fixed):

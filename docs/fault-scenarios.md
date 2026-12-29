@@ -353,8 +353,8 @@ nothing else. Empty values and `*_FILE` paths get no label.
 - **Detection.** A local address with a scheme, a name (`REDIS_HOST`) or a usual port that tells
   the kind of server, if the project has such a server and no service publishes the port.
 - **Severity.** Warning: the address can be right for a server outside Compose.
-- **Not reported.** Random ports and port ranges, a server on the host network, a port that another
-  Compose file publishes, and a server that services in Compose use too, unless the file has
+- **Not reported.** Random ports and port ranges, a server on the host network or on another address
+  than `localhost`, a port that another Compose file publishes, and a server that services in Compose use too, unless the file has
   another address that reaches Compose. The file may then be for an app with its own servers.
 - **Evidence.** The redacted address, and the ports of the server on the computer.
 
