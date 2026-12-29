@@ -1212,3 +1212,147 @@ def test_ai_apps_cannot_ask_for_it() -> None:
 
     assert why.__name__ not in source
     assert "explain" not in source
+
+
+# --- A server that nobody else can reach -----------------------------------------------
+
+
+def refused_by(host: str, port: int) -> str:
+    return (
+        f"ERROR HTTPConnectionPool(host='{host}', port={port}): Max retries exceeded with url: / "
+        f"(Caused by NewConnectionError(\"HTTPConnection(host='{host}', port={port}): Failed to "
+        'establish a new connection: [Errno 111] Connection refused"))'
+    )
+
+
+def web_and(server: str, log_of_server: str, port: int, **state: Any) -> tuple[Any, Docker]:
+    """A client that `server` refuses from second 6 on."""
+    line = refused_by(server, port)
+    compose = project(web={"image": "example/web"}, **{server: {"image": "example/server"}})
+    docker = Docker(
+        web={"log": log((6, line), (8, line), (599, line))},
+        **{server: {"log": log_of_server, **state}},
+    )
+    return compose, docker
+
+
+# As uvicorn, gunicorn, Django, Flask, Vite, Node.js and PostgreSQL write it.
+LOOPBACK_LINES = [
+    ("INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)", 8000),
+    ("[2026-12-29 19:36:08 +0000] [1] [INFO] Listening at: http://127.0.0.1:8000 (1)", 8000),
+    ("Starting WSGI development server at http://127.0.0.1:8000/", 8000),
+    (" * Running on http://127.0.0.1:5000", 5000),
+    ("  ➜  Local:   http://localhost:5173/", 5173),
+    ("Server running at http://localhost:3000", 3000),
+    ("Server listening on http://[::1]:3000", 3000),
+    ('2026-12-29 UTC [1] LOG:  listening on IPv4 address "127.0.0.1", port 5432', 5432),
+]
+
+
+@pytest.mark.parametrize(("line", "port"), LOOPBACK_LINES)
+def test_a_server_that_listens_only_on_loopback_is_named(line: str, port: int) -> None:
+    text = shown(*web_and("api", log((1, line)), port))
+
+    assert "Likely first failure: api - it listens only inside its own container" in text
+    assert " ".join(line.split()) in text  # repeated spaces are not shown
+    assert "0.0.0.0" in text
+    assert "look at: docker compose logs api" in text
+    assert "web: connection refused, because of api" in text
+
+
+@pytest.mark.parametrize(
+    ("lines", "port"),
+    [
+        # Flask on all addresses also names 127.0.0.1.
+        ([" * Running on http://127.0.0.1:5000", " * Running on http://172.22.0.3:5000"], 5000),
+        (["  Local:   http://localhost:5173/", "  Network: http://192.168.48.3:5173/"], 5173),
+        (["ready - started server on 0.0.0.0:3000, url: http://localhost:3000"], 3000),
+        (["Server running at http://localhost:3000"], 3001),  # the client has another port
+        (["Debugger listening on ws://127.0.0.1:9229/0a1b"], 3000),
+        (["Connected to the cache at 127.0.0.1:3000"], 3000),  # it is a client there
+    ],
+)
+def test_a_server_that_does_not_listen_only_on_loopback_is_not_blamed(
+    lines: list[str], port: int
+) -> None:
+    text = shown(*web_and("api", log(*((1, line) for line in lines)), port))
+
+    assert "Likely first failure: web - connection refused" in text
+
+
+def test_a_server_on_loopback_is_not_blamed_for_an_error_before_it_was_ready() -> None:
+    compose = project(web={"image": "example/web"}, api={"image": "example/api"})
+    web = {"status": "exited", "exit_code": 1, "log": log((1, refused_by("api", 3000)))}
+    api = {"log": log((9, "Server running at http://localhost:3000"))}
+
+    text = shown(compose, Docker(web=web, api=api))
+
+    assert "api was ready only after web had tried to reach it" in text
+
+
+def test_an_error_that_goes_on_is_not_explained_by_a_late_start() -> None:
+    line = refused_by("api", 3001)
+    compose = project(web={"image": "example/web"}, api={"image": "example/api"})
+    docker = Docker(
+        web={"log": log((1, line), (20, line), (599, line))},
+        api={"log": log((9, "Server listening on 3000"))},
+    )
+
+    text = shown(compose, docker)
+
+    assert "was ready only after" not in text
+    assert "api is running, but does not answer web on port 3001" in text
+
+
+FPM_READY = "[29-Dec-2026 19:36:11] NOTICE: ready to handle connections"
+
+
+def test_a_ready_server_that_refuses_the_port_of_its_image_is_listed_too() -> None:
+    text = shown(*web_and("php-fpm", log((1, FPM_READY)), 9000, ports={"9000/tcp": None}))
+
+    assert "Not clear what broke first. One of these is set up wrong:" in text
+    assert "- web - connection refused" in text
+    assert "- php-fpm - it runs, but refuses connections on port 9000" in text
+    assert FPM_READY in text
+    assert "next: " in text
+    assert "address that php-fpm listens on" in text
+
+
+@pytest.mark.parametrize(
+    ("server_log", "port", "ports"),
+    [
+        (log((1, FPM_READY)), 9001, {"9000/tcp": None}),  # the client has another port
+        (log((1, FPM_READY)), 9000, {}),  # nothing says that 9000 is right
+        (log((1, FPM_READY)), 9000, {"9000/udp": None}),
+        (log((1, "hello")), 9000, {"9000/tcp": None}),  # perhaps not ready yet
+        (log((599, FPM_READY)), 9000, {"9000/tcp": None}),
+        # It says that it uses another port.
+        (log((1, "Server listening on 0.0.0.0:8080")), 9000, {"9000/tcp": None}),
+    ],
+)
+def test_a_server_is_not_listed_without_a_reason(
+    server_log: str, port: int, ports: dict[str, Any]
+) -> None:
+    text = shown(*web_and("php-fpm", server_log, port, ports=ports))
+
+    assert "Likely first failure: web - connection refused" in text
+
+
+def test_a_second_port_of_a_known_server_says_nothing() -> None:
+    line = refused_by("queue", 5671)
+    compose = project(web={"image": "example/web"}, queue={"image": "rabbitmq:4"})
+    docker = Docker(
+        web={"log": log((6, line), (599, line))},
+        queue={
+            "log": log((1, "Server startup complete; ready to accept connections")),
+            "ports": {"5671/tcp": None, "5672/tcp": None},
+        },
+    )
+
+    assert "Likely first failure: web - connection refused" in shown(compose, docker)
+
+
+def test_an_address_in_a_log_line_of_a_server_is_shown_without_its_secret() -> None:
+    line = f"Server running at http://app:{SECRET}@localhost:3000"
+
+    assert SECRET not in shown(*web_and("api", log((1, line)), 3000))

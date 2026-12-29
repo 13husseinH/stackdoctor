@@ -150,6 +150,8 @@ class Container:
     published: tuple[
         tuple[int, str, str, str], ...
     ]  # (container port, protocol, host ip, host port)
+    # TCP ports that its image or its settings name, also if they are not published.
+    named_ports: frozenset[int] = frozenset()
 
 
 @dataclass
@@ -1474,6 +1476,11 @@ def _parse_container(line: str, now: datetime) -> Container:
             or None,
             networks=tuple(sorted(name for name in data["networks"] if name)),
             published=published,
+            named_ports=frozenset(
+                int(port)
+                for port, _, protocol in (spec.partition("/") for spec in ports)
+                if protocol in ("", "tcp")
+            ),
         )
     except (ValueError, KeyError, TypeError, AttributeError):
         # Never echo the line: it is Docker output about the user's containers.

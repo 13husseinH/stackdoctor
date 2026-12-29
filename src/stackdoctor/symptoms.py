@@ -511,6 +511,18 @@ _HOSTS = tuple(
 _ADDRESS = re.compile(
     rf"(?<![\w.:/\-])(?P<host>{_NAME}|\[::1\])(?:/[\d.]+)?:(?P<port>\d{{2,5}})(?!\d|:\d)"
 )
+# Where a server says that it listens. The first address after the word counts.
+_LISTENS = re.compile(
+    r"\b(?:listen(?:s|ing)?|running|serving|started)\b[^:]{0,40}?\b(?:on|at)\b"
+    r"|\bserver at\b|^\W*(?:Local|Network):",
+    re.IGNORECASE,
+)
+_LISTEN_ADDRESS = re.compile(
+    r"(?<![\w.])(?P<host>localhost|\d+(?:\.\d+){3}|\[[0-9a-f:]+\]|::1?|\*)"
+    r"(?::|\", port )(?P<port>\d{2,5})(?!\d)",
+    re.IGNORECASE,
+)
+_ONLY_ITSELF = re.compile(r"localhost|127(?:\.\d+){3}|::1", re.IGNORECASE)
 # Docker's own DNS server, which is only asked.
 _DNS_SERVER = "127.0.0.11"
 
@@ -568,6 +580,21 @@ def _find_hosts(line: str) -> list[tuple[str, int | None]]:
         if host != _DNS_SERVER and int(match["port"]) < 65536:
             found.append((host, int(match["port"])))
     return found
+
+
+@lru_cache(_REMEMBERED)
+def listens_on(line: str) -> tuple[int, bool] | None:
+    """The port that a server says it listens on, and whether only its own container can
+    reach it there."""
+    line = line[:_READ]
+    said = _LISTENS.search(line)
+    if said is None or _NOT_YET.search(line) or _MARKED.search(line):
+        return None
+    address = _LISTEN_ADDRESS.search(line, said.end())
+    if address is None:
+        return None
+    host = address["host"].strip("[]")
+    return int(address["port"]), bool(_ONLY_ITSELF.fullmatch(host))
 
 
 def client_mistake(program: str | None, line: str) -> bool:

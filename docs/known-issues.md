@@ -62,8 +62,9 @@ secrets, with equality labels instead of values.
 
 ## What `why` gets wrong
 
-- **A server that listens only on 127.0.0.1:** the client is named instead of the server
-  ([#98](https://github.com/13husseinH/stackdoctor/issues/98)).
+- **A server that listens only on 127.0.0.1 and doesn't log it:** the answer is "Not clear", with the
+  server and its client. If its image and settings don't name the port either, only the client is
+  named. Looking inside the container would tell, but StackDoctor never runs anything there.
 - **A second start after a busy host port, on Linux:** Docker 29.4 then starts the same container
   without any network and reports success, so `why` sees a running container.
   `docker compose up -d --force-recreate` shows the error again.

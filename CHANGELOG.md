@@ -7,6 +7,14 @@ this repository.
 
 ## [Unreleased]
 
+### Fixed
+
+- `why` names a server that listens only on 127.0.0.1, not the client that it refuses, if the
+  server's log says so. If the log doesn't, and the port is one that the server's image or settings
+  name, it lists both (#98).
+- `why` no longer says that a server was ready too late when it still refuses connections
+  afterwards (#98).
+
 ## [2.2.0] - 2026-12-29
 
 A project that passed with 2.1.0 can now fail, because of new errors from SD106, SD113 and SD115.
