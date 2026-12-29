@@ -618,8 +618,7 @@ class _Check:
             compared.add(address.variable)
             port = self._wrong_port(address, servers)
             # All of the app may run in Compose, or all of it outside, with other servers.
-            is_private = port is not None and not any(port.servers.values())
-            if is_private and not uses_compose and any(s.name in used for s in servers):
+            if not uses_compose and any(server.name in used for server in servers):
                 continue
             if port is not None:
                 problems["SD116", address.variable] = port
@@ -644,6 +643,15 @@ class _Check:
         # What cannot be read may have it.
         return any(text is None or mapping.search(text) for text in texts)
 
+    def _is_like_an_example(self, file: _File) -> bool:
+        """Whether this is an example, or a copy of one beside it that nobody has edited."""
+        if _is_example(file.name):
+            return True
+        folder = self.directory / Path(file.name).parent
+        names = [name for name in _entries(folder)[0] if _ENV_FILE.fullmatch(name)]
+        texts = (_read_text(folder / name) for name in names if _is_example(name))
+        return any(text is not None and read_env(text)[0] == file.values for text in texts)
+
     @staticmethod
     def _raw(setup: _Setup, service: str, variable: str) -> object:
         return setup.data["services"].get(service, {}).get("environment", {}).get(variable)
@@ -665,7 +673,7 @@ class _Check:
         label = server.secret_labels.get(variable or "")
         if variable is None or not label or client.password_label in (None, label):
             return None
-        if _is_example(file.name):
+        if self._is_like_an_example(file):
             raw = file.values.get(client.password_variable, "")
             passwords = [
                 *(url_passwords(raw)[:1] or [raw]),

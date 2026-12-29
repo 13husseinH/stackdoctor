@@ -354,8 +354,8 @@ nothing else. Empty values and `*_FILE` paths get no label.
   the kind of server, if the project has such a server and no service publishes the port.
 - **Severity.** Warning: the address can be right for a server outside Compose.
 - **Not reported.** Random ports and port ranges, a server on the host network, a port that another
-  Compose file publishes, and a server without ports that services in Compose use, unless the file
-  has another address that reaches Compose.
+  Compose file publishes, and a server that services in Compose use too, unless the file has
+  another address that reaches Compose. The file may then be for an app with its own servers.
 - **Evidence.** The redacted address, and the ports of the server on the computer.
 
 ## SD117: Another password in an app's .env file
@@ -369,7 +369,7 @@ nothing else. Empty values and `*_FILE` paths get no label.
 - **Severity.** Error. Warning if services in Compose use the server too, or if the file is for
   tests, because it may then be for another server.
 - **Not reported.** Another user, a server with its own build or command, two services on the same
-  port, and a placeholder (`change_me`) in an example.
+  port, and a placeholder (`change_me`) in an example or in an unedited copy of one.
 - **Limits.** A volume from an earlier start keeps its first password. StackDoctor cannot see that.
 
 For both, a problem counts only if every setup of Compose that the file can belong to has it: see

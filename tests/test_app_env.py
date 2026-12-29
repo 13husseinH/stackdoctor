@@ -152,31 +152,32 @@ def test_a_random_port_next_to_a_fixed_one_does_not_matter(tmp_path: Path) -> No
     assert found(report) == [("SD116", "warning", ".env uses port 6379, but redis is on 2424")]
 
 
-def test_an_unpublished_server_that_compose_uses_itself_is_fine(tmp_path: Path) -> None:
-    """All of the app may run in Compose, or all of it outside."""
-    services = {
-        "cache": {"image": "redis:8"},
-        "api": {"image": "example/api", "environment": {"REDIS_URL": "redis://cache:6379"}},
-    }
+CACHE_USER = {"image": "example/api", "environment": {"REDIS_URL": "redis://cache:6379"}}
+
+
+@pytest.mark.parametrize("ports", [[], ["6380:6379"]], ids=["no port", "another port"])
+def test_a_server_that_compose_uses_itself_is_fine(ports: list[str], tmp_path: Path) -> None:
+    """All of the app may run in Compose, or all of it outside with other servers."""
+    services = {"cache": {"image": "redis:8", "ports": ports}, "api": CACHE_USER}
 
     report, _ = check(tmp_path, services, {".env": "REDIS_URL=redis://localhost:6379\n"})
 
     assert found(report) == []
 
 
-def test_an_unpublished_server_of_a_file_that_uses_compose_is_a_problem(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("ports", "problem"),
+    [([], "cache has no port outside Docker"), (["6380:6379"], "cache is on 6380")],
+)
+def test_a_server_of_a_file_that_uses_compose_is_a_problem(
+    ports: list[str], problem: str, tmp_path: Path
+) -> None:
     """Its database is the one in Compose, so its cache should be too."""
-    services = {
-        "db": POSTGRES,
-        "cache": {"image": "redis:8"},
-        "api": {"image": "example/api", "environment": {"REDIS_URL": "redis://cache:6379"}},
-    }
+    services = {"db": POSTGRES, "cache": {"image": "redis:8", "ports": ports}, "api": CACHE_USER}
 
     report, _ = check(tmp_path, services, {".env": url() + "REDIS_URL=redis://localhost:6379\n"})
 
-    assert found(report) == [
-        ("SD116", "warning", ".env uses port 6379, but cache has no port outside Docker")
-    ]
+    assert found(report) == [("SD116", "warning", f".env uses port 6379, but {problem}")]
 
 
 @pytest.mark.parametrize(
@@ -434,6 +435,41 @@ def test_a_placeholder_in_an_example_is_fine(password: str, tmp_path: Path) -> N
     report, _ = check(tmp_path, {"db": POSTGRES}, files)
 
     assert found(report) == []
+
+
+PLACEHOLDER = f"DB_PASSWORD=change_me\n{url(password=PW_B)}"
+FILLED_IN_BY_ENV = {
+    "image": "postgres:17",
+    "environment": {"POSTGRES_USER": "shop", "POSTGRES_PASSWORD": "${DB_PASSWORD}"},
+    "ports": ["5432:5432"],
+}
+
+
+@pytest.mark.parametrize("options", [{}, {"given": [".env"], "search": False}])
+def test_an_unedited_copy_of_an_example_is_like_the_example(
+    options: dict[str, Any], tmp_path: Path
+) -> None:
+    files = {".env.example": PLACEHOLDER, ".env": f"# mine\n{PLACEHOLDER}"}
+
+    report, result = check(tmp_path, {"db": FILLED_IN_BY_ENV}, files, **options)
+
+    assert found(report) == []
+    assert ".env" in result.files
+
+
+@pytest.mark.parametrize(
+    "mine",
+    [
+        pytest.param(f"DB_PASSWORD={PW_A}\n{url(password='change_me')}", id="app forgotten"),
+        pytest.param(f"DB_PASSWORD=change_me\n{url(password=PW_A)}", id="server forgotten"),
+    ],
+)
+def test_a_placeholder_left_in_one_place_is_a_problem(mine: str, tmp_path: Path) -> None:
+    files = {".env.example": PLACEHOLDER, ".env": mine}
+
+    report, _ = check(tmp_path, {"db": FILLED_IN_BY_ENV}, files)
+
+    assert found(report) == [("SD117", "error", ".env has a different password than db")]
 
 
 # --- Which Compose settings a file belongs to -------------------------------------------
