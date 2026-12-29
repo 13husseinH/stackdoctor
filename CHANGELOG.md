@@ -7,7 +7,7 @@ this repository.
 
 ## [Unreleased]
 
-## [2.2.0] - 2026-12-28
+## [2.2.0] - 2026-12-29
 
 A project that passed with 2.1.0 can now fail, because of new errors from SD106, SD113 and SD115.
 
