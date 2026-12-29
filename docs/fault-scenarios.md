@@ -354,8 +354,9 @@ nothing else. Empty values and `*_FILE` paths get no label.
   the kind of server, if the project has such a server and no service publishes the port.
 - **Severity.** Warning: the address can be right for a server outside Compose.
 - **Not reported.** Random ports and port ranges, a server on the host network or on another address
-  than `localhost`, a port that another Compose file publishes, and a server that services in Compose use too, unless the file has
-  another address that reaches Compose. The file may then be for an app with its own servers.
+  than `localhost`, a port that another Compose file publishes, and a server that services in
+  Compose use too, unless the file has another address that reaches Compose. The file may then be
+  for an app with its own servers.
 - **Evidence.** The redacted address, and the ports of the server on the computer.
 
 ## SD117: Another password in an app's .env file
