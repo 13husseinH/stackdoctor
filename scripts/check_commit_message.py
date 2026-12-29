@@ -11,7 +11,7 @@ from pathlib import Path
 
 TOOLS = (
     r"(?:claude|anthropic|openai|chatgpt|gpt-?\d|codex|copilot|cursor|gemini"
-    r"|devin|aider|windsurf|jules|cline|amazon q|coderabbit(?:ai)?|ai)\b"
+    r"|devin|aider|windsurf|jules|cline|amazon q|ai)\b"
 )
 CREDITS = re.compile(
     # Trailers such as "Co-authored-by: Claude <noreply@anthropic.com>".
