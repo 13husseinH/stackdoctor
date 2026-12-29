@@ -11,6 +11,7 @@ from typing import Annotated
 import typer
 
 from stackdoctor import __version__, github
+from stackdoctor.appenv import check_app_env
 from stackdoctor.discovery import (
     DEFAULT_TIMEOUT_SECONDS,
     MAX_TIMEOUT_SECONDS,
@@ -33,7 +34,7 @@ from stackdoctor.models import (
     UncheckedConnection,
     ValidationReport,
 )
-from stackdoctor.scope import format_checked, format_live
+from stackdoctor.scope import format_checked, format_env_files, format_live
 from stackdoctor.validation import (
     count_connections,
     fails,
@@ -268,6 +269,22 @@ def validate(
             show_default=False,
         ),
     ] = None,
+    app_env: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--app-env",
+            metavar="FILE",
+            help=(
+                "Also compare this .env file of an app that runs outside Docker (repeatable), "
+                "relative to the project directory. Usual names are found without it."
+            ),
+            show_default=False,
+        ),
+    ] = None,
+    no_app_env: Annotated[
+        bool,
+        typer.Option("--no-app-env", help="Do not look for .env files of apps outside Docker."),
+    ] = False,
 ) -> None:
     """Check a Compose project's configuration for integration problems.
 
@@ -288,6 +305,17 @@ def validate(
             "--github prints annotations; use --json-file for JSON.", param_hint="--github"
         )
     project = _discover_or_exit(path, files, timeout, github_output=github_output)
+    env = None
+    if app_env or not no_app_env:
+        try:
+            env = check_app_env(
+                path, files or (), given=app_env or (), search=not no_app_env, timeout=timeout
+            )
+        except DiscoveryError as error:
+            _print_error(str(error), github_output=github_output)
+            if github_output:
+                _write_summary(github.failure_summary(str(error)))
+            raise typer.Exit(code=EXIT_DISCOVERY_FAILED) from None
     snapshot = None
     live_error = None
     if live:
@@ -298,7 +326,7 @@ def validate(
         except LiveUnavailableError as error:
             live_error = str(error)
     # Without Docker, the configuration findings are still worth showing.
-    report = validate_project(project, live=snapshot, live_error=live_error)
+    report = validate_project(project, live=snapshot, live_error=live_error, app_env=env)
 
     if github_output:
         file = github.annotation_file(path, files or (), github.workspace())
@@ -475,6 +503,8 @@ def format_report(report: ValidationReport) -> str:
     lines += ["", *format_dependencies(report.dependencies)]
     if report.checked is not None:
         lines += ["", f"Checked: {format_checked(report.checked)}"]
+        env_files = format_env_files(report.checked)
+        lines += [env_files] if env_files else []
         lines += [f"Note: {notice.message}" for notice in report.notices]
     return "\n".join(_printable(line) for line in lines)
 

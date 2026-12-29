@@ -16,19 +16,36 @@ from stackdoctor.references import checked_connections
 MAX_NAMES = 10
 
 
-def checked(project: ComposeProject) -> Checked:
+def checked(
+    project: ComposeProject, *, env_files: tuple[str, ...] = (), env_addresses: int = 0
+) -> Checked:
     """How many services and connections were checked."""
-    return Checked(services=len(project.services), connections=checked_connections(project))
+    return Checked(
+        services=len(project.services),
+        connections=checked_connections(project),
+        env_files=env_files,
+        env_addresses=env_addresses,
+    )
 
 
-def notices(project: ComposeProject, *, unchecked: int) -> tuple[Notice, ...]:
-    """What was not checked. ``unchecked`` is the number of listed connections."""
-    return tuple(_notices(project, unchecked))
+def notices(project: ComposeProject, *, judged: int) -> tuple[Notice, ...]:
+    """What was not checked. ``judged`` is the number of connections that are listed as
+    unchecked, or that were checked in `.env` files."""
+    return tuple(_notices(project, judged))
 
 
 def format_checked(value: Checked) -> str:
     """For example ``3 services, 1 connection``."""
-    return f"{_count(value.services, 'service')}, {_count(value.connections, 'connection')}"
+    text = f"{_count(value.services, 'service')}, {_count(value.connections, 'connection')}"
+    if value.env_files:
+        addresses = f"{value.env_addresses} address{'' if value.env_addresses == 1 else 'es'}"
+        text += f", {addresses} in {_count(len(value.env_files), '.env file')}"
+    return text
+
+
+def format_env_files(value: Checked) -> str | None:
+    """Which `.env` files of apps were read."""
+    return f"Read: {_list(value.env_files)}" if value.env_files else None
 
 
 # Notices about a live check that was asked for and could not be done.
@@ -73,13 +90,13 @@ def format_live(report: ValidationReport) -> str | None:
     return f"Live: {', '.join(parts)}{suffix}."
 
 
-def _notices(project: ComposeProject, unchecked: int) -> Iterator[Notice]:
+def _notices(project: ComposeProject, judged: int) -> Iterator[Notice]:
     if not project.services:
         yield Notice(
             kind="no_services",
             message="The project has no active services, so nothing was checked.",
         )
-    elif not unchecked and not checked_connections(project):
+    elif not judged and not checked_connections(project):
         yield Notice(
             kind="no_connections",
             message="No connection between services was found in the variables StackDoctor reads "

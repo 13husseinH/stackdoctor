@@ -67,6 +67,7 @@ def run_script(tmp_path: Path, **inputs: str) -> tuple[subprocess.CompletedProce
         "SD_FAIL_ON": "error",
         "SD_LIVE": "false",
         "SD_LIVE_TIMEOUT": "",
+        "SD_APP_ENV": "true",
         **inputs,
     }
     done = subprocess.run(
@@ -91,7 +92,7 @@ def test_uv_settings_of_the_job_are_ignored(tmp_path: Path) -> None:
 @needs_bash
 @pytest.mark.parametrize(
     ("name", "value"),
-    [("SD_FAIL_ON", "info"), ("SD_LIVE", "yes"), ("SD_LIVE_TIMEOUT", "abc")],
+    [("SD_FAIL_ON", "info"), ("SD_LIVE", "yes"), ("SD_LIVE_TIMEOUT", "abc"), ("SD_APP_ENV", "x")],
 )
 def test_invalid_inputs_are_annotated(tmp_path: Path, name: str, value: str) -> None:
     done, output = run_script(tmp_path, **{"SD_LIVE": "true", name: value})
@@ -100,6 +101,16 @@ def test_invalid_inputs_are_annotated(tmp_path: Path, name: str, value: str) -> 
     assert done.stdout.startswith("::error title=StackDoctor::The ")
     assert "uv " not in done.stdout
     assert "exit-code=2" in output
+
+
+@needs_bash
+@pytest.mark.parametrize(("value", "is_off"), [("true", False), ("false", True)])
+def test_the_search_for_env_files_can_be_turned_off(
+    tmp_path: Path, value: str, is_off: bool
+) -> None:
+    done, _ = run_script(tmp_path, SD_APP_ENV=value)
+
+    assert ("--no-app-env" in done.stdout) is is_off
 
 
 def test_the_uv_version_can_build_the_project_itself() -> None:

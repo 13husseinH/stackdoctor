@@ -7,6 +7,16 @@ this repository.
 
 ## [Unreleased]
 
+A project that passed with 2.2.0 can now fail, because of the new error SD117.
+
+### Added
+
+- `validate` finds the `.env` files of apps that run outside Docker, also examples, and compares
+  their `localhost` addresses with Compose. SD116, a warning: a port that Compose does not publish.
+  SD117, an error: another password than the server's, or a warning if the file may be for another
+  server. `--app-env` adds a file, and `--no-app-env` (`app-env: false` in the GitHub Action) turns
+  the search off.
+
 ### Fixed
 
 - `why` names a server that listens only on 127.0.0.1, not the client that it refuses, if the

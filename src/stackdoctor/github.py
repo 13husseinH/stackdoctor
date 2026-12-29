@@ -32,7 +32,7 @@ from typing import Literal
 
 from stackdoctor.evidence import format_ref
 from stackdoctor.models import Finding, Severity, UncheckedConnection, ValidationReport
-from stackdoctor.scope import GAP_NOTICES, format_checked, format_live, has_gaps
+from stackdoctor.scope import GAP_NOTICES, format_checked, format_env_files, format_live, has_gaps
 from stackdoctor.validation import count_connections, format_connection, result_line
 
 # Compose's own lookup order for the default file in a project directory.
@@ -152,6 +152,8 @@ def summary(report: ValidationReport) -> str:
     lines = [f"## StackDoctor: `{_cell(report.project)}`", ""]
     if report.checked is not None:
         lines += [f"Checked: {format_checked(report.checked)}.", ""]
+        env_files = format_env_files(report.checked)
+        lines += [f"{_cell(env_files)}.", ""] if env_files else []
         for notice in report.notices:
             lines += [f"Note: {_cell(notice.message)}", ""]
     live = format_live(report)
