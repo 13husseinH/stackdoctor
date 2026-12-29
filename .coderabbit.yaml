@@ -1,9 +1,10 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 #
-# CodeRabbit reviews pull requests and comments on them. It does not commit, and
-# does not write in the PR description. Its rules come from AGENTS.md.
+# CodeRabbit reviews pull requests, and adds a summary to their description. On
+# request it also fixes its comments and writes unit tests. Its rules come from
+# AGENTS.md.
 reviews:
-  high_level_summary: false
+  high_level_summary: true
   path_filters:
     - "!benchmarks/results/**" # recorded results, never edited
     - "!uv.lock"
@@ -17,18 +18,24 @@ reviews:
       instructions: >-
         Most of these projects are broken on purpose, and their credentials are
         fake. Do not report those faults or credentials.
-  # These could add commits to a pull request.
   finishing_touches:
     autofix:
-      enabled: false
+      enabled: true
+    unit_tests:
+      enabled: true
+    # A wrong fix of these two is easy to miss.
     fix_ci:
       enabled: false
     resolve_merge_conflict:
       enabled: false
-    simplify:
-      enabled: false
-    unit_tests:
-      enabled: false
   pre_merge_checks:
     docstrings:
       mode: "off" # the project sets no docstring quota
+code_generation:
+  unit_tests:
+    path_instructions:
+      - path: "**"
+        instructions: >-
+          Take the expected result from how Docker Compose and the images behave,
+          not from what the code returns now. If the two differ, say so. Use only
+          fake credentials.
