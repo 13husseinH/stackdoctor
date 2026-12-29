@@ -40,9 +40,8 @@ in `pyproject.toml` and [CHANGELOG.md](CHANGELOG.md).
   AI apps that StackDoctor works with is fine. A commit hook checks this.
 - CodeRabbit is the exception: it may comment on PRs, commit to them on request
   and be credited (`.coderabbit.yaml`). Check each comment against the code
-  before acting on it. Before merging its commits, read them, check that new
-  tests expect the right result, and run `uv run pre-commit run --all-files`:
-  CI doesn't scan for secrets.
+  before acting on it. Read its commits before merging: new tests must expect the
+  right result, and the commit hooks, with the secret scan, did not run on them.
 - Commit with the owner's GitHub noreply email.
 - Never commit API keys, and never ask for one in chat.
 - Stage files deliberately and review the diff for secrets.
