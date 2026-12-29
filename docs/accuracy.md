@@ -100,7 +100,7 @@ fair test of 2.1.0.
 - The setup scripts of a database did not exist. `why` blamed the app that later missed a table
   ([#97](https://github.com/13husseinH/stackdoctor/issues/97), fixed in 2.2.0).
 - php-fpm listened only on 127.0.0.1. `why` showed the right line, but named nginx
-  ([#98](https://github.com/13husseinH/stackdoctor/issues/98)).
+  ([#98](https://github.com/13husseinH/stackdoctor/issues/98), changed after 2.2.0).
 
 **Dropped from the second test:** it was planned with 10 cases, 7 of them to pass, and shortened to 7
 before any tool ran on a new case. The first 7 working ones in a fixed order were used. A PHP

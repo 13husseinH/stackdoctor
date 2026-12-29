@@ -241,6 +241,11 @@ counts as a failure. Docker Desktop gives no reason when a host port is in use, 
 tries the published ports of a container that was never started. That can also be a container
 that you only created, with `docker compose create`.
 
+A server that listens only on 127.0.0.1 refuses all other containers, although it runs. `why` names
+it if its log says so, such as `Uvicorn running on http://127.0.0.1:8000`. If the log doesn't say
+where it listens, as with php-fpm, and it refuses a port that its image or settings name, the answer
+is "Not clear" with the server and its client.
+
 It leaves out errors that are over: when the program says later that it reached the same
 server, when a newer run of the container works, or when an app stopped retrying after the
 server became ready. It cannot see a problem that no log line and no container state shows,

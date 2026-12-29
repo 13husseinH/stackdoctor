@@ -69,6 +69,7 @@ from stackdoctor.symptoms import (
     client_mistake,
     hosts_named,
     is_per_request,
+    listens_on,
     names_a_database,
     program_of,
     programs_named,
@@ -107,6 +108,7 @@ SETUP_TIME = timedelta(minutes=5)
 _NOT_STARTED = "Docker could not start it"
 _NEVER_STARTED = "it was never started"
 _SETUP_FAILED = "a setup script failed when it first started"
+_ONLY_ITSELF = "it listens only inside its own container"
 _DATABASES = frozenset({"postgres", "mysql", "mongo", "sqlserver"})
 _OPTIONAL_WORDS = re.compile(r"update|telemetry|geoip|optional|disabled|skipp", re.IGNORECASE)
 _LOOPBACK = re.compile(r"localhost|127(?:\.\d+){3}|::1|0\.0\.0\.0")
@@ -131,6 +133,7 @@ class ErrorSeen:
     since: datetime | None  # also in earlier runs of the container
     hosts: Sequence[tuple[str, int | None]]
     certainty: int = 0  # as in `Failure`
+    until: datetime | None = None  # the newest one
 
 
 @dataclass
@@ -367,6 +370,8 @@ class _Analysis:
         self.client_lines: dict[str, list[ErrorSeen]] = {}
         # What is wrong in a server, found because of an error in one of its clients.
         self.blamed: dict[str, Failure] = {}
+        # Servers that may be wrong instead of the client that they refuse.
+        self.suspects: dict[str, Failure] = {}
         self.setups: dict[str, Failure | None] = {}
 
     # --- The project's map ---------------------------------------------------------
@@ -482,9 +487,11 @@ class _Analysis:
                 key = (symptom.kind, _quoted(line.text))
             seen = about.get(key)
             if seen is None:
-                about[key] = ErrorSeen(symptom, line.text, index, index, 1, line.time, hosts)
+                about[key] = ErrorSeen(
+                    symptom, line.text, index, index, 1, line.time, hosts, until=line.time
+                )
                 continue
-            seen.last = index
+            seen.last, seen.until = index, line.time
             seen.count += 1
             # The program's own word for it says more than a repetition by a wrapper.
             if symptom.marked and not seen.symptom.marked:
@@ -638,15 +645,18 @@ class _Analysis:
             return 0
         return 2 * (last - first).total_seconds() / (seen.count - 1)
 
-    def _ready_at(self, name: str) -> datetime | None:
-        """When a service last said that it is ready."""
+    def _ready_line(self, name: str) -> LogLine | None:
+        """Where a service last said that it is ready."""
         container = self.snapshot.containers.get(name)
         if container is None:
             return None
-        for line in reversed(self._run(container)):
-            if says_it_works(line.text):
-                return line.time
-        return None
+        return next(
+            (line for line in reversed(self._run(container)) if says_it_works(line.text)), None
+        )
+
+    def _ready_at(self, name: str) -> datetime | None:
+        line = self._ready_line(name)
+        return line.time if line else None
 
     def _look_further_back(self, container: Container, errors: Sequence[ErrorSeen]) -> None:
         """Count the same errors in earlier runs of a container that restarts."""
@@ -795,6 +805,9 @@ class _Analysis:
                 failures[cause] = self.blamed.get(cause) or self._down(cause)
                 causes[cause] = None
         self._add_setups_that_stopped_compose(failures, causes)
+        for server, suspect in self.suspects.items():
+            if server not in failures:
+                failures[server], causes[server] = suspect, None
         blocked = self._blocked(failures)
         result = Explanation(
             self.project.name,
@@ -819,6 +832,8 @@ class _Analysis:
         if result.outcome == "likely":
             first = result.first[0]
             result.explanation, result.settings, result.hint = self._details(first)
+        elif len(result.first) == 2:
+            result.hint = self._which_side(*result.first)
         result.affected = self._affected(result.first, failures, causes, blocked)
         result.not_checked = self._not_checked(failures, blocked)
         return result
@@ -902,7 +917,9 @@ class _Analysis:
         target = found.about
         if found.kind in CONNECTION_KINDS:
             if target:
-                return target if target in failures or not self._is_up(target) else None
+                self._check_refusal(found, target, failures)
+                known = target in failures or target in self.blamed
+                return target if known or not self._is_up(target) else None
             if found.host:
                 return None  # a wrong name, or itself
         elif found.kind in ("login_failed", "missing_database"):
@@ -918,6 +935,71 @@ class _Analysis:
             if need in failures and failures[need].state and self._before(failures[need], found)
         ]
         return min(down, key=self._order).service if down else None
+
+    def _check_refusal(self, found: Failure, server: str, failures: dict[str, Failure]) -> None:
+        """Look for the reason of a refused connection in the server, if it runs.
+
+        A server that listens on 127.0.0.1 refuses every other container, and seldom logs an
+        error. Its log may name the address. If not, a port that its image names, and that it
+        refuses although it is ready, makes it as likely to be wrong as its client.
+        """
+        own = failures.get(server)
+        last = found.error.until if found.error else None
+        if (
+            found.kind != "connection_refused"
+            or found.port is None
+            or last is None
+            or not self._is_up(server)
+            or (own and own.state)
+        ):
+            return
+        container = self.snapshot.containers[server]
+        said = [
+            (line, address)
+            for line in self._run(container)
+            if line.time
+            and last - line.time >= SAME_MOMENT
+            and (address := listens_on(line.text)) is not None
+        ]
+        here = [(line, only_itself) for line, (port, only_itself) in said if port == found.port]
+        if here:
+            line = here[-1][0]
+            if all(only_itself for _, only_itself in here):
+                self.blamed.setdefault(
+                    server, self._refusing(server, _ONLY_ITSELF, found, line, since=line.time)
+                )
+            return
+        program = PROGRAMS.get(self.programs[server] or "")
+        ready = self._ready_line(server)
+        if (
+            own is None
+            and not said
+            and found.port in container.named_ports
+            and (program is None or found.port in program.ports)
+            and ready
+            and ready.time
+            and last - ready.time >= SAME_MOMENT
+        ):
+            state = f"it runs, but refuses connections on port {found.port}"
+            self.suspects.setdefault(server, self._refusing(server, state, found, ready))
+
+    def _refusing(
+        self,
+        server: str,
+        state: str,
+        found: Failure,
+        line: LogLine,
+        since: datetime | None = None,
+    ) -> Failure:
+        return Failure(
+            server,
+            state,
+            found.certainty,
+            line=clean_text(line.text, self.project.known_secrets),
+            since=since,
+            port=found.port,
+            client=found.service,
+        )
 
     def _failed_job(self, found: Failure, failures: dict[str, Failure]) -> str | None:
         """A job, such as a migration, that failed before and uses the same database."""
@@ -1223,8 +1305,27 @@ class _Analysis:
                 return finding
         return None
 
+    def _which_side(self, one: Failure, other: Failure) -> str | None:
+        """What to check if either a client or the server that refuses it is wrong."""
+        server, client = (one, other) if one.service in self.suspects else (other, one)
+        if self.suspects.get(server.service) is not server or server.client != client.service:
+            return None
+        name = server.service
+        return (
+            f"{name}'s image or settings name port {server.port}, but it does not answer there. "
+            f"Check the port and the address that {name} listens on (127.0.0.1 is only its own "
+            f"container), then the port that {client.service} uses."
+        )
+
     def _meaning(self, found: Failure, *, has_setting: bool) -> tuple[str | None, str | None]:
         name = found.service
+        if found.state == _ONLY_ITSELF:
+            return (
+                f"{name} listens on the localhost of its own container, so {found.client} cannot "
+                "reach it.",
+                f"Let {name} listen on 0.0.0.0, usually with a setting or option such as host, "
+                "bind or listen.",
+            )
         if found.state == _SETUP_FAILED:
             missing = found.error is not None and says_script_is_missing(found.error.text)
             return (
@@ -1306,8 +1407,9 @@ class _Analysis:
         return None, None
 
     def _was_too_early(self, found: Failure) -> bool:
+        """Not if the errors went on after the other service was ready."""
         ready = self._ready_at(found.about or "")
-        return bool(ready and found.error and found.error.since and ready > found.error.since)
+        return bool(ready and found.error and found.error.until and ready > found.error.until)
 
     # --- What is not known -----------------------------------------------------------------
 
@@ -1408,10 +1510,18 @@ def format_explanation(result: Explanation) -> list[str]:
         lines += [
             "",
             "Not clear what broke first. "
-            + ("This may be it:" if one else "These errors do not explain each other:"),
+            + (
+                "This may be it:"
+                if one
+                else "One of these is set up wrong:"
+                if result.hint
+                else "These errors do not explain each other:"
+            ),
         ]
         for found in result.first:
             lines += [f"- {_headline(found)}", *_evidence(found, more=1)]
+        if result.hint:
+            lines.append(f"  next: {result.hint}")
     if result.others:
         lines += ["", "Also logged, but less clear"]
         lines += [f"  {found.service}: {found.line}" for found in result.others]

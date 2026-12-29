@@ -8,6 +8,7 @@ import json
 import secrets
 import socket
 import subprocess
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -274,3 +275,37 @@ def test_why_says_that_another_program_has_the_port(project: Project) -> None:
     assert "Likely first failure: b - port already in use" in text
     assert "address already in use" in text
     assert f"services.b.ports: {port}:80" in text
+
+
+@pytest.mark.parametrize("address", ["localhost", "*"])
+def test_why_names_a_server_that_listens_only_on_loopback(project: Project, address: str) -> None:
+    password = "SD_FAKE_SENTINEL_loopback"
+    project.write(
+        db={
+            "entrypoint": ["docker-entrypoint.sh"],
+            "command": ["postgres", "-c", f"listen_addresses={address}"],
+            "environment": {"POSTGRES_PASSWORD": password},
+        },
+        api={
+            "entrypoint": ["sh", "-c", "while :; do psql -c 'select 1'; sleep 1; done"],
+            "environment": {"PGHOST": "db", "PGUSER": "postgres", "PGPASSWORD": password},
+        },
+    )
+    assert project.up().returncode == 0
+    wanted = "db - it listens only inside its own container" if address != "*" else "(1 row)"
+    text = logs = ""
+    for _ in range(30):
+        time.sleep(1)
+        logs = project.docker("compose", "logs", "api").stdout
+        text = "\n".join(format_explanation(explain(discover(project.directory))))
+        if wanted in text or wanted in logs:
+            break
+
+    if address == "*":  # refused only until it was ready
+        assert wanted in logs
+        assert "listens only" not in text
+        assert "refuses connections" not in text
+        return
+    assert f"Likely first failure: {wanted}" in text
+    assert "api: connection refused, because of db" in text
+    assert "SD_FAKE_SENTINEL" not in text
