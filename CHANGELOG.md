@@ -24,6 +24,7 @@ A project that passed with 2.2.0 can now fail, because of the new error SD117.
   name, it lists both (#98).
 - `why` no longer says that a server was ready too late when it still refuses connections
   afterwards (#98).
+- A project can be read when a secret in your shell looks like `secret-1` (#112).
 
 ## [2.2.0] - 2026-12-29
 

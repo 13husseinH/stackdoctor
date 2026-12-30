@@ -308,9 +308,12 @@ def parse_compose_config(
     secrets = _known_secrets(root, known_secrets)
     # Only now: the labels compare the original values.
     hidden = distinctive_secrets(known_secrets, specs)
-    root, specs, networks, labels = (
-        _hide(part, hidden) for part in (root, specs, networks, labels)
-    )
+    root, specs, networks = (_hide(part, hidden) for part in (root, specs, networks))
+    # A label such as `secret-1` is no secret, even if a password is spelled like one.
+    labels = {
+        _hide(name, hidden): {_hide(variable, hidden): label for variable, label in own.items()}
+        for name, own in labels.items()
+    }
     service_models = tuple(_parse_service(name, spec, labels[name]) for name, spec in specs.items())
     network_models = tuple(
         _parse_network(name, _mapping(spec, where, allow_missing=True), where)

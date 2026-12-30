@@ -438,6 +438,16 @@ def test_a_password_of_the_file_is_hidden_everywhere(tmp_path: Path) -> None:
     assert found(report) == [OTHER_PORT]
 
 
+def test_a_password_may_look_like_a_label(tmp_path: Path) -> None:
+    """StackDoctor's own labels for equal secrets are `secret-1`, `secret-2` and so on."""
+    settings = f"DB_PASSWORD=secret-1\n{url(password=PW_B)}"
+
+    report, result = check(tmp_path, {"db": POSTGRES}, {"api/.env": settings})
+
+    assert result.addresses == 1
+    assert found(report) == [OTHER_PASSWORD]
+
+
 @pytest.mark.parametrize(
     ("folder", "server"),
     [("shop-console", "db"), ("api", "shop-console-db")],
