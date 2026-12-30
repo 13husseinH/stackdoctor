@@ -93,6 +93,36 @@ The report includes the evidence items themselves, so every reference can be
 checked against the report alone. The `--json` output follows a versioned
 [JSON Schema](schema/validation-report.schema.json).
 
+### An app that runs outside Docker
+
+Often only the database runs in Compose, and the app connects to `localhost:5432` with the
+address and password in its own `.env` file. `validate` compares those files with Compose:
+
+```text
+error   SD117  db  api/.env has a different password than db
+warning SD116  db  worker/.env uses port 5432, but db is on 5433
+```
+
+It finds `.env`, `.env.example`, `.env.local` and similar names, up to four folders deep, and lists
+the files it read. It leaves out:
+
+- names for production, staging or CI, old copies, and templates such as `.env.hbs`;
+- links, hidden folders and folders such as `node_modules`;
+- a folder with a Compose file of its own, which is another project.
+
+```bash
+stackdoctor validate --app-env config/dev.settings   # also a file with another name
+stackdoctor validate --no-app-env                    # don't look for files
+```
+
+It compares ports of PostgreSQL, MySQL, MariaDB, Redis, MongoDB and RabbitMQ, and passwords of all
+but Redis and MongoDB, not user or database names. It only reads the files. Passwords are never shown.
+
+Compose fills in its own file from a `.env`, so an example is compared with Compose as the example
+next to the Compose file sets it up (`--env-file`), not with your own settings. A note names the
+files and values it could not read, and the files it could not compare. An address of a server that
+the project does not have gets no note.
+
 ### Connections it couldn't check
 
 New in 1.1. Some connections cannot be judged from the Compose files. StackDoctor lists
@@ -146,7 +176,9 @@ and when the project has `jobs` or `pre_start` steps, which are not read yet.
 no unknown fields or values. A copy from 1.0.1 or earlier rejects `unchecked`,
 `unchecked_count`, `checked` and `notices`, and one from 1.1.0 rejects the reasons
 `shared_variable` and `custom_dns` and the notice `remote_docker`. One from 2.1.0 rejects
-the reason `customized_server`. Update the copy.
+the reason `customized_server`, and one from 2.2.0 the fields `env_files` and `env_addresses`, the
+evidence source `env_file` and the notices `env_file_unread` and `env_file_not_compared`. Update
+the copy.
 
 ### What it checks, and what it doesn't
 
@@ -161,6 +193,8 @@ quotes in values, `$$NAME` in health checks, and shared networks. "No problems f
 
 - addresses in other settings (`PGHOST`), commands or configuration files,
 - wrong logins for other servers, such as MongoDB or Redis,
+- an app outside Docker whose address is in its code or in another kind of file, or a port that
+  another program on the computer already uses,
 - a wrong login in a connection string (`Username=...;Password=...`) or next to a
   `*_SERVER` variable.
 
@@ -188,10 +222,12 @@ that fails at runtime.
 | SD113 | The `postgres` image from version 18 with a volume at `/var/lib/postgresql/data`, where it does not start | error |
 | SD114 | The `mysql` or `mariadb` image without a root password (for example from an unset variable) | warning |
 | SD115 | A client whose user or password differs from what the `mysql`, `mariadb` or `rabbitmq` image creates | error (warning) |
+| SD116 | An app's `.env` file with a `localhost` port that Compose does not publish | warning |
+| SD117 | An app's `.env` file with another password than the server in Compose | error (warning) |
 
 Each one is documented with its runtime symptom and the limits of its
-detection in [fault-scenarios.md](fault-scenarios.md). All but SD110 and SD111
-have been confirmed at runtime in an isolated environment. The rules were also run
+detection in [fault-scenarios.md](fault-scenarios.md). All but SD110, SD111, SD116 and
+SD117 have been confirmed at runtime in an isolated environment. The rules were also run
 against a [corpus of 39 real-world Compose projects](corpus-review.md).
 
 ### Checking the running project
@@ -343,7 +379,7 @@ to the server entry; Docker uses that variable to find
 | 0 | Success | No findings at or above `--fail-on` (default: `error`) |
 | 1 | | Findings at or above `--fail-on` |
 | 2 | Invalid usage | Invalid usage, or the `--json-file` could not be written |
-| 3 | Project could not be discovered | Project could not be discovered |
+| 3 | Project could not be discovered | Project could not be discovered, or an `--app-env` file was not found |
 | 4 | | `--live` checks could not run (for example, Docker is not running) |
 | 70 | Internal error, a bug in StackDoctor | Internal error |
 

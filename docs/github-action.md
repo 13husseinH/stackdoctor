@@ -52,6 +52,7 @@ config`, so no Docker daemon is needed unless `live` is on.
 | `fail-on` | `error` | Lowest severity that fails the step: `error` or `warning`. |
 | `live` | `false` | `true` also checks the running containers: state, health, networks, published ports, known errors in PostgreSQL's logs, and the last error line of a stopped container. Recognized secrets in that line are hidden, but [not every secret is recognized](known-issues.md#secrets-that-redaction-cannot-recognize), and in a public repository anyone can read it. |
 | `live-timeout` | 60 | Total seconds allowed for the live checks. |
+| `app-env` | `true` | `false` does not look for the [`.env` files of apps outside Docker](usage.md#an-app-that-runs-outside-docker), such as `.env.example`. After 2.2.0. |
 
 ## Outputs
 

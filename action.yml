@@ -35,6 +35,13 @@ inputs:
     required: false
     default: ""
 
+  app-env:
+    description: >-
+      `false` to not look for `.env` files of apps that run outside Docker,
+      such as `.env.example`.
+    required: false
+    default: "true"
+
 outputs:
   exit-code:
     description: >-
@@ -83,6 +90,7 @@ runs:
         SD_FAIL_ON: ${{ inputs.fail-on }}
         SD_LIVE: ${{ inputs.live }}
         SD_LIVE_TIMEOUT: ${{ inputs.live-timeout }}
+        SD_APP_ENV: ${{ inputs.app-env }}
       run: |
         set -uo pipefail
         invalid() {
@@ -121,6 +129,12 @@ runs:
             ;;
           false) ;;
           *) invalid "The live input must be true or false." ;;
+        esac
+
+        case "$SD_APP_ENV" in
+          true) ;;
+          false) args+=(--no-app-env) ;;
+          *) invalid "The app-env input must be true or false." ;;
         esac
 
         # The shell stops at the first failing command (-e): the exit code is

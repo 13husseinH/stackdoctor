@@ -2,11 +2,24 @@
   "$defs": {
     "Checked": {
       "additionalProperties": false,
-      "description": "How much `validate` looked at.\n\n``connections`` counts the hosts in environment variables that were judged:\nnot the unchecked ones, and not hosts outside the project.",
+      "description": "How much `validate` looked at.\n\n``connections`` counts the hosts in environment variables that were judged:\nnot the unchecked ones, and not hosts outside the project. ``env_files`` are the\n`.env` files of apps outside Docker that were read, and ``env_addresses`` counts the\naddresses in them that were compared with a service.",
       "properties": {
         "connections": {
           "title": "Connections",
           "type": "integer"
+        },
+        "env_addresses": {
+          "default": 0,
+          "title": "Env Addresses",
+          "type": "integer"
+        },
+        "env_files": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Env Files",
+          "type": "array"
         },
         "services": {
           "title": "Services",
@@ -147,7 +160,8 @@
             "container_inspect",
             "host_probe",
             "network_probe",
-            "container_log"
+            "container_log",
+            "env_file"
           ],
           "title": "Source",
           "type": "string"
@@ -350,7 +364,9 @@
             "replicas",
             "log_unreadable",
             "probe_failed",
-            "remote_docker"
+            "remote_docker",
+            "env_file_unread",
+            "env_file_not_compared"
           ],
           "title": "Kind",
           "type": "string"

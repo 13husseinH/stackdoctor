@@ -6,7 +6,7 @@ These parts exist:
 - **Compose discovery and secret redaction** (sections 1 and 4) back
   `stackdoctor scan`.
 - **Dependency mapping and configuration validation** (sections 1 and 5) back
-  `stackdoctor validate`, with fifteen fault scenarios (see
+  `stackdoctor validate`, with seventeen fault scenarios (see
   [`fault-scenarios.md`](fault-scenarios.md)).
 - **Login rules** for PostgreSQL (SD106-SD108), and for MySQL, MariaDB and RabbitMQ
   (SD115), comparing secrets through equality labels (section 4).
@@ -86,6 +86,22 @@ that reads findings would treat it as a problem. A variable that several
 services share, usually from one `env_file`, says little about which of them uses
 it, so without another sign it is unchecked too. A false error costs more trust
 than a missed problem, and a gap is always stated.
+
+**Apps outside Docker** (`stackdoctor.appenv`). The `.env` files of an app that runs on the host join
+Compose's output as one more service before it is redacted, so their passwords are only compared
+through the same equality labels (section 4). Compose reads a `.env` too, so its output depends on
+which one is there. It is run again with `--env-file`, for each setup that a file can belong to:
+
+| File | Compose with |
+|---|---|
+| `.env` next to the Compose file | its own choice |
+| an example next to it | that example |
+| another file next to it (`.env.local`) | its own choice, and that file |
+| an example in another folder | the examples next to the Compose file. Without one: its own choice, or no comparison if there is a `.env` |
+| another file in another folder | its own choice, a file with the same name next to the Compose file and, without a `.env`, the examples |
+
+Only a problem that all of them have is reported. A setup that Compose refuses is left out. The MCP
+server does not read these files.
 
 **Scope.** A report also says how many services and connections were checked, and
 has notices about what was not looked at (`stackdoctor.scope`): inactive
@@ -210,7 +226,7 @@ Collected data is stored as **evidence items** (`EvidenceItem`). Each has:
 - an `id`, unique within the report. The discovered configuration is the item
   `config`; live checks add items such as `inspect:db`;
 - a `source`: `compose_config`, `container_inspect`, `host_probe`,
-  `network_probe` or `container_log`;
+  `network_probe`, `container_log` or `env_file`;
 - a fixed `description` of how it was collected, and `collected_at` for data
   that depends on time;
 - `data`: allowlisted, already-redacted fields. Every string in it is

@@ -771,6 +771,15 @@ def test_secrets_of_the_caller_are_hidden_everywhere(
     assert environment["DB_PASSWORD"] == REDACTED
 
 
+def test_a_secret_of_the_caller_may_look_like_a_label() -> None:
+    config = minimal_config(environment={"DB_PASSWORD": CALLER_SECRET, "NOTE": "a secret-1 b"})
+
+    service = parse_compose_config(config, known_secrets=["secret-1"]).services[0]
+
+    assert service.secret_labels == {"DB_PASSWORD": "secret-1"}
+    assert service.environment["NOTE"] == f"a {REDACTED} b"
+
+
 def test_labels_still_compare_a_secret_of_the_caller() -> None:
     config = minimal_config(environment={"DB_PASSWORD": CALLER_SECRET})
     config["services"]["db"] = {"environment": {"POSTGRES_PASSWORD": CALLER_SECRET}}

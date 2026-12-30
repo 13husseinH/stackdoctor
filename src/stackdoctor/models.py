@@ -258,6 +258,7 @@ EvidenceSource = Literal[
     # normalized events matched in container logs, or one redacted error line of a
     # container that stopped (`stackdoctor.errorlog`)
     "container_log",
+    "env_file",  # addresses in an app's .env file, and how they compare with Compose
 ]
 
 
@@ -337,11 +338,15 @@ class Checked(_Model):
     """How much `validate` looked at.
 
     ``connections`` counts the hosts in environment variables that were judged:
-    not the unchecked ones, and not hosts outside the project.
+    not the unchecked ones, and not hosts outside the project. ``env_files`` are the
+    `.env` files of apps outside Docker that were read, and ``env_addresses`` counts the
+    addresses in them that were compared with a service.
     """
 
     services: int
     connections: int
+    env_files: tuple[str, ...] = ()
+    env_addresses: int = 0
 
 
 class Notice(_Model):
@@ -363,6 +368,8 @@ class Notice(_Model):
         "log_unreadable",
         "probe_failed",
         "remote_docker",
+        "env_file_unread",
+        "env_file_not_compared",
     ]
     message: str
     names: tuple[str, ...] = ()

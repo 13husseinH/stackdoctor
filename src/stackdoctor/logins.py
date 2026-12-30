@@ -95,6 +95,15 @@ def unchecked_server_logins(project: ComposeProject) -> Iterable[UncheckedConnec
         )
 
 
+def password_variable(service: Service, user: str) -> str | None:
+    """The variable with the password of a user that the image creates. None if unsure."""
+    image = official_image(service)
+    if image not in _SCHEMES or _own_setup(service):
+        return None
+    server = _rabbitmq(service) if image == "rabbitmq" else _database(service, image)
+    return server.users.get(user)
+
+
 def _mismatches(project: ComposeProject) -> Iterable[tuple[Client, _Server]]:
     """Every client whose user or password is not one that its server creates."""
     services = {service.name: service for service in project.services}
@@ -158,6 +167,18 @@ def _customization(
     client: Client, server: _Server, service: Service
 ) -> tuple[tuple[str, ...], str] | None:
     """Why a login that does not match may be right: what shows it, and a text."""
+    # Scripts add users. They hardly ever change the first password.
+    if (
+        official_image(service) in _DATABASES
+        and service.has_init_scripts
+        and client.user not in server.users
+    ):
+        return _own_setup(service) or (("has_init_scripts",), "has init scripts")
+    return _own_setup(service)
+
+
+def _own_setup(service: Service) -> tuple[tuple[str, ...], str] | None:
+    """What may make the server ignore its variables: what shows it, and a text."""
     if service.has_build:
         return ("has_build",), "builds its own image"
     if service.runs_other_program:
@@ -168,9 +189,6 @@ def _customization(
         for variable in _RABBITMQ_CONFIGURATION:
             if service.environment.get(variable):
                 return ("environment", variable), "has its own configuration"
-    # Scripts add users. They hardly ever change the first password.
-    elif service.has_init_scripts and client.user not in server.users:
-        return ("has_init_scripts",), "has init scripts"
     return None
 
 

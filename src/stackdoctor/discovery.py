@@ -166,8 +166,45 @@ def discover(
             )
         compose += ["-f", str(compose_file)]
 
+    data, stderr = read_config([*compose, *_CONFIG_JSON], directory, runner, timeout)
+
+    def run(*args: str) -> RunResult | None:
+        """The result of one more Compose command, or None if it did not run."""
+        try:
+            return runner([*compose, *args], cwd=directory, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+
+    known_secrets = sensitive_environment_values()
+    profiles = _list_profiles(run)
+    parse = partial(
+        parse_compose_config,
+        data,
+        known_secrets=known_secrets,
+        profiles=profiles or (),
+        unset_variables=set(_UNSET_VARIABLE.findall(stderr)),
+    )
+    project = parse()
+    if not needs_profiles(project):
+        return project
+
+    active = {service.name for service in project.services}
+    profile_lookup, inactive_services = _look_up_profiles(run, profiles, active, known_secrets)
+    return parse(inactive_services=inactive_services, profile_lookup=profile_lookup)
+
+
+def read_config(
+    args: Sequence[str], directory: Path, runner: ComposeRunner, timeout: float
+) -> tuple[Any, str]:
+    """The JSON that a `docker compose config` command prints, and its error output.
+
+    Neither is redacted.
+
+    Raises:
+        DiscoveryError: or one of its subclasses, with a redacted message.
+    """
     try:
-        result = runner([*compose, *_CONFIG_JSON], cwd=directory, timeout=timeout)
+        result = runner(args, cwd=directory, timeout=timeout)
     except FileNotFoundError:
         raise DockerNotFoundError(
             "Docker CLI not found on PATH. Install Docker with the Compose plugin."
@@ -186,34 +223,10 @@ def discover(
         raise ComposeConfigError(_config_error_message(result), result.returncode)
 
     try:
-        data = json.loads(result.stdout)
+        return json.loads(result.stdout), result.stderr
     except json.JSONDecodeError:
         size = len(result.stdout.encode("utf-8"))
         raise ComposeOutputError(f"Compose returned invalid JSON ({size} bytes).") from None
-
-    def run(*args: str) -> RunResult | None:
-        """The result of one more Compose command, or None if it did not run."""
-        try:
-            return runner([*compose, *args], cwd=directory, timeout=timeout)
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-
-    known_secrets = sensitive_environment_values()
-    profiles = _list_profiles(run)
-    parse = partial(
-        parse_compose_config,
-        data,
-        known_secrets=known_secrets,
-        profiles=profiles or (),
-        unset_variables=set(_UNSET_VARIABLE.findall(result.stderr)),
-    )
-    project = parse()
-    if not needs_profiles(project):
-        return project
-
-    active = {service.name for service in project.services}
-    profile_lookup, inactive_services = _look_up_profiles(run, profiles, active, known_secrets)
-    return parse(inactive_services=inactive_services, profile_lookup=profile_lookup)
 
 
 def _list_profiles(run: Callable[..., RunResult | None]) -> tuple[str, ...] | None:
@@ -295,9 +308,12 @@ def parse_compose_config(
     secrets = _known_secrets(root, known_secrets)
     # Only now: the labels compare the original values.
     hidden = distinctive_secrets(known_secrets, specs)
-    root, specs, networks, labels = (
-        _hide(part, hidden) for part in (root, specs, networks, labels)
-    )
+    root, specs, networks = (_hide(part, hidden) for part in (root, specs, networks))
+    # A label such as `secret-1` is no secret, even if a password is spelled like one.
+    labels = {
+        _hide(name, hidden): {_hide(variable, hidden): label for variable, label in own.items()}
+        for name, own in labels.items()
+    }
     service_models = tuple(_parse_service(name, spec, labels[name]) for name, spec in specs.items())
     network_models = tuple(
         _parse_network(name, _mapping(spec, where, allow_missing=True), where)

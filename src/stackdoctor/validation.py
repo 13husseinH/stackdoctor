@@ -12,6 +12,7 @@ an unsupported finding.
 from collections.abc import Sequence
 
 from stackdoctor import rules as rules_module
+from stackdoctor.appenv import AppEnv
 from stackdoctor.evidence import check_report, config_item
 from stackdoctor.live import Snapshot, dns_answers, live_findings, live_notices
 from stackdoctor.logins import unchecked_server_logins
@@ -36,18 +37,21 @@ def validate_project(
     *,
     live: Snapshot | None = None,
     live_error: str | None = None,
+    app_env: AppEnv | None = None,
 ) -> ValidationReport:
     """Run ``rules`` (default: all registered rules) and build a report.
 
     With ``live`` (collected by `stackdoctor.live.collect`), the live rules run
     too, and the report carries the live evidence and a summary. ``live_error``
-    says why they could not run (redacted).
+    says why they could not run (redacted). ``app_env`` is what
+    `stackdoctor.appenv.check_app_env` found in the `.env` files of apps outside Docker.
     """
+    env = app_env or AppEnv()
     active = rules_module.ALL_RULES if rules is None else rules
     static = [finding for rule in active for finding in rule(project)]
     dynamic = live_findings(project, live) if live is not None else []
     findings = sorted(
-        (*static, *dynamic),
+        (*static, *env.findings, *dynamic),
         key=lambda f: (
             -_SEVERITY_RANK[f.severity],
             f.rule_id,
@@ -74,12 +78,17 @@ def validate_project(
         warning_count=sum(f.severity is Severity.WARNING for f in findings),
         unchecked=unchecked,
         unchecked_count=len(unchecked),
-        checked=checked(project),
+        checked=checked(project, env_files=env.files, env_addresses=env.addresses),
         notices=(
-            *notices(project, unchecked=len(unchecked)),
+            *notices(project, judged=len(unchecked) + env.addresses),
+            *env.notices,
             *(live_notices(project, live) if live is not None else ()),
         ),
-        evidence=(config_item(project), *(live.evidence() if live is not None else ())),
+        evidence=(
+            config_item(project),
+            *env.evidence,
+            *(live.evidence() if live is not None else ()),
+        ),
         live=(
             LiveSummary(status="unavailable", reason=live_error)
             if live_error is not None

@@ -36,6 +36,8 @@ below (see [Runtime confirmation](#runtime-confirmation)).
 | SD113 | PostgreSQL 18 or later with a volume at the old path | `postgres-18-volume` | error |
 | SD114 | MySQL or MariaDB without a root password | `mysql-no-root-password` | warning |
 | SD115 | A login that MySQL, MariaDB or RabbitMQ rejects | `rejected-login` | error (warning for an unknown user) |
+| SD116 | A port in an app's `.env` file that Compose does not publish | `tests/test_app_env.py` | warning |
+| SD117 | Another password in an app's `.env` file | `tests/test_app_env.py` | error (warning if the file may be for another server) |
 
 ## SD101: Unknown host
 
@@ -341,6 +343,38 @@ nothing else. Empty values and `*_FILE` paths get no label.
   the databases of MySQL are not checked. A login that does not match is listed as one that
   couldn't be checked (`customized_server`) if the server has its own build, entrypoint or
   program, or its own RabbitMQ configuration. For an unknown user, init scripts count too.
+
+## SD116: Wrong port in an app's .env file
+
+- **Configuration.** The app runs outside Docker. Its `.env` has
+  `DATABASE_URL=postgres://…@localhost:5432/app`, but Compose publishes `db` on 5433, or not at all.
+- **Runtime symptom.** "Connection refused", or a login error from another server on that port.
+- **Why Compose accepts it.** It never reads the app's file.
+- **Detection.** A local address with a scheme, a name (`REDIS_HOST`) or a usual port that tells
+  the kind of server, if the project has such a server and no service publishes the port.
+- **Severity.** Warning: the address can be right for a server outside Compose.
+- **Not reported.** Random ports and port ranges, a server on the host network or on another address
+  than `localhost`, a port that another Compose file publishes, and a server that services in
+  Compose use too, unless the file has another address that reaches Compose. The file may then be
+  for an app with its own servers.
+- **Evidence.** The redacted address, and the ports of the server on the computer.
+
+## SD117: Another password in an app's .env file
+
+- **Configuration.** The app's `.env` logs in to `localhost:5432` as `shop` with another password
+  than `POSTGRES_PASSWORD` of the service on that port.
+- **Runtime symptom.** "password authentication failed", or "Access denied for user".
+- **Why Compose accepts it.** It never reads the app's file.
+- **Detection.** The same user, and passwords with different equality labels, for the official
+  images of PostgreSQL, MySQL, MariaDB and RabbitMQ.
+- **Severity.** Error. Warning if services in Compose use the server too, or if the file is for
+  tests, because it may then be for another server.
+- **Not reported.** Another user, a server with its own build or command, two services on the same
+  port, and a placeholder (`change_me`) in an example or in an unedited copy of one.
+- **Limits.** A volume from an earlier start keeps its first password. StackDoctor cannot see that.
+
+For both, a problem counts only if every setup of Compose that the file can belong to has it: see
+[architecture.md](architecture.md#1-deterministic-validation-engine).
 
 The fixtures of SD109 to SD115 are in `tests/fixtures/checks/`.
 `tests/test_starts_runtime.py` confirms SD109 and SD112 to SD115 on a real Docker.

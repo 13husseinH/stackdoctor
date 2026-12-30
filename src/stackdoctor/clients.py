@@ -8,7 +8,12 @@ import re
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from stackdoctor.dependencies import PASSWORD_SUFFIXES, USER_SUFFIXES, find_host_references
+from stackdoctor.dependencies import (
+    PASSWORD_SUFFIXES,
+    USER_SUFFIXES,
+    HostReference,
+    find_host_references,
+)
 from stackdoctor.evidence import make_evidence
 from stackdoctor.models import ComposeProject, EvidenceRef, Service
 
@@ -52,51 +57,54 @@ def find_clients(
         target = ref.target
         if target is None or target == ref.source or target not in servers:
             continue
-        source = services[ref.source]
-        value = source.environment.get(ref.variable) or ""
-        # SQLAlchemy adds the driver, as in `postgresql+asyncpg`.
-        scheme = (ref.scheme or "").partition("+")[0]
-        if scheme in schemes and not value.lower().startswith("jdbc:"):
-            # A label belongs to the first URL of a value.
-            has_label = ref.variable in source.secret_labels and value.count("://") == 1
-            clients.append(
-                Client(
-                    source=ref.source,
-                    target=target,
-                    via=ref.variable,
-                    host=ref.host,
-                    port=ref.port,
-                    user=ref.user,
-                    user_variable=None,
-                    password_variable=ref.variable if has_label else None,
-                    password_label=source.secret_labels[ref.variable] if has_label else None,
-                    database=ref.database,
-                    database_variable=None,
-                )
-            )
-        elif ref.scheme is None and _HOST_SUFFIX.search(ref.variable):
-            prefix = _HOST_SUFFIX.sub("", ref.variable)
-            user_variable = _sibling(source, prefix, USER_SUFFIXES)
-            database_variable = _sibling(source, prefix, _DATABASE_SUFFIXES)
-            password_variable = _sibling(source, prefix, PASSWORD_SUFFIXES)
-            clients.append(
-                Client(
-                    source=ref.source,
-                    target=target,
-                    via=ref.variable,
-                    host=ref.host,
-                    port=ref.port,
-                    user=source.environment.get(user_variable) if user_variable else None,
-                    user_variable=user_variable,
-                    password_variable=password_variable,
-                    password_label=source.secret_labels.get(password_variable or ""),
-                    database=source.environment.get(database_variable)
-                    if database_variable
-                    else None,
-                    database_variable=database_variable,
-                )
-            )
+        client = read_client(services[ref.source], ref, target, schemes)
+        if client is not None:
+            clients.append(client)
     return list(dict.fromkeys(clients))
+
+
+def read_client(
+    source: Service, ref: HostReference, target: str, schemes: frozenset[str]
+) -> Client | None:
+    """The login that comes with an address, if it is one of ``schemes`` or a `*_HOST`."""
+    value = source.environment.get(ref.variable) or ""
+    # SQLAlchemy adds the driver, as in `postgresql+asyncpg`.
+    scheme = (ref.scheme or "").partition("+")[0]
+    if scheme in schemes and not value.lower().startswith("jdbc:"):
+        # A label belongs to the first URL of a value.
+        has_label = ref.variable in source.secret_labels and value.count("://") == 1
+        return Client(
+            source=ref.source,
+            target=target,
+            via=ref.variable,
+            host=ref.host,
+            port=ref.port,
+            user=ref.user,
+            user_variable=None,
+            password_variable=ref.variable if has_label else None,
+            password_label=source.secret_labels[ref.variable] if has_label else None,
+            database=ref.database,
+            database_variable=None,
+        )
+    if ref.scheme is None and _HOST_SUFFIX.search(ref.variable):
+        prefix = _HOST_SUFFIX.sub("", ref.variable)
+        user_variable = _sibling(source, prefix, USER_SUFFIXES)
+        database_variable = _sibling(source, prefix, _DATABASE_SUFFIXES)
+        password_variable = _sibling(source, prefix, PASSWORD_SUFFIXES)
+        return Client(
+            source=ref.source,
+            target=target,
+            via=ref.variable,
+            host=ref.host,
+            port=ref.port,
+            user=source.environment.get(user_variable) if user_variable else None,
+            user_variable=user_variable,
+            password_variable=password_variable,
+            password_label=source.secret_labels.get(password_variable or ""),
+            database=source.environment.get(database_variable) if database_variable else None,
+            database_variable=database_variable,
+        )
+    return None
 
 
 def client_evidence(project: ComposeProject, client: Client, variable: str | None) -> EvidenceRef:
